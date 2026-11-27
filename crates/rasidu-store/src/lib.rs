@@ -2,17 +2,22 @@
 //! This file only delegates. Do not put logic here.
 
 mod admin;
+mod bill_edit;
 mod catalog;
+mod expiry;
 mod checkout;
 pub mod db;
 mod foundation;
 mod import_export;
 mod inventory;
+mod locations;
 mod parties;
 mod promo;
 mod purchase;
+mod purchase_order;
 mod reports;
 mod shift;
+mod stocktake;
 mod transfer;
 
 use db::Db;
@@ -121,4 +126,60 @@ impl Backend for SqliteBackend {
     fn import_run(&self, ctx: &Ctx, kind: &str, csv_path: &str, mapping: Vec<(String, Option<usize>)>) -> ApiResult<ImportResult> { import_export::import_run(&self.db, ctx, kind, csv_path, mapping) }
     fn export_gstr1_json(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { import_export::export_gstr1_json(&self.db, ctx, from, to, path) }
     fn export_tally_xml(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { import_export::export_tally_xml(&self.db, ctx, from, to, path) }
+    // Operations (agent S2/B2).
+    fn create_stock_take(&self, ctx: &Ctx, input: StockTakeInput) -> ApiResult<StockTake> { stocktake::create_stock_take(&self.db, ctx, input) }
+    fn stock_takes(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<StockTake>> { stocktake::stock_takes(&self.db, ctx, status, limit) }
+    fn stock_take(&self, ctx: &Ctx, id: &Id, filter: &str) -> ApiResult<StockTakeDetail> { stocktake::stock_take(&self.db, ctx, id, filter) }
+    fn start_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { stocktake::start_stock_take(&self.db, ctx, id) }
+    fn review_stock_take(&self, ctx: &Ctx, id: &Id, back: bool) -> ApiResult<StockTake> { stocktake::review_stock_take(&self.db, ctx, id, back) }
+    fn set_stock_count(&self, ctx: &Ctx, take_id: &Id, input: StockCountInput) -> ApiResult<StockTakeLine> { stocktake::set_stock_count(&self.db, ctx, take_id, input) }
+    fn request_recount(&self, ctx: &Ctx, take_id: &Id, line_ids: Vec<Id>) -> ApiResult<StockTake> { stocktake::request_recount(&self.db, ctx, take_id, line_ids) }
+    fn post_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { stocktake::post_stock_take(&self.db, ctx, id) }
+    fn cancel_stock_take(&self, ctx: &Ctx, id: &Id, reason: &str) -> ApiResult<StockTake> { stocktake::cancel_stock_take(&self.db, ctx, id, reason) }
+    fn save_purchase_order(&self, ctx: &Ctx, input: PurchaseOrderInput) -> ApiResult<PurchaseOrder> { purchase_order::save_purchase_order(&self.db, ctx, input) }
+    fn purchase_orders(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<PurchaseOrder>> { purchase_order::purchase_orders(&self.db, ctx, status, limit) }
+    fn purchase_order(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseOrder> { purchase_order::purchase_order(&self.db, ctx, id) }
+    fn set_purchase_order_status(&self, ctx: &Ctx, id: &Id, status: &str) -> ApiResult<PurchaseOrder> { purchase_order::set_purchase_order_status(&self.db, ctx, id, status) }
+    fn purchase_order_receipt_input(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseInput> { purchase_order::purchase_order_receipt_input(&self.db, ctx, id) }
+    fn receive_purchase_order(&self, ctx: &Ctx, id: &Id, purchase: PurchaseInput) -> ApiResult<PurchaseOrder> { purchase_order::receive_purchase_order(&self.db, ctx, id, purchase) }
+    fn purchase_order_document(&self, ctx: &Ctx, id: &Id, format: &str) -> ApiResult<String> { purchase_order::purchase_order_document(&self.db, ctx, id, format) }
+    fn reorder_suggestions(&self, ctx: &Ctx) -> ApiResult<Vec<ReorderSuggestion>> { purchase_order::reorder_suggestions(&self.db, ctx) }
+    fn create_purchase_orders(&self, ctx: &Ctx, picks: Vec<ReorderPick>) -> ApiResult<Vec<PurchaseOrder>> { purchase_order::create_purchase_orders(&self.db, ctx, picks) }
+    fn expiry_lots(&self, ctx: &Ctx, days: u32, include_expired: bool) -> ApiResult<Vec<ExpiryLot>> { expiry::expiry_lots(&self.db, ctx, days, include_expired) }
+    fn create_supplier_return(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<SupplierReturn> { expiry::create_supplier_return(&self.db, ctx, supplier_id, lines, reason) }
+    fn supplier_returns(&self, ctx: &Ctx, supplier_id: Option<Id>, limit: u32) -> ApiResult<Vec<SupplierReturn>> { expiry::supplier_returns(&self.db, ctx, supplier_id, limit) }
+    fn record_supplier_credit(&self, ctx: &Ctx, input: SupplierCreditInput) -> ApiResult<SupplierReturn> { expiry::record_supplier_credit(&self.db, ctx, input) }
+    fn sale_edit_input(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<SaleEditInput> { bill_edit::sale_edit_input(&self.db, ctx, sale_id) }
+    fn sale_edit_preview(&self, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<SaleEditPreview> { bill_edit::sale_edit_preview(&self.db, ctx, input) }
+    fn sale_edit_commit(&self, ctx: &Ctx, input: SaleEditInput, idempotency_key: &str) -> ApiResult<SaleEditResult> { bill_edit::sale_edit_commit(&self.db, ctx, input, idempotency_key) }
+    fn sale_revisions(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<Vec<SaleRevision>> { bill_edit::sale_revisions(&self.db, ctx, sale_id) }
+    fn books_lock(&self) -> ApiResult<Option<String>> { bill_edit::books_lock(&self.db) }
+    fn set_books_lock(&self, ctx: &Ctx, locked_until: Option<String>) -> ApiResult<()> { bill_edit::set_books_lock(&self.db, ctx, locked_until) }
+    fn export_gstr3b_csv(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { import_export::export_gstr3b_csv(&self.db, ctx, from, to, path) }
+    fn khata_ageing(&self, ctx: &Ctx) -> ApiResult<Vec<KhataAgeing>> { reports::khata_ageing(&self.db, ctx) }
+    fn customer_sales(&self, ctx: &Ctx, customer_id: &Id, limit: u32) -> ApiResult<Vec<SaleSummary>> { parties::customer_sales(&self.db, ctx, customer_id, limit) }
+
+    // Store locations (agent S1/B1).
+    fn location_units(&self, ctx: &Ctx) -> ApiResult<Vec<LocationUnit>> { locations::location_units(&self.db, ctx) }
+    fn save_location_unit(&self, ctx: &Ctx, unit: LocationUnit) -> ApiResult<LocationUnit> { locations::save_location_unit(&self.db, ctx, unit) }
+    fn resize_location_unit(&self, ctx: &Ctx, unit_id: &Id, rows: u32, columns: u32, move_to_bin_id: Option<Id>) -> ApiResult<LocationUnit> { locations::resize_location_unit(&self.db, ctx, unit_id, rows, columns, move_to_bin_id) }
+    fn delete_location_unit(&self, ctx: &Ctx, unit_id: &Id) -> ApiResult<()> { locations::delete_location_unit(&self.db, ctx, unit_id) }
+    fn reorder_location_units(&self, ctx: &Ctx, unit_ids: Vec<Id>) -> ApiResult<Vec<LocationUnit>> { locations::reorder_location_units(&self.db, ctx, unit_ids) }
+    fn save_location_bin(&self, ctx: &Ctx, bin: LocationBin) -> ApiResult<LocationUnit> { locations::save_location_bin(&self.db, ctx, bin) }
+    fn merge_location_bins(&self, ctx: &Ctx, unit_id: &Id, bin_ids: Vec<Id>) -> ApiResult<LocationUnit> { locations::merge_location_bins(&self.db, ctx, unit_id, bin_ids) }
+    fn split_location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<LocationUnit> { locations::split_location_bin(&self.db, ctx, bin_id) }
+    fn location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<BinDetail> { locations::location_bin(&self.db, ctx, bin_id) }
+    fn assign_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id, make_primary: bool) -> ApiResult<Vec<LocationRef>> { locations::assign_product_location(&self.db, ctx, product_id, bin_id, make_primary) }
+    fn set_primary_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { locations::set_primary_product_location(&self.db, ctx, product_id, bin_id) }
+    fn remove_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { locations::remove_product_location(&self.db, ctx, product_id, bin_id) }
+    fn product_locations(&self, ctx: &Ctx, product_ids: Vec<Id>) -> ApiResult<Vec<(Id, Vec<LocationRef>)>> { locations::product_locations(&self.db, ctx, product_ids) }
+    fn unmapped_products(&self, ctx: &Ctx, query: &str, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { locations::unmapped_products(&self.db, ctx, query, limit, offset) }
+    fn create_units_from_rack_text(&self, ctx: &Ctx, dry_run: bool) -> ApiResult<RackTextResult> { locations::create_units_from_rack_text(&self.db, ctx, dry_run) }
+    fn find_bin_by_scan(&self, ctx: &Ctx, code: &str) -> ApiResult<Option<BinDetail>> { locations::find_bin_by_scan(&self.db, ctx, code) }
+    fn import_product_locations(&self, ctx: &Ctx, csv_path: &str, dry_run: bool) -> ApiResult<ImportResult> { locations::import_product_locations(&self.db, ctx, csv_path, dry_run) }
+    fn pick_route(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<PickRoute> { locations::pick_route(&self.db, ctx, cart) }
+    fn search_products_filtered(&self, ctx: &Ctx, query: &str, filter: &ProductFilter, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { catalog::search_products_filtered(&self.db, ctx, query, filter, limit, offset) }
+    fn sale_version(&self, sale_id: &Id) -> ApiResult<u32> { checkout::sale_version(&self.db, sale_id) }
+    fn delete_category(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { catalog::delete_category(&self.db, ctx, id) }
+    fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { catalog::delete_brand(&self.db, ctx, id) }
 }

@@ -7,8 +7,10 @@ use std::sync::Mutex;
 
 const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
+const SCHEMA_V3: &str = include_str!("schema_v3.sql");
+const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 /// Current schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
 /// Tables without change_log triggers.
 const NO_SYNC_TABLES: &[&str] = &["change_log", "idempotency_key"];
 /// Prefix of the search index tables (FTS5 and its shadow tables). They are local only.
@@ -101,7 +103,13 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     if version < 2 {
         tx.execute_batch(SCHEMA_V2).map_err(internal)?;
     }
-    // Add later versions here: `if version < 3 { ... }`.
+    if version < 3 {
+        tx.execute_batch(SCHEMA_V3).map_err(internal)?;
+    }
+    if version < 4 {
+        tx.execute_batch(SCHEMA_V4).map_err(internal)?;
+    }
+    // Add later versions here, in order: `if version < 4 { ... }`. Keep the entries above.
     create_change_log_triggers(&tx)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
         .map_err(internal)?;
@@ -494,6 +502,49 @@ mod tests {
                 .unwrap();
             assert_eq!(check(), "ok");
         }
+    }
+
+    #[test]
+    fn version_2_database_upgrades_to_store_locations() {
+        // Make a version 2 database with data, then run the migrations.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V1).unwrap();
+        conn.execute_batch(SCHEMA_V2).unwrap();
+        create_change_log_triggers(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 2").unwrap();
+        conn.execute_batch(
+            "INSERT INTO store(id,name,created_at,updated_at) VALUES('s1','S','t','t');
+             INSERT INTO product(id,name,rack,created_at,updated_at) VALUES('p1','Soap','A1','t','t');",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        // The old data is there. The new tables work and write to the change_log.
+        let rack: String = conn.query_row("SELECT rack FROM product WHERE id='p1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(rack, "A1");
+        conn.execute_batch(
+            "INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u1','s1','Cabinet 1','Cab 1',1,1,'t','t');
+             INSERT INTO location_bin(id,store_id,unit_id,code,row_no,col_no,created_at,updated_at) VALUES('b1','s1','u1','A1',0,0,'t','t');
+             INSERT INTO product_location(id,store_id,product_id,bin_id,is_primary,created_at,updated_at) VALUES('l1','s1','p1','b1',1,'t','t');",
+        )
+        .unwrap();
+        for entity in ["location_unit", "location_bin", "product_location"] {
+            let logged: i64 = conn.query_row("SELECT COUNT(*) FROM change_log WHERE entity=?1 AND op='upsert'", [entity], |r| r.get(0)).unwrap();
+            assert_eq!(logged, 1, "{entity}");
+        }
+        // The unique rules of the tables.
+        let dup_code = conn.execute("INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u2','s1','X','cab 1',1,1,'t','t')", []);
+        assert!(dup_code.is_err());
+        let two_primary = conn.execute_batch(
+            "INSERT INTO location_bin(id,store_id,unit_id,code,row_no,col_no,created_at,updated_at) VALUES('b2','s1','u1','A2',0,1,'t','t');
+             INSERT INTO product_location(id,store_id,product_id,bin_id,is_primary,created_at,updated_at) VALUES('l2','s1','p1','b2',1,'t','t');",
+        );
+        assert!(two_primary.is_err());
+        // A deleted unit frees its short code.
+        conn.execute("UPDATE location_unit SET deleted_at='t' WHERE id='u1'", []).unwrap();
+        conn.execute("INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u3','s1','X','Cab 1',1,1,'t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
     }
 
     #[test]

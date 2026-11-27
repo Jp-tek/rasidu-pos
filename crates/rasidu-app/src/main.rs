@@ -10,6 +10,7 @@ mod admin;
 mod app;
 mod auth;
 mod cart;
+mod dates;
 mod checkout;
 #[cfg(debug_assertions)]
 mod dev;
@@ -18,6 +19,9 @@ mod pages;
 mod prefs;
 mod print_wiring;
 mod purchases;
+mod screens;
+mod shell;
+mod shell_menu;
 #[cfg(test)]
 mod smoke_test;
 mod stock;
@@ -90,12 +94,14 @@ fn main() {
     app::init(backend, sync, sync_is_real, dir.clone(), ui.as_weak());
 
     let prefs = prefs::load(&dir);
-    ui.global::<Theme>().set_dark(prefs.dark);
     app::with(|s| s.prefs = prefs);
+    shell::init(&ui);
+    shell::apply_prefs(&ui);
 
     auth::wire(&ui);
     checkout::wire(&ui);
     pages::wire(&ui);
+    screens::init_all(&ui);
 
     let shell = ui.global::<Shell>();
     match fatal {

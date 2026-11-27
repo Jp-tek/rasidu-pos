@@ -1,0 +1,200 @@
+// Top bar: store switcher, command menu trigger, shift chip, sync chip, shortcut help, user menu.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Shell } from "../state.slint";
+import { IconBtn, KeyChip, FocusRing } from "../components/base.slint";
+import { MenuList } from "../components/nav.slint";
+
+// Pill button of the top bar. tone: 0 neutral, 3 success, 4 warning, 2 error.
+component Chip inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <int> tone: 0;
+    in property <bool> chevron;
+    in property <string> label;
+    in property <length> max-text: 220px;
+    callback clicked();
+    private property <color> fg: tone == 2 ? Theme.text-error : tone == 3 ? Theme.text-success : tone == 4 ? Theme.text-warning : Theme.text-primary;
+    height: Theme.size-md;
+    width: lay.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-element;
+    background: tone == 2 ? Theme.error-muted : tone == 3 ? Theme.success-muted : tone == 4 ? Theme.warning-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: root.tone != 0 && ta.has-hover ? Theme.overlay-hover : transparent;
+    }
+    FocusRing { shown: fs.has-focus; offset: 2px; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: Theme.s2 + 2px;
+        padding-right: Theme.s2 + 2px;
+        spacing: Theme.s1-5;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; size: 16px; colour: root.tone == 0 ? Theme.icon-secondary : root.fg; }
+        }
+        Text {
+            text: root.text;
+            color: root.fg;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.max-text;
+        }
+        if root.chevron: VerticalLayout {
+            alignment: center;
+            Icon { name: "chevron-down"; size: 14px; }
+        }
+    }
+}
+
+export component TopBar inherits Rectangle {
+    height: Theme.topbar-height;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                icon: "store";
+                text: Shell.store-name;
+                label: "Store: " + Shell.store-name;
+                chevron: Shell.stores.length > 1;
+                clicked => {
+                    if (Shell.stores.length > 1) { store-menu.show(); }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        // Command menu trigger. It looks like a search field.
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 2;
+            max-width: 440px;
+            search := Rectangle {
+                height: Theme.size-md;
+                border-radius: Theme.radius-element;
+                border-width: Theme.border-width;
+                border-color: sfs.has-focus ? Theme.accent : Theme.border-emphasized;
+                background: sta.has-hover ? Theme.overlay-hover : Theme.muted;
+                accessible-role: button;
+                accessible-label: "Search or run a command";
+                accessible-action-default => { Shell.open-command(); }
+                sfs := FocusScope {
+                    key-pressed(e) => {
+                        if (e.text == Key.Return || e.text == " ") {
+                            Shell.open-command();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    sta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Shell.open-command(); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s2;
+                    spacing: Theme.s2;
+                    VerticalLayout { alignment: center; Icon { name: "search"; size: 16px; } }
+                    Text {
+                        text: "Find a product, a customer, a bill or a screen";
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    VerticalLayout { alignment: center; KeyChip { text: "Ctrl K"; } }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                icon: "clock";
+                text: Shell.shift-text;
+                tone: Shell.shift-open ? 3 : 4;
+                label: Shell.shift-open ? Shell.shift-text + ". Open the shift screen." : "No shift. Open a shift.";
+                clicked => { Shell.shift-clicked(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                icon: Shell.sync-state == 0 ? "cloud-off" : Shell.sync-state == 3 ? "triangle-alert" : "cloud";
+                text: Shell.sync-text;
+                tone: Shell.sync-state == 3 ? 2 : 0;
+                label: Shell.sync-text + ". Open the sync settings.";
+                clicked => { Shell.sync-clicked(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn { icon: "keyboard"; label: "Keyboard shortcuts (F1)"; clicked => { Shell.help-open = true; } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Chip {
+                icon: "user";
+                text: Shell.user-name;
+                label: "User menu: " + Shell.user-name;
+                chevron: true;
+                max-text: 140px;
+                clicked => { user-menu.show(); }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    store-menu := PopupWindow {
+        x: Theme.s3;
+        y: root.height - 4px;
+        width: 260px;
+        height: store-list.wanted-height;
+        store-list := MenuList {
+            heading: "Switch store";
+            items: Shell.stores;
+            picked(id) => {
+                store-menu.close();
+                Shell.store-picked(id);
+            }
+        }
+    }
+    user-menu := PopupWindow {
+        x: root.width - 260px - Theme.s3;
+        y: root.height - 4px;
+        width: 260px;
+        height: user-list.wanted-height;
+        user-list := MenuList {
+            heading: Shell.user-name + " · " + Shell.user-role;
+            items: Shell.user-menu;
+            picked(id) => {
+                user-menu.close();
+                Shell.user-action(id);
+            }
+        }
+    }
+}

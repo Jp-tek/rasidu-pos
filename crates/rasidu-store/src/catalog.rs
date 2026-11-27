@@ -120,14 +120,14 @@ pub(crate) fn save_tax_rate(db: &Db, ctx: &Ctx, mut rate: TaxRate) -> ApiResult<
 }
 
 /// Product columns. Parameter ?1 is the store id for the stock sum.
-const PRODUCT_SELECT: &str = "SELECT p.id,p.name,p.sku,p.category_id,p.brand_id,p.hsn,p.tax_rate_id,p.base_unit,p.mrp,p.price,p.is_weighed,p.plu,
+pub(crate) const PRODUCT_SELECT: &str = "SELECT p.id,p.name,p.sku,p.category_id,p.brand_id,p.hsn,p.tax_rate_id,p.base_unit,p.mrp,p.price,p.is_weighed,p.plu,
  p.reorder_level,p.variant_of,p.schedule,p.generic_name,p.manufacturer,p.rack,p.is_active,
  (SELECT COALESCE(SUM(qty),0) FROM lot WHERE product_id=p.id AND store_id=?1),
  (SELECT group_concat(barcode, char(31)) FROM product_barcode WHERE product_id=p.id),
  (SELECT group_concat(unit||char(30)||base_qty, char(31)) FROM product_conversion WHERE product_id=p.id)
  FROM product p ";
 
-fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
+pub(crate) fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
     let barcodes: Option<String> = r.get(20)?;
     let conversions: Option<String> = r.get(21)?;
     Ok(Product {
@@ -276,6 +276,153 @@ pub(crate) fn search(
     Ok(out)
 }
 
+/// Product list with filters. All filters run in SQL. Returns one page in name order and the total count.
+/// `extra_where` is a fixed SQL condition on `p` (it can use ?1 = the store id). Empty = no condition.
+pub(crate) fn search_filtered(
+    conn: &Connection,
+    store_id: &str,
+    query: &str,
+    filter: &ProductFilter,
+    extra_where: &str,
+    limit: u32,
+    offset: u32,
+) -> ApiResult<(Vec<Product>, u32)> {
+    use rusqlite::types::Value;
+    let limit = if limit == 0 { 50 } else { limit.min(500) };
+    let mut args: Vec<Value> = vec![Value::Text(store_id.to_string())];
+    // `?1 IS NOT NULL` keeps parameter 1 in use when no condition needs the store.
+    let mut conds: Vec<String> = vec!["?1 IS NOT NULL".to_string()];
+    let push = |args: &mut Vec<Value>, v: Value| -> usize {
+        args.push(v);
+        args.len()
+    };
+    if !filter.include_inactive {
+        conds.push("p.is_active=1".into());
+    }
+    if let Some(category) = filter.category_id.as_ref().filter(|c| !c.is_empty()) {
+        let n = push(&mut args, Value::Text(category.clone()));
+        conds.push(format!("p.category_id=?{n}"));
+    }
+    if let Some(brand) = filter.brand_id.as_ref().filter(|b| !b.is_empty()) {
+        let n = push(&mut args, Value::Text(brand.clone()));
+        conds.push(format!("p.brand_id=?{n}"));
+    }
+    let q = query.trim();
+    if !q.is_empty() {
+        let mut parts: Vec<String> = Vec::new();
+        let terms = fts_query(q);
+        if !terms.is_empty() {
+            let n = push(&mut args, Value::Text(terms));
+            parts.push(format!(
+                "p.id IN (SELECT m.product_id FROM product_fts JOIN product_fts_map m ON m.id=product_fts.rowid WHERE product_fts MATCH ?{n})"
+            ));
+        }
+        if !q.contains(char::is_whitespace) {
+            let lo = push(&mut args, Value::Text(q.to_string()));
+            let hi = push(&mut args, Value::Text(format!("{q}\u{10FFFF}")));
+            parts.push(format!("p.id IN (SELECT product_id FROM product_barcode WHERE barcode>=?{lo} AND barcode<?{hi})"));
+        }
+        if parts.is_empty() {
+            return Ok((Vec::new(), 0));
+        }
+        conds.push(format!("({})", parts.join(" OR ")));
+    }
+    const STOCK: &str = "(SELECT COALESCE(SUM(qty),0) FROM lot WHERE product_id=p.id AND store_id=?1)";
+    match filter.stock_state {
+        StockState::All => {}
+        StockState::InStock => conds.push(format!("{STOCK} > 0")),
+        StockState::Out => conds.push(format!("{STOCK} <= 0")),
+        StockState::Low => conds.push(format!("p.reorder_level > 0 AND {STOCK} > 0 AND {STOCK} <= p.reorder_level")),
+        StockState::Expiring | StockState::Expired => {
+            let settings = db::org_settings(conn)?;
+            let today = push(&mut args, Value::Text(db::local_date(&settings.timezone)));
+            let range = if filter.stock_state == StockState::Expired {
+                format!("l.expiry < ?{today}")
+            } else {
+                let days = push(&mut args, Value::Text(format!("+{} days", settings.near_expiry_days)));
+                format!("l.expiry >= ?{today} AND l.expiry <= date(?{today}, ?{days})")
+            };
+            conds.push(format!(
+                "EXISTS(SELECT 1 FROM lot l WHERE l.product_id=p.id AND l.store_id=?1 AND l.qty > 0 AND l.expiry <> '' AND {range})"
+            ));
+        }
+    }
+    if !extra_where.trim().is_empty() {
+        conds.push(format!("({extra_where})"));
+    }
+    let filter_sql = conds.join(" AND ");
+    let total: u32 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM product p WHERE {filter_sql}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let limit_n = push(&mut args, Value::Integer(i64::from(limit)));
+    let offset_n = push(&mut args, Value::Integer(i64::from(offset)));
+    let rows = query_all(
+        conn,
+        &format!("{PRODUCT_SELECT} WHERE {filter_sql} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?{limit_n} OFFSET ?{offset_n}"),
+        rusqlite::params_from_iter(args.iter()),
+        product_from_row,
+    )?;
+    Ok((rows, total))
+}
+
+pub(crate) fn search_products_filtered(
+    db: &Db,
+    ctx: &Ctx,
+    query: &str,
+    filter: &ProductFilter,
+    limit: u32,
+    offset: u32,
+) -> ApiResult<(Vec<Product>, u32)> {
+    db.with_conn(|c| search_filtered(c, &ctx.store_id, query, filter, "", limit, offset))
+}
+
+pub(crate) fn delete_category(db: &Db, ctx: &Ctx, id: &Id) -> ApiResult<()> {
+    db.with_tx(|tx| {
+        require_perm(tx, ctx, perm::CATALOG_EDIT)?;
+        let name: Option<String> = opt(tx.query_row("SELECT name FROM category WHERE id=?1", [id], |r| r.get(0)))?;
+        let name = name.ok_or_else(|| ApiError::NotFound("category".into()))?;
+        let (products, children, offers): (i64, i64, i64) = tx
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM product WHERE category_id=?1), (SELECT COUNT(*) FROM category WHERE parent_id=?1),
+                        (SELECT COUNT(*) FROM offer WHERE scope='CATEGORY' AND scope_id=?1)",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(internal)?;
+        if products + children + offers > 0 {
+            return Err(ApiError::Conflict(format!(
+                "The category {name} is in use: {products} products, {children} child categories, {offers} offers. Move them first."
+            )));
+        }
+        tx.execute("DELETE FROM category WHERE id=?1", [id]).map_err(internal)?;
+        audit(tx, ctx, "category", id, "delete", &serde_json::json!({ "name": name }).to_string(), "")
+    })
+}
+
+pub(crate) fn delete_brand(db: &Db, ctx: &Ctx, id: &Id) -> ApiResult<()> {
+    db.with_tx(|tx| {
+        require_perm(tx, ctx, perm::CATALOG_EDIT)?;
+        let name: Option<String> = opt(tx.query_row("SELECT name FROM brand WHERE id=?1", [id], |r| r.get(0)))?;
+        let name = name.ok_or_else(|| ApiError::NotFound("brand".into()))?;
+        let (products, offers): (i64, i64) = tx
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM product WHERE brand_id=?1), (SELECT COUNT(*) FROM offer WHERE scope='BRAND' AND scope_id=?1)",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(internal)?;
+        if products + offers > 0 {
+            return Err(ApiError::Conflict(format!("The brand {name} is in use: {products} products, {offers} offers. Move them first.")));
+        }
+        tx.execute("DELETE FROM brand WHERE id=?1", [id]).map_err(internal)?;
+        audit(tx, ctx, "brand", id, "delete", &serde_json::json!({ "name": name }).to_string(), "")
+    })
+}
+
 pub(crate) fn search_products(
     db: &Db,
     ctx: &Ctx,
@@ -311,6 +458,9 @@ pub(crate) fn save_product(db: &Db, ctx: &Ctx, mut product: Product) -> ApiResul
     }
     if product.base_unit.trim().is_empty() {
         product.base_unit = "pcs".into();
+    }
+    if product.barcodes.iter().any(|b| rasidu_core::locations::parse_bin_scan_code(b).is_some() || b.trim().to_uppercase().starts_with(rasidu_core::locations::SCAN_PREFIX)) {
+        return Err(ApiError::Validation("A barcode cannot start with LOC: because bin labels use that prefix.".into()));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::CATALOG_EDIT)?;

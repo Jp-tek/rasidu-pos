@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Checkout, Shell } from "state.slint";
-import { Btn, Card, Heading, Muted, Label, KeyChip, Tag } from "components/base.slint";
+import { Btn, Surface, Heading, Muted, Label, KeyChip, Tag } from "components/base.slint";
 import { TextField } from "components/inputs.slint";
 
 component TotalRow inherits HorizontalLayout {
@@ -61,8 +61,8 @@ export component CheckoutView inherits Rectangle {
             return reject;
         }
         HorizontalLayout {
-            padding: Theme.s4;
-            spacing: Theme.s4;
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
             // Left: input, results, cart.
             VerticalLayout {
                 spacing: Theme.s3;
@@ -86,7 +86,7 @@ export component CheckoutView inherits Rectangle {
                         VerticalLayout { alignment: center; Btn { text: "Open shift"; clicked => { Checkout.command("open-shift"); } } }
                     }
                 }
-                if Checkout.results.length > 0: Card {
+                if Checkout.results.length > 0: Surface {
                     height: min(Checkout.results.length * 40px + 2px, 242px);
                     clip: true;
                     ListView {
@@ -106,7 +106,7 @@ export component CheckoutView inherits Rectangle {
                         }
                     }
                 }
-                Card {
+                Surface {
                     vertical-stretch: 1;
                     clip: true;
                     VerticalLayout {
@@ -118,10 +118,10 @@ export component CheckoutView inherits Rectangle {
                                 padding-right: Theme.s3 + 14px;
                                 spacing: Theme.s2;
                                 Muted { text: "Item"; horizontal-stretch: 1; font-weight: Theme.weight-semibold; }
-                                Muted { text: "Qty"; width: 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
-                                Muted { text: "Price"; width: 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
-                                Muted { text: "Disc."; width: 80px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
-                                Muted { text: "Total"; width: 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Qty"; width: Theme.compact ? 80px : 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Price"; width: Theme.compact ? 80px : 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Disc."; width: Theme.compact ? 64px : 80px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Total"; width: Theme.compact ? 96px : 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
                             }
                         }
                         if Checkout.lines.length == 0: Rectangle {
@@ -150,10 +150,10 @@ export component CheckoutView inherits Rectangle {
                                         Label { text: l.name; font-weight: Theme.weight-medium; }
                                         Muted { text: l.sub; color: l.warn ? Theme.error : Theme.text-secondary; }
                                     }
-                                    Label { text: l.qty + " " + l.unit; width: 90px; horizontal-alignment: right; }
-                                    Label { text: l.price; width: 90px; horizontal-alignment: right; }
-                                    Label { text: l.discount; width: 80px; horizontal-alignment: right; color: Theme.text-secondary; }
-                                    Label { text: l.total; width: 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                    Label { text: l.qty + " " + l.unit; width: Theme.compact ? 80px : 90px; horizontal-alignment: right; }
+                                    Label { text: l.price; width: Theme.compact ? 80px : 90px; horizontal-alignment: right; }
+                                    Label { text: l.discount; width: Theme.compact ? 64px : 80px; horizontal-alignment: right; color: Theme.text-secondary; }
+                                    Label { text: l.total; width: Theme.compact ? 96px : 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
                                 }
                                 Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                             }
@@ -171,9 +171,9 @@ export component CheckoutView inherits Rectangle {
             }
             // Right: customer, totals, actions.
             VerticalLayout {
-                width: 340px;
+                width: Theme.compact ? 300px : 340px;
                 spacing: Theme.s3;
-                Card {
+                Surface {
                     height: 64px;
                     HorizontalLayout {
                         padding: Theme.s3;
@@ -187,7 +187,7 @@ export component CheckoutView inherits Rectangle {
                         VerticalLayout { alignment: center; Btn { text: "Customer"; key-hint: "F6"; clicked => { Checkout.command("customer"); } } }
                     }
                 }
-                Card {
+                Surface {
                     vertical-stretch: 1;
                     VerticalLayout {
                         padding: Theme.s4;

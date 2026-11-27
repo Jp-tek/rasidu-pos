@@ -101,14 +101,8 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     shell.on_toggle_theme(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let t = ui.global::<Theme>();
-        let dark = !t.get_dark();
-        t.set_dark(dark);
-        let prefs = with(|s| {
-            s.prefs.dark = dark;
-            s.prefs.clone()
-        });
-        crate::prefs::save(&app::data_dir(), &prefs);
+        let dark = ui.global::<Theme>().get_dark();
+        crate::shell::update_prefs(&ui, |p| p.theme = if dark { "light".into() } else { "dark".into() });
     });
 }
 
@@ -164,7 +158,7 @@ fn session_result(ui: &AppWindow, r: ApiResult<Session>) {
 }
 
 /// Loads the store, register, settings and shift. Then shows the main view.
-fn enter(_ui: &AppWindow, session: Session) {
+pub(crate) fn enter(_ui: &AppWindow, session: Session) {
     let user = session.user.clone();
     bg(
         move |b| {
@@ -194,6 +188,7 @@ fn enter(_ui: &AppWindow, session: Session) {
         move |ui, (ctx, store, settings, shift)| {
             let sh = ui.global::<Shell>();
             sh.set_user_name(session.user.name.as_str().into());
+            sh.set_user_role(rasidu_core::perm::role_name(session.user.role).into());
             sh.set_store_name(
                 store
                     .as_ref()
@@ -215,7 +210,7 @@ fn enter(_ui: &AppWindow, session: Session) {
             });
             if with(|s| !s.cart.is_empty()) {
                 crate::checkout::cart_changed(ui);
-                app::toast(ui, "The open bill is back. Press F1 to continue.", 0);
+                app::toast(ui, "The open bill is back. Press F12 to continue.", 0);
             }
             set_shift(ui, shift);
             crate::pages::refresh_sync_badge(ui);
@@ -225,7 +220,12 @@ fn enter(_ui: &AppWindow, session: Session) {
             } else {
                 String::new()
             };
-            crate::pages::navigate(ui, if first.is_empty() { "home" } else { &first });
+            crate::shell::refresh_nav(ui);
+            crate::shell_menu::refresh_stores(ui);
+            crate::shell_menu::refresh_user_menu(ui);
+            let first = if first.is_empty() || !crate::shell::can_open(&first) { "home".to_string() } else { first };
+            crate::shell::navigate(ui, &first);
+            ui.invoke_refocus();
             #[cfg(debug_assertions)]
             crate::dev::start(ui);
         },

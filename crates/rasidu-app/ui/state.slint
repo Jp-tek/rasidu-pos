@@ -1,4 +1,5 @@
 // Shared data types and globals. Rust fills the properties and handles the callbacks.
+import { MenuItem } from "components/nav.slint";
 
 export struct TableColumn { title: string, weight: float, right: bool }
 // tone: 0 normal, 1 muted, 2 danger, 3 success.
@@ -10,26 +11,63 @@ export struct FormField { key: string, label: string, value: string, kind: strin
 export struct CartRow { key: string, name: string, sub: string, qty: string, unit: string, price: string, discount: string, total: string, warn: bool }
 export struct Tender { mode: string, amount: string, reference: string }
 
+// One row of the sidebar. `header` = a group title row.
+export struct NavEntry { id: string, label: string, icon: string, header: bool, badge: string, key: string }
+// One row of the command menu. `group`: "Screen", "Action", "Product", "Customer", "Bill".
+export struct CmdItem { id: string, icon: string, title: string, sub: string, group: string }
+
 export global Shell {
     // "loading" | "onboarding" | "login" | "main" | "fatal"
     in-out property <string> view: "loading";
+    // Id of the current screen. Example: "home", "sell", "products".
     in-out property <string> page: "home";
+    // "sell" | "built" | "legacy" | "placeholder". Rust sets it from the registry.
+    in property <string> screen-kind: "built";
+    in property <string> screen-title;
+    in property <string> screen-icon;
     // "" | "form" | "picker" | "payment"
     in-out property <string> modal: "";
     in property <string> store-name;
     in property <string> user-name;
+    in property <string> user-role;
     in property <string> shift-text: "No shift";
     in property <bool> shift-open;
     in property <string> sync-text: "Sync off";
+    // 0 off, 1 on, 2 pending changes, 3 problem.
+    in property <int> sync-state;
     in property <string> fatal-text;
     in-out property <string> toast-text;
     in-out property <int> toast-tone;
     in-out property <string> toast-action;
+    // Sidebar
+    in property <[NavEntry]> nav;
+    in-out property <bool> rail;
+    // The window is narrower than 1100 px. `main.slint` sets it.
+    in-out property <bool> narrow;
+    // Top bar menus
+    in property <[MenuItem]> stores;
+    in property <[MenuItem]> user-menu;
+    // Command menu
+    in-out property <bool> command-open;
+    in property <[CmdItem]> commands;
+    in-out property <int> command-index;
+    in property <bool> command-busy;
+    in-out property <bool> help-open;
     callback toast-action-clicked();
     callback navigate(string);
     callback toggle-theme();
+    callback toggle-rail();
     callback logout();
     callback escape();
+    callback store-picked(string);
+    callback user-action(string);
+    callback shift-clicked();
+    callback sync-clicked();
+    callback open-command();
+    callback command-search(string);
+    callback command-run(int);
+    // The OS changed between light and dark.
+    callback system-theme-changed(bool);
 }
 
 export global Auth {

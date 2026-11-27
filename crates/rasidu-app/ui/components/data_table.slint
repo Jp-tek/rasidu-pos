@@ -1,0 +1,243 @@
+// Table: sortable headers, column minimum widths, sticky header, row actions, loading and empty states,
+// row count and pagination footer. Rust builds `spec` with `shell::table_spec`.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { IconBtn, Muted } from "base.slint";
+import { EmptyState, Skeleton } from "feedback.slint";
+import { Pagination } from "nav.slint";
+
+// width: the minimum width. stretch: the share of the free space (0 = fixed width).
+export struct TableCol { title: string, width: length, stretch: float, right: bool, sortable: bool }
+// fixed: the sum of the column widths. stretch: the sum of the stretch values.
+export struct TableSpec { columns: [TableCol], fixed: length, stretch: float }
+export struct RowAction { id: string, label: string, icon: string }
+
+export component Table inherits Rectangle {
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> totals;
+    in-out property <int> selected: -1;
+    // Index of the sorted column. -1 = no sort.
+    in property <int> sort-column: -1;
+    in property <bool> sort-ascending: true;
+    in property <bool> loading;
+    in property <string> empty-icon: "inbox";
+    in property <string> empty-title: "Nothing here yet";
+    in property <string> empty-text;
+    in property <string> empty-action;
+    // Example: "1 to 50 of 312 products". Empty = no footer text.
+    in property <string> count-text;
+    // `page-count` = 0 hides the page control.
+    in property <int> page;
+    in property <int> page-count;
+    in property <[RowAction]> row-actions;
+    in property <string> label;
+    // false = no border and no radius, for a table that fills a Card.
+    in property <bool> framed: true;
+    callback sort(int);
+    callback row-selected(int);
+    callback row-activated(int);
+    callback row-action(string, string);
+    callback page-changed(int);
+    callback empty-action-clicked();
+    out property <bool> has-focus: fs.has-focus;
+    public function focus-table() { fs.focus(); }
+
+    private property <length> gap: Theme.s3;
+    private property <length> side: Theme.card-padding;
+    private property <length> actions-width: root.row-actions.length * (Theme.size-sm + 2px);
+    private property <length> free: max(0px, self.width - 2 * side - 14px - actions-width - spec.fixed - gap * max(0, spec.columns.length - 1));
+    private property <bool> has-footer: root.count-text != "" || root.page-count > 1;
+    pure function col-width(i: int) -> length {
+        return spec.columns[i].width + (spec.stretch > 0 ? free * spec.columns[i].stretch / spec.stretch : 0px);
+    }
+
+    background: Theme.card;
+    border-radius: framed ? Theme.radius-container : 0px;
+    border-width: framed ? Theme.border-width : 0px;
+    border-color: Theme.border;
+    clip: true;
+    min-width: 200px;
+    min-height: 120px;
+    accessible-role: table;
+    accessible-label: root.label + ", " + root.rows.length + " rows";
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                if (root.selected < root.rows.length - 1) {
+                    root.selected += 1;
+                    root.row-selected(root.selected);
+                }
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                if (root.selected > 0) {
+                    root.selected -= 1;
+                    root.row-selected(root.selected);
+                }
+                return accept;
+            }
+            if (e.text == Key.Return && root.selected >= 0) {
+                root.row-activated(root.selected);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Header. It stays in place when the rows scroll.
+    Rectangle {
+        y: 0;
+        height: Theme.size-lg;
+        background: Theme.muted;
+        for c[i] in root.spec.columns: Rectangle {
+            x: root.side + i * root.gap + (i == 0 ? 0px : root.x-of(i));
+            width: root.col-width(i);
+            accessible-role: AccessibleRole.text;
+            accessible-label: c.title;
+            hta := TouchArea {
+                enabled: c.sortable;
+                mouse-cursor: c.sortable ? pointer : default;
+                clicked => { root.sort(i); }
+            }
+            HorizontalLayout {
+                alignment: c.right ? end : start;
+                spacing: 2px;
+                Text {
+                    text: c.title;
+                    color: root.sort-column == i || hta.has-hover ? Theme.text-primary : Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.sort-column == i: VerticalLayout {
+                    alignment: center;
+                    Icon { name: root.sort-ascending ? "arrow-up" : "arrow-down"; size: 12px; colour: Theme.text-primary; }
+                }
+            }
+        }
+    }
+
+    // Rows.
+    Rectangle {
+        y: Theme.size-lg;
+        height: root.height - Theme.size-lg - (root.has-footer ? Theme.size-lg + 2px : 0px) - (root.totals.length > 0 ? Theme.size-lg : 0px);
+        if !root.loading && root.rows.length > 0: ListView {
+            for r[i] in root.rows: Rectangle {
+                height: Theme.row-height;
+                background: i == root.selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: r.cells[0];
+                accessible-item-selected: i == root.selected;
+                rta := TouchArea {
+                    clicked => {
+                        root.selected = i;
+                        fs.focus();
+                        root.row-selected(i);
+                    }
+                    double-clicked => { root.row-activated(i); }
+                }
+                for cell[j] in r.cells: Text {
+                    x: root.side + j * root.gap + (j == 0 ? 0px : root.x-of(j));
+                    width: root.col-width(j);
+                    text: cell;
+                    color: r.tone == 1 ? Theme.text-secondary : r.tone == 2 ? Theme.error : r.tone == 3 ? Theme.success : Theme.text-primary;
+                    horizontal-alignment: root.spec.columns[j].right ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.row-actions.length > 0 && (rta.has-hover || i == root.selected): HorizontalLayout {
+                    x: parent.width - root.actions-width - root.side;
+                    width: root.actions-width;
+                    spacing: 2px;
+                    for a in root.row-actions: VerticalLayout {
+                        alignment: center;
+                        IconBtn {
+                            icon: a.icon;
+                            label: a.label;
+                            size: Theme.size-sm;
+                            tip-side: "left";
+                            clicked => { root.row-action(a.id, r.id); }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+                // The keyboard focus shows on the selected row, not around the table.
+                Rectangle {
+                    visible: fs.has-focus && i == root.selected;
+                    border-width: Theme.focus-width;
+                    border-color: Theme.accent;
+                    border-radius: Theme.radius-inner;
+                }
+            }
+        }
+        if root.loading: VerticalLayout {
+            alignment: start;
+            for n in 6: Rectangle {
+                height: Theme.row-height;
+                Skeleton {
+                    x: root.side;
+                    width: parent.width * (n == 1 || n == 4 ? 45% : 62%);
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            }
+        }
+        if !root.loading && root.rows.length == 0: EmptyState {
+            icon: root.empty-icon;
+            title: root.empty-title;
+            text: root.empty-text;
+            action: root.empty-action;
+            action-clicked => { root.empty-action-clicked(); }
+        }
+    }
+
+    // Totals row.
+    if root.totals.length > 0: Rectangle {
+        y: root.height - Theme.size-lg - (root.has-footer ? Theme.size-lg + 2px : 0px);
+        height: Theme.size-lg;
+        background: Theme.muted;
+        for t[j] in root.totals: Text {
+            x: root.side + j * root.gap + (j == 0 ? 0px : root.x-of(j));
+            width: root.col-width(j);
+            text: t;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: root.spec.columns[j].right ? right : left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Footer: row count and pages.
+    if root.has-footer: Rectangle {
+        y: root.height - Theme.size-lg - 2px;
+        height: Theme.size-lg + 2px;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: root.side;
+            padding-right: root.side - 4px;
+            Muted { text: root.count-text; horizontal-stretch: 1; }
+            if root.page-count > 1: Pagination {
+                page: root.page;
+                page-count: root.page-count;
+                changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+
+    // Left edge of column `i`, without the side padding and the gaps. Slint has no loop: 12 columns maximum.
+    pure function x-of(i: int) -> length {
+        return (i > 0 ? col-width(0) : 0px) + (i > 1 ? col-width(1) : 0px) + (i > 2 ? col-width(2) : 0px) + (i > 3 ? col-width(3) : 0px)
+            + (i > 4 ? col-width(4) : 0px) + (i > 5 ? col-width(5) : 0px) + (i > 6 ? col-width(6) : 0px) + (i > 7 ? col-width(7) : 0px)
+            + (i > 8 ? col-width(8) : 0px) + (i > 9 ? col-width(9) : 0px) + (i > 10 ? col-width(10) : 0px);
+    }
+}

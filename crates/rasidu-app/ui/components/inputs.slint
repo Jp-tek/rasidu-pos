@@ -1,5 +1,6 @@
-// Input components: TextField, Select (segmented), Check.
+// Input components: TextField, Select (segmented), Check, Switch.
 import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
 
 export component TextField inherits Rectangle {
     in-out property <string> text <=> ti.text;
@@ -8,6 +9,21 @@ export component TextField inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> large: false;
     in property <bool> align-end: false;
+    // Leading icon name. Empty = no icon.
+    in property <string> icon;
+    // Red border for a value that is not valid.
+    in property <bool> has-error: false;
+    // Accessible name. Default: the placeholder.
+    in property <string> label;
+    callback blurred();
+    changed has-focus => {
+        if (!self.has-focus) { root.blurred(); }
+    }
+    accessible-role: text-input;
+    accessible-label: root.label != "" ? root.label : root.placeholder;
+    accessible-value: root.password ? "" : ti.text;
+    accessible-enabled: root.enabled;
+    private property <length> lead: root.icon != "" ? Theme.s3 + 16px + Theme.s2 : Theme.s3;
     out property <bool> has-focus: ti.has-focus;
     callback accepted(string);
     callback edited(string);
@@ -17,15 +33,23 @@ export component TextField inherits Rectangle {
     min-width: 60px;
     horizontal-stretch: 1;
     border-radius: Theme.radius-element;
-    border-width: ti.has-focus ? Theme.focus-width : Theme.border-width;
-    border-color: ti.has-focus ? Theme.accent : Theme.border-emphasized;
+    border-width: ti.has-focus || has-error ? Theme.focus-width : Theme.border-width;
+    border-color: has-error ? Theme.error : ti.has-focus ? Theme.accent : Theme.border-emphasized;
+    animate border-color { duration: Theme.duration-fast; }
+    if root.icon != "": Icon {
+        x: Theme.s3;
+        name: root.icon;
+        size: 16px;
+        colour: Theme.icon-secondary;
+    }
     background: enabled ? Theme.surface : Theme.muted;
     Rectangle {
-        x: Theme.s3;
-        width: parent.width - 2 * Theme.s3;
+        x: root.lead;
+        width: parent.width - root.lead - Theme.s3;
         clip: true;
         Text {
             visible: ti.text == "";
+            accessible-role: none;
             text: root.placeholder;
             color: Theme.text-disabled;
             font-size: ti.font-size;
@@ -35,6 +59,7 @@ export component TextField inherits Rectangle {
             height: 100%;
         }
         ti := TextInput {
+            accessible-role: none;
             width: 100%;
             height: 100%;
             enabled: root.enabled;
@@ -58,6 +83,10 @@ export component Select inherits Rectangle {
     in property <string> value;
     callback selected(string);
     private property <int> index: 0;
+    in property <string> label;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.value;
     height: Theme.size-lg;
     horizontal-stretch: 1;
     border-radius: Theme.radius-element;
@@ -110,8 +139,14 @@ export component Check inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback toggled(bool);
+    in property <bool> enabled: true;
     height: Theme.size-lg;
     horizontal-stretch: 1;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
@@ -152,6 +187,67 @@ export component Check inherits Rectangle {
             vertical-alignment: center;
             wrap: word-wrap;
             horizontal-stretch: 1;
+        }
+    }
+}
+
+// Switch for a setting that is on or off. The change applies at once or with the Save bar of the form.
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 24px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggled(!root.checked); }
+    Rectangle {
+        border-radius: 12px;
+        background: root.checked ? Theme.accent : Theme.track;
+        animate background { duration: Theme.duration-fast; }
+    }
+    Rectangle {
+        visible: fs.has-focus;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 15px;
+        border-width: Theme.focus-width;
+        border-color: Theme.accent;
+    }
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.on-accent;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow-color;
+        animate x { duration: Theme.duration-fast; easing: ease-out; }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.checked); }
         }
     }
 }

@@ -1,0 +1,135 @@
+// Charts: BarChart, Sparkline, SplitBar. Rust gives display-ready texts and scaled values.
+import { Theme } from "../theme.slint";
+import { Muted } from "base.slint";
+
+export struct BarPoint { label: string, value: float, text: string, highlight: bool }
+
+// Vertical bars with a value above and a label below each bar. `top` is the scale maximum.
+export component BarChart inherits Rectangle {
+    in property <[BarPoint]> points;
+    in property <float> top: 1;
+    in property <string> label;
+    private property <length> plot: self.height - 44px;
+    min-height: 120px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+    // Base line.
+    Rectangle {
+        y: root.height - 23px;
+        height: 1px;
+        background: Theme.border-emphasized;
+    }
+    HorizontalLayout {
+        spacing: Theme.compact ? 6px : 12px;
+        for p in root.points: Rectangle {
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-label: p.label + ": " + p.text;
+            bar := Rectangle {
+                x: (parent.width - self.width) / 2;
+                width: min(56px, parent.width);
+                height: max(2px, root.plot * (root.top > 0 ? p.value / root.top : 0));
+                y: 20px + root.plot - self.height;
+                border-top-left-radius: Theme.radius-inner;
+                border-top-right-radius: Theme.radius-inner;
+                background: p.value <= 0 ? Theme.track : (p.highlight || bta.has-hover) ? Theme.chart-1 : Theme.accent-muted;
+                animate height { duration: Theme.duration-slow; easing: ease-out; }
+                animate background { duration: Theme.duration-fast; }
+            }
+            bta := TouchArea { }
+            Text {
+                y: bar.y - 18px;
+                height: 16px;
+                width: parent.width;
+                text: p.text;
+                color: p.highlight || bta.has-hover ? Theme.text-primary : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: p.highlight ? Theme.weight-semibold : Theme.weight-normal;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                y: root.height - 18px;
+                height: 18px;
+                width: parent.width;
+                text: p.label;
+                color: p.highlight ? Theme.text-primary : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: p.highlight ? Theme.weight-semibold : Theme.weight-normal;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Small trend line. `commands` is SVG path data in a view box of `vw` x `vh` (see `shell::spark_path`).
+export component Sparkline inherits Rectangle {
+    in property <string> commands;
+    in property <float> vw: 100;
+    in property <float> vh: 28;
+    in property <brush> colour: Theme.chart-1;
+    in property <string> label;
+    height: 28px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.vw;
+        viewbox-height: root.vh;
+        commands: root.commands;
+        stroke: root.colour;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+}
+
+// colour: index 1 to 6 of the chart colours.
+export struct Segment { label: string, text: string, share: float, colour: int }
+
+component Dot inherits Rectangle {
+    in property <int> colour;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: colour == 1 ? Theme.chart-1 : colour == 2 ? Theme.chart-2 : colour == 3 ? Theme.chart-3 : colour == 4 ? Theme.chart-4 : colour == 5 ? Theme.chart-5 : Theme.chart-6;
+}
+
+// One horizontal bar split in parts, with a legend. Used for the payment mode split.
+export component SplitBar inherits VerticalLayout {
+    in property <[Segment]> segments;
+    in property <string> empty-text: "No data yet";
+    spacing: Theme.s3;
+    alignment: start;
+    Rectangle {
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.neutral;
+        clip: true;
+        HorizontalLayout {
+            spacing: 2px;
+            for s in root.segments: Dot {
+                visible: s.share > 0;
+                colour: s.colour;
+                border-radius: 0px;
+                height: 12px;
+                width: max(0px, (parent.width - 2px * (root.segments.length - 1)) * s.share);
+            }
+        }
+    }
+    if root.segments.length == 0: Muted { text: root.empty-text; height: 22px; }
+    VerticalLayout {
+        spacing: Theme.s1;
+        for s in root.segments: HorizontalLayout {
+            height: 24px;
+            spacing: Theme.s2;
+            accessible-role: AccessibleRole.text;
+            accessible-label: s.label + ": " + s.text;
+            VerticalLayout { alignment: center; Dot { colour: s.colour; } }
+            Text { text: s.label; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Text { text: s.text; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; }
+            Text { text: Math.round(s.share * 100) + "%"; color: Theme.text-secondary; width: 40px; vertical-alignment: center; horizontal-alignment: right; }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 // Onboarding screen (FND-03): organisation, profile, store, owner, PIN, demo data.
 import { Theme } from "theme.slint";
 import { Auth } from "state.slint";
-import { Btn, Card, Heading, Muted, Label } from "components/base.slint";
+import { Btn, Surface, Heading, Muted, Label } from "components/base.slint";
 import { TextField, Select, Check } from "components/inputs.slint";
 
 component Row inherits HorizontalLayout {
@@ -19,7 +19,7 @@ export component OnboardingView inherits Rectangle {
     function go() {
         Auth.onboard(org.text, root.profile, store.text, state.text, gstin.text, owner.text, user.text, pass.text, pin.text, root.demo);
     }
-    Card {
+    Surface {
         width: min(640px, parent.width - 48px);
         height: min(lay.preferred-height, parent.height - 32px);
         lay := VerticalLayout {

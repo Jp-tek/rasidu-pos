@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 
 use crate::app::*;
 use crate::money::*;
-use crate::pages::{self, saved_reload};
+use crate::pages::saved_reload;
 use crate::purchases::{find_one, is_date};
 use crate::{AppWindow, Page};
 
@@ -1337,7 +1337,7 @@ pub fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
                             if res.errors.is_empty() { 3 } else { 0 },
                         );
                         with(|s| s.import_result = Some(res));
-                        pages::load(ui);
+                        crate::shell::reload(ui);
                     }
                     Err(e) => form_error(ui, &err_text(&e)),
                 },

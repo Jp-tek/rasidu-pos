@@ -1,0 +1,369 @@
+// Form building blocks: FormSection, FormRow, DateField, ComboBox, Stepper.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Muted, IconBtn, FocusRing } from "base.slint";
+import { TextField } from "inputs.slint";
+
+// Formatting callbacks. Rust sets them once (src/shell.rs). Use them in bindings.
+export global Fmt {
+    // ISO date or instant -> "27 Nov 2026".
+    pure callback date(string) -> string;
+    // ISO date or instant -> "Fri 27 Nov".
+    pure callback day(string) -> string;
+    // RFC 3339 instant -> "3:46 pm".
+    pure callback time(string) -> string;
+    // RFC 3339 instant -> "27 Nov 2026, 3:46 pm".
+    pure callback date-time(string) -> string;
+    // Text that the user types ("27/11/2026", "27 nov", "2026-11-27", "today") -> ISO date. Empty = not valid.
+    pure callback parse-date(string) -> string;
+    // Preset name -> ISO date. Names: "today", "yesterday", "week-start", "month-start", "year-start", "month-end".
+    pure callback preset-date(string) -> string;
+}
+
+// A titled group of form rows. It draws a title column on the left on wide screens.
+export component FormSection inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: Theme.gap;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-semibold;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// One setting: label and help text on the left, the control on the right, the error below.
+export component FormRow inherits Rectangle {
+    in property <string> label;
+    in property <string> help;
+    in property <string> error;
+    // Width of the control column.
+    in property <length> control-width: Theme.compact ? 280px : 320px;
+    min-height: lay.min-height;
+    lay := HorizontalLayout {
+        spacing: Theme.s5;
+        padding-top: Theme.compact ? 6px : 10px;
+        padding-bottom: Theme.compact ? 6px : 10px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-medium;
+                wrap: word-wrap;
+            }
+            if root.help != "": Text {
+                text: root.help;
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if root.error != "": HorizontalLayout {
+                spacing: Theme.s1;
+                alignment: start;
+                Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+                Text {
+                    text: root.error;
+                    color: Theme.error;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
+                }
+            }
+        }
+        // The control fills this column. Wrap a small control in a layout with `alignment: end`.
+        Rectangle {
+            width: root.control-width;
+            horizontal-stretch: 0;
+            min-height: inner.min-height;
+            inner := VerticalLayout {
+                alignment: center;
+                @children
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+struct DatePreset { id: string, label: string }
+
+// Date field. The user types a date in a common form, or selects a preset from the menu.
+// `value` is the ISO date (YYYY-MM-DD). The field shows "27 Nov 2026".
+export component DateField inherits Rectangle {
+    in-out property <string> value;
+    in property <string> label: "Date";
+    in property <bool> enabled: true;
+    out property <bool> has-error;
+    callback changed(string);
+    private property <[DatePreset]> presets: [
+        { id: "today", label: "Today" },
+        { id: "yesterday", label: "Yesterday" },
+        { id: "week-start", label: "Start of this week" },
+        { id: "month-start", label: "Start of this month" },
+        { id: "year-start", label: "Start of the financial year" },
+    ];
+    function commit(text: string) {
+        if (text == "") {
+            root.has-error = false;
+            root.value = "";
+            root.changed("");
+        } else if (Fmt.parse-date(text) == "") {
+            root.has-error = true;
+        } else {
+            root.has-error = false;
+            root.value = Fmt.parse-date(text);
+            field.text = Fmt.date(root.value);
+            root.changed(root.value);
+        }
+    }
+    changed value => { field.text = Fmt.date(root.value); }
+    init => { field.text = Fmt.date(root.value); }
+    height: Theme.size-lg;
+    min-width: 150px;
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        spacing: Theme.s1;
+        field := TextField {
+            icon: "calendar";
+            label: root.label;
+            placeholder: "27 Nov 2026";
+            enabled: root.enabled;
+            has-error: root.has-error;
+            accepted(t) => { root.commit(t); }
+            blurred => { root.commit(self.text); }
+        }
+        IconBtn {
+            icon: "chevron-down";
+            label: "Date presets";
+            size: Theme.size-lg;
+            tip-side: "left";
+            enabled: root.enabled;
+            clicked => { menu.show(); }
+        }
+    }
+    menu := PopupWindow {
+        x: root.width - 230px;
+        y: root.height + 4px;
+        width: 230px;
+        height: root.presets.length * 34px + 8px;
+        Rectangle {
+            background: Theme.popover;
+            border-radius: Theme.radius-element;
+            border-width: Theme.border-width;
+            border-color: Theme.border-emphasized;
+            drop-shadow-blur: Theme.shadow-med-blur;
+            drop-shadow-offset-y: Theme.shadow-med-y;
+            drop-shadow-color: Theme.shadow-color;
+            VerticalLayout {
+                padding: 4px;
+                for p in root.presets: Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-inner + 2px;
+                    background: pta.has-hover ? Theme.overlay-hover : transparent;
+                    accessible-role: list-item;
+                    accessible-label: p.label;
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.has-error = false;
+                            root.value = Fmt.preset-date(p.id);
+                            root.changed(root.value);
+                        }
+                    }
+                    Text {
+                        x: Theme.s3;
+                        width: parent.width - 2 * Theme.s3;
+                        text: p.label;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    Muted {
+                        x: Theme.s3;
+                        width: parent.width - 2 * Theme.s3;
+                        text: Fmt.day(Fmt.preset-date(p.id));
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export struct ComboItem { id: string, title: string, sub: string, trailing: string }
+
+// Combo box with search. The owner fills `items` after each `search` call (async source).
+// The list opens below the field. A parent that clips (ListView, Card) cuts the list:
+// in that case use the shell picker (`shell::pick_product` and others) and not this component.
+export component ComboBox inherits Rectangle {
+    in-out property <string> text <=> field.text;
+    in property <string> placeholder: "Search";
+    in property <string> label;
+    in property <string> icon: "search";
+    in property <[ComboItem]> items;
+    in property <bool> loading;
+    in property <string> empty-text: "No results";
+    in property <bool> enabled: true;
+    in property <length> list-width: self.width;
+    out property <bool> open;
+    private property <int> current: 0;
+    callback search(string);
+    callback selected(ComboItem);
+    public function focus-input() { field.focus-input(); }
+    public function close() { root.open = false; }
+    function pick(i: int) {
+        if (i >= 0 && i < root.items.length) {
+            root.open = false;
+            root.selected(root.items[i]);
+        }
+    }
+    height: Theme.size-lg;
+    min-width: 160px;
+    horizontal-stretch: 1;
+    accessible-role: combobox;
+    accessible-label: root.label != "" ? root.label : root.placeholder;
+    accessible-value: field.text;
+    accessible-expanded: root.open;
+    FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (!root.open) { return reject; }
+            if (e.text == Key.DownArrow) {
+                root.current = min(root.current + 1, root.items.length - 1);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                root.current = max(root.current - 1, 0);
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.open = false;
+                return accept;
+            }
+            return reject;
+        }
+        field := TextField {
+            icon: root.icon;
+            placeholder: root.placeholder;
+            label: root.label;
+            enabled: root.enabled;
+            edited(t) => {
+                root.current = 0;
+                root.open = t != "";
+                root.search(t);
+            }
+            accepted => {
+                if (root.open) { root.pick(root.current); }
+            }
+            blurred => { root.open = false; }
+        }
+    }
+    if root.open: Rectangle {
+        x: 0;
+        y: root.height + 4px;
+        z: 100;
+        width: root.list-width;
+        height: min(root.items.length, 7) * 44px + 8px + (root.items.length == 0 ? 44px : 0px);
+        background: Theme.popover;
+        border-radius: Theme.radius-element;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: Theme.shadow-med-blur;
+        drop-shadow-offset-y: Theme.shadow-med-y;
+        drop-shadow-color: Theme.shadow-color;
+        clip: true;
+        if root.items.length == 0: Muted {
+            text: root.loading ? "Searching…" : root.empty-text;
+            horizontal-alignment: center;
+            font-size: Theme.font-base;
+        }
+        VerticalLayout {
+            padding: 4px;
+            alignment: start;
+            for it[i] in root.items: Rectangle {
+                visible: i < 7;
+                height: i < 7 ? 44px : 0px;
+                border-radius: Theme.radius-inner + 2px;
+                background: i == root.current ? Theme.accent-muted : ita.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: list-item;
+                accessible-label: it.title + " " + it.sub;
+                ita := TouchArea {
+                    mouse-cursor: pointer;
+                    // `pointer-event` runs before the field loses the focus.
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { root.pick(i); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s3;
+                    spacing: Theme.s3;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: it.title; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
+                        if it.sub != "": Muted { text: it.sub; }
+                    }
+                    Text { text: it.trailing; color: Theme.text-secondary; vertical-alignment: center; horizontal-alignment: right; }
+                }
+            }
+        }
+    }
+}
+
+// Step indicator for a flow with a small number of steps (import wizard, stock take).
+export component Stepper inherits HorizontalLayout {
+    in property <[string]> steps;
+    // Index of the current step. Steps before it show as complete.
+    in property <int> current;
+    spacing: Theme.s2;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Step " + (root.current + 1) + " of " + root.steps.length + ": " + root.steps[root.current];
+    for s[i] in root.steps: HorizontalLayout {
+        spacing: Theme.s2;
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: i < root.current ? Theme.success : i == root.current ? Theme.accent : Theme.neutral;
+            if i < root.current: Icon { name: "check"; size: 14px; colour: Theme.on-success; }
+            if i >= root.current: Text {
+                text: i + 1;
+                color: i == root.current ? Theme.on-accent : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: s;
+            color: i == root.current ? Theme.text-primary : Theme.text-secondary;
+            font-weight: i == root.current ? Theme.weight-semibold : Theme.weight-normal;
+            vertical-alignment: center;
+        }
+        if i < root.steps.length - 1: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 28px; height: 1px; background: Theme.border-emphasized; }
+        }
+    }
+}

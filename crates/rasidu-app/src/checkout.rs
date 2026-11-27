@@ -61,6 +61,8 @@ pub fn wire(ui: &AppWindow) {
         if let Some(ui) = weak.upgrade() {
             if with(|s| s.picker_id == "customer") {
                 search_customers(&ui, q.to_string());
+            } else if with(|s| s.picker_id == "shell") {
+                crate::shell_menu::picker_search(&ui, q.to_string());
             }
         }
     });
@@ -357,7 +359,7 @@ pub fn render(ui: &AppWindow) {
                         sub.push(format!("Batch {}", pl.batch_no));
                     }
                     if !pl.expiry.is_empty() {
-                        sub.push(format!("Exp {}", pl.expiry));
+                        sub.push(format!("Exp {}", crate::dates::fmt_date(&pl.expiry)));
                     }
                     if pl.tax_rate_bps > 0 {
                         sub.push(format!("GST {}", fmt_bps(pl.tax_rate_bps)));
@@ -495,8 +497,10 @@ pub fn refresh_held_count(_ui: &AppWindow) {
     bg(
         move |b| b.held_sales(&ctx),
         |ui, r| {
-            ui.global::<Checkout>()
-                .set_held_count(r.map(|h| h.len() as i32).unwrap_or(0))
+            let n = r.map(|h| h.len() as i32).unwrap_or(0);
+            ui.global::<Checkout>().set_held_count(n);
+            // The sidebar shows the number of held bills on the checkout entry.
+            crate::shell::set_badge(ui, "sell", &if n > 0 { n.to_string() } else { String::new() });
         },
     );
 }
@@ -919,6 +923,7 @@ fn picker_chosen(ui: &AppWindow, index: i32) {
                 },
             );
         }
+        "shell" => crate::shell_menu::picker_chosen(ui, index),
         _ => {}
     }
 }

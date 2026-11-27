@@ -473,10 +473,17 @@ fn run_report_conn(conn: &Connection, query: &ReportQuery) -> ApiResult<ReportTa
                 title,
                 &cols,
                 &format!(
-                    "SELECT {g} AS g, SUM(l.qty), SUM(l.taxable), SUM(l.cgst), SUM(l.sgst), SUM(l.igst), SUM(l.cess), SUM(l.total)
-                     FROM sale_line l JOIN sale s ON s.id = l.sale_id
-                     WHERE s.status = 'POSTED' AND s.bill_date >= :f AND s.bill_date <= :t AND (:s = '' OR s.store_id = :s)
-                     GROUP BY g ORDER BY g"
+                    // Net of credit notes: a return counts in the period of the return date.
+                    "SELECT g, SUM(q), SUM(tx), SUM(cg), SUM(sg), SUM(ig), SUM(cs), SUM(tt) FROM (
+                       SELECT {g} AS g, l.qty AS q, l.taxable AS tx, l.cgst AS cg, l.sgst AS sg, l.igst AS ig, l.cess AS cs, l.total AS tt
+                       FROM sale_line l JOIN sale s ON s.id = l.sale_id
+                       WHERE s.status = 'POSTED' AND s.bill_date >= :f AND s.bill_date <= :t AND (:s = '' OR s.store_id = :s)
+                       UNION ALL
+                       SELECT {g}, -x.qty, -x.taxable, -x.cgst, -x.sgst, -x.igst, -x.cess, -x.total
+                       FROM sale_return_line x JOIN sale_return r ON r.id = x.sale_return_id JOIN sale_line l ON l.id = x.sale_line_id
+                       WHERE COALESCE(NULLIF(r.return_date, ''), substr(r.at, 1, 10)) >= :f
+                         AND COALESCE(NULLIF(r.return_date, ''), substr(r.at, 1, 10)) <= :t AND (:s = '' OR r.store_id = :s)
+                     ) GROUP BY g ORDER BY g"
                 ),
                 &q,
             )
@@ -566,42 +573,29 @@ fn run_report_conn(conn: &Connection, query: &ReportQuery) -> ApiResult<ReportTa
 
 /// Ageing with first-in, first-out: collections settle the oldest debits first.
 /// So the open amount is made of the newest debits.
-fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTable> {
-    let mut st = conn
-        .prepare(
-            "SELECT c.id, c.name, c.phone, SUM(k.debit - k.credit) AS b FROM customer c JOIN khata_entry k ON k.customer_id = c.id
-             GROUP BY c.id HAVING b > 0 ORDER BY b DESC",
-        )
-        .map_err(internal)?;
-    let custs = st
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    let mut dst = conn
-        .prepare(
-            "SELECT debit, CAST(julianday(:today) - julianday(substr(at, 1, 10)) AS INTEGER) FROM khata_entry
-             WHERE customer_id = :c AND debit > 0 ORDER BY at DESC, id DESC",
-        )
-        .map_err(internal)?;
-    let mut raw = Vec::new();
-    for (id, name, phone, bal) in custs {
+/// Khata ageing for each customer with a positive balance, first in, first out:
+/// collections settle the oldest debits first, so the open amount is made of the newest debits.
+fn ageing_rows(conn: &Connection, today: &str) -> ApiResult<Vec<KhataAgeing>> {
+    let custs: Vec<(String, String, String, i64, i64, Option<String>)> = crate::db::query_all(
+        conn,
+        "SELECT c.id, c.name, c.phone, c.credit_limit, SUM(k.debit - k.credit) AS b,
+           (SELECT MAX(at) FROM khata_entry x WHERE x.customer_id = c.id AND x.kind = 'COLLECTION')
+         FROM customer c JOIN khata_entry k ON k.customer_id = c.id
+         GROUP BY c.id HAVING b > 0 ORDER BY b DESC",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+    )?;
+    let mut out = Vec::with_capacity(custs.len());
+    for (id, name, phone, limit, bal, last) in custs {
+        let debits: Vec<(i64, i64)> = crate::db::query_all(
+            conn,
+            "SELECT debit, CAST(julianday(?1) - julianday(substr(at, 1, 10)) AS INTEGER) FROM khata_entry
+             WHERE customer_id = ?2 AND debit > 0 ORDER BY at DESC, id DESC",
+            params![today, id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let mut left = bal;
         let mut b = [0i64; 4];
-        let debits = dst
-            .query_map(rusqlite::named_params! {":today": q.today, ":c": id}, |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-            })
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
         for (amt, age) in debits {
             if left <= 0 {
                 break;
@@ -618,16 +612,46 @@ fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTab
         }
         // An opening balance without a debit row goes to the oldest bucket.
         b[3] += left.max(0);
-        raw.push(vec![
-            Value::Text(name),
-            Value::Text(phone),
-            Value::Integer(b[0]),
-            Value::Integer(b[1]),
-            Value::Integer(b[2]),
-            Value::Integer(b[3]),
-            Value::Integer(bal),
-        ]);
+        out.push(KhataAgeing {
+            customer_id: id,
+            name,
+            phone,
+            days_0_30: b[0],
+            days_31_60: b[1],
+            days_61_90: b[2],
+            days_over_90: b[3],
+            total: bal,
+            credit_limit: limit,
+            last_payment_at: last,
+        });
     }
+    Ok(out)
+}
+
+/// Khata ageing as a list for the customers screen.
+pub(crate) fn khata_ageing(db: &Db, ctx: &Ctx) -> ApiResult<Vec<KhataAgeing>> {
+    crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
+    db.with_conn(|conn| {
+        let day = today(conn)?;
+        ageing_rows(conn, &day)
+    })
+}
+
+fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTable> {
+    let raw = ageing_rows(conn, &q.today)?
+        .into_iter()
+        .map(|a| {
+            vec![
+                Value::Text(a.name),
+                Value::Text(a.phone),
+                Value::Integer(a.days_0_30),
+                Value::Integer(a.days_31_60),
+                Value::Integer(a.days_61_90),
+                Value::Integer(a.days_over_90),
+                Value::Integer(a.total),
+            ]
+        })
+        .collect();
     Ok(build_table(
         title,
         &[

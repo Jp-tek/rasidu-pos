@@ -7,7 +7,6 @@ use slint::ComponentHandle;
 
 use crate::app::*;
 use crate::money::*;
-use crate::pages;
 use crate::{AppWindow, Page};
 
 /// The largest difference between the computed total and the entered total without a warning.
@@ -436,7 +435,7 @@ pub fn on_action(ui: &AppWindow, id: &str) -> bool {
                 });
                 s.pending_line = None;
             });
-            pages::load(ui);
+            crate::shell::reload(ui);
             open_find(ui);
         }
         "purchase-add" => open_find(ui),
@@ -466,7 +465,7 @@ pub fn on_action(ui: &AppWindow, id: &str) -> bool {
         },
         "purchase-cancel" => {
             with(|s| s.draft = None);
-            pages::load(ui);
+            crate::shell::reload(ui);
         }
         "purchase-save" => {
             let Some(d) = draft() else { return true };
@@ -723,7 +722,7 @@ pub fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
                             &format!("Purchase saved. Total ₹{}.", fmt_money(saved.total)),
                             3,
                         );
-                        pages::load(ui);
+                        crate::shell::reload(ui);
                     }
                     Err(e) => form_error(ui, &e),
                 },
@@ -779,7 +778,7 @@ pub fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
                     Ok(e) => {
                         close_modal(ui);
                         toast(ui, &format!("Debit note {} saved.", e.ref_no), 3);
-                        pages::load(ui);
+                        crate::shell::reload(ui);
                     }
                     Err(e) => form_error(ui, &e),
                 },

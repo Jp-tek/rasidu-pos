@@ -1,0 +1,213 @@
+// Shell overlays: command menu (Ctrl+K) and keyboard shortcut help (F1).
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Shell, CmdItem } from "../state.slint";
+import { Btn, KeyChip, Muted } from "../components/base.slint";
+import { TextField } from "../components/inputs.slint";
+
+export component CommandMenu inherits Rectangle {
+    private property <length> row-h: 44px;
+    private property <bool> entered;
+    init => {
+        self.entered = true;
+        input.focus-input();
+    }
+    background: Theme.overlay;
+    opacity: entered ? 1 : 0;
+    animate opacity { duration: Theme.duration-fast; }
+    accessible-role: groupbox;
+    accessible-label: "Command menu";
+    TouchArea { clicked => { Shell.command-open = false; } }
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.entered ? (Theme.compact ? 56px : 88px) : (Theme.compact ? 48px : 80px);
+        width: min(640px, root.width - 2 * Theme.s6);
+        height: 60px + (Shell.commands.length == 0 ? 56px : min(Shell.commands.length, 8) * root.row-h + 8px) + 36px;
+        background: Theme.popover;
+        border-radius: Theme.radius-container;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: Theme.shadow-high-blur;
+        drop-shadow-offset-y: Theme.shadow-high-y;
+        drop-shadow-color: Theme.shadow-color;
+        clip: true;
+        animate y { duration: Theme.duration-medium; easing: ease-out; }
+        TouchArea { }
+        FocusScope {
+            focus-on-click: false;
+            capture-key-pressed(e) => {
+                if (e.text == Key.DownArrow) {
+                    Shell.command-index = min(Shell.command-index + 1, Shell.commands.length - 1);
+                    return accept;
+                }
+                if (e.text == Key.UpArrow) {
+                    Shell.command-index = max(Shell.command-index - 1, 0);
+                    return accept;
+                }
+                if (e.text == Key.Escape) {
+                    Shell.command-open = false;
+                    return accept;
+                }
+                return reject;
+            }
+            VerticalLayout {
+                Rectangle {
+                    height: 60px;
+                    input := TextField {
+                        x: Theme.s2;
+                        y: Theme.s2;
+                        width: parent.width - 2 * Theme.s2;
+                        height: 44px;
+                        large: true;
+                        icon: "search";
+                        placeholder: "Type a screen, an action, a product, a customer or a bill number";
+                        label: "Command";
+                        edited(t) => { Shell.command-search(t); }
+                        accepted => { Shell.command-run(Shell.command-index); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if Shell.commands.length == 0: Muted {
+                        text: Shell.command-busy ? "Searching…" : "No result. Try a different word.";
+                        font-size: Theme.font-base;
+                        horizontal-alignment: center;
+                    }
+                    if Shell.commands.length > 0: ListView {
+                        x: 4px;
+                        width: parent.width - 8px;
+                        for c[i] in Shell.commands: Rectangle {
+                            height: root.row-h;
+                            border-radius: Theme.radius-element;
+                            background: i == Shell.command-index ? Theme.accent-muted : cta.has-hover ? Theme.overlay-hover : transparent;
+                            accessible-role: list-item;
+                            accessible-label: c.group + ": " + c.title;
+                            accessible-item-selected: i == Shell.command-index;
+                            cta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Shell.command-run(i); }
+                            }
+                            HorizontalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3;
+                                spacing: Theme.s3;
+                                VerticalLayout { alignment: center; Icon { name: c.icon; size: 18px; colour: i == Shell.command-index ? Theme.text-accent : Theme.icon-secondary; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: c.title; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
+                                    if c.sub != "": Muted { text: c.sub; }
+                                }
+                                Muted { text: c.group; horizontal-alignment: right; horizontal-stretch: 0; }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 36px;
+                    background: Theme.muted;
+                    HorizontalLayout {
+                        padding-left: Theme.s3;
+                        padding-right: Theme.s3;
+                        spacing: Theme.s2;
+                        alignment: start;
+                        VerticalLayout { alignment: center; KeyChip { text: "↑ ↓"; } }
+                        Muted { text: "Move"; }
+                        VerticalLayout { alignment: center; KeyChip { text: "Enter"; } }
+                        Muted { text: "Open"; }
+                        VerticalLayout { alignment: center; KeyChip { text: "Esc"; } }
+                        Muted { text: "Close"; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Shortcut { keys: string, text: string }
+
+component ShortcutColumn inherits VerticalLayout {
+    in property <string> title;
+    in property <[Shortcut]> items;
+    spacing: Theme.s1;
+    alignment: start;
+    Text { text: root.title; color: Theme.text-primary; font-weight: Theme.weight-semibold; height: 26px; vertical-alignment: center; }
+    for s in root.items: HorizontalLayout {
+        height: 26px;
+        spacing: Theme.s3;
+        accessible-role: AccessibleRole.text;
+        accessible-label: s.keys + ": " + s.text;
+        HorizontalLayout {
+            width: 92px;
+            alignment: start;
+            VerticalLayout { alignment: center; KeyChip { text: s.keys; } }
+        }
+        Text { text: s.text; color: Theme.text-primary; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    }
+}
+
+export component ShortcutHelp inherits Rectangle {
+    private property <bool> entered;
+    init => {
+        self.entered = true;
+        ok.focus-button();
+    }
+    background: Theme.overlay;
+    opacity: entered ? 1 : 0;
+    animate opacity { duration: Theme.duration-fast; }
+    accessible-role: groupbox;
+    accessible-label: "Keyboard shortcuts";
+    TouchArea { clicked => { Shell.help-open = false; } }
+    Rectangle {
+        width: min(760px, root.width - 2 * Theme.s6);
+        height: min(lay.preferred-height, root.height - 2 * Theme.s4);
+        background: Theme.popover;
+        border-radius: Theme.radius-container;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: Theme.shadow-high-blur;
+        drop-shadow-offset-y: Theme.shadow-high-y;
+        drop-shadow-color: Theme.shadow-color;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: Theme.s5;
+            spacing: Theme.s3;
+            Text { text: "Keyboard shortcuts"; color: Theme.text-primary; font-size: Theme.font-xl; font-weight: Theme.weight-semibold; }
+            HorizontalLayout {
+                spacing: Theme.s6;
+                ShortcutColumn {
+                    title: "Everywhere";
+                    items: [
+                        { keys: "Ctrl K", text: "Find a screen, product, customer or bill" },
+                        { keys: "F12", text: "Go to the checkout" },
+                        { keys: "F1", text: "Show this help" },
+                        { keys: "Tab", text: "Go to the next control" },
+                        { keys: "Enter", text: "Use the control with the focus" },
+                        { keys: "Esc", text: "Close a dialog or a panel" },
+                        { keys: "↑ ↓", text: "Move in a table or a list" },
+                    ];
+                }
+                ShortcutColumn {
+                    title: "Checkout";
+                    items: [
+                        { keys: "Enter", text: "Add the scanned or selected product" },
+                        { keys: "+  −", text: "Change the quantity of the line" },
+                        { keys: "F2", text: "Payment" },
+                        { keys: "F3", text: "Resume a held bill" },
+                        { keys: "F4", text: "Hold the bill" },
+                        { keys: "F6", text: "Select a customer" },
+                        { keys: "F7", text: "Edit the selected line" },
+                        { keys: "F8", text: "Bill discount, coupon, buyer GSTIN" },
+                        { keys: "F9", text: "Complete and print" },
+                        { keys: "Esc", text: "Clear the input, then remove the line" },
+                    ];
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                ok := Btn { text: "Close"; key-hint: "Esc"; clicked => { Shell.help-open = false; } }
+            }
+        }
+    }
+}

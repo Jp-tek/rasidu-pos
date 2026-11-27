@@ -32,12 +32,6 @@ pub const PAGE_SIZE: u32 = 50;
 pub fn wire(ui: &AppWindow) {
     let sh = ui.global::<Shell>();
     let weak = ui.as_weak();
-    sh.on_navigate(move |page| {
-        if let Some(ui) = weak.upgrade() {
-            navigate(&ui, page.as_str());
-        }
-    });
-    let weak = ui.as_weak();
     sh.on_toast_action_clicked(move || {
         let Some(ui) = weak.upgrade() else { return };
         ui.global::<Shell>().set_toast_text("".into());
@@ -131,7 +125,8 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-pub fn navigate(ui: &AppWindow, page: &str) {
+/// Opens the checkout or a page of the old generic page. Call `shell::navigate`, not this function.
+pub fn navigate_legacy(ui: &AppWindow, page: &str) {
     with(|s| {
         s.report_product = None;
         s.page = page.to_string();
@@ -144,8 +139,10 @@ pub fn navigate(ui: &AppWindow, page: &str) {
     sh.set_page(page.into());
     let p = ui.global::<Page>();
     p.set_tab(0);
-    p.set_query("".into());
-    p.set_date_from(month_start().into());
+    // `shell::navigate_with` gives a search text. Bills then show all dates.
+    let param = crate::shell::take_param().unwrap_or_default();
+    p.set_query(param.as_str().into());
+    p.set_date_from(if param.is_empty() { month_start().into() } else { "".into() });
     p.set_date_to(today().into());
     if page == "sell" {
         crate::checkout::refresh_held_count(ui);
@@ -160,24 +157,30 @@ pub fn refresh_sync_badge(ui: &AppWindow) {
     let Some(g) = globals() else { return };
     if !g.sync_is_real {
         ui.global::<Shell>().set_sync_text("Sync not set up".into());
+        ui.global::<Shell>().set_sync_state(0);
         return;
     }
     let sync = g.sync.clone();
     bg_slow(
         move || sync.connections(),
         |ui, r| {
-            let text = match r {
+            // State: 0 off, 1 on, 2 pending changes, 3 problem.
+            let (text, state) = match r {
                 Ok(c) if c.iter().any(|c| c.is_enabled) => {
-                    let pending: u64 = c.iter().map(|c| c.pending_changes).sum();
-                    if pending > 0 {
-                        format!("Sync: {pending} pending")
+                    let pending: u64 = c.iter().filter(|c| c.is_enabled).map(|c| c.pending_changes).sum();
+                    let failed = c.iter().any(|c| c.is_enabled && c.last_status.to_lowercase().contains("fail"));
+                    if failed {
+                        ("Sync problem".to_string(), 3)
+                    } else if pending > 0 {
+                        (format!("Sync: {pending} pending"), 2)
                     } else {
-                        "Sync on".to_string()
+                        ("Sync on".to_string(), 1)
                     }
                 }
-                _ => "Sync off".to_string(),
+                _ => ("Sync off".to_string(), 0),
             };
             ui.global::<Shell>().set_sync_text(text.into());
+            ui.global::<Shell>().set_sync_state(state);
         },
     );
 }
@@ -831,7 +834,7 @@ fn load_offers(ui: &AppWindow, tab: usize) {
     }
 }
 
-fn schedule_text(s: &SyncSchedule) -> String {
+pub fn schedule_text(s: &SyncSchedule) -> String {
     match s {
         SyncSchedule::Manual => "Manual".into(),
         SyncSchedule::EveryMinutes(n) => format!("Every {n} minutes"),
@@ -841,7 +844,7 @@ fn schedule_text(s: &SyncSchedule) -> String {
     }
 }
 
-fn kind_name(k: SyncDbKind) -> &'static str {
+pub fn kind_name(k: SyncDbKind) -> &'static str {
     match k {
         SyncDbKind::Postgres => "PostgreSQL",
         SyncDbKind::MySql => "MySQL",
@@ -1740,7 +1743,7 @@ fn sync_form(ui: &AppWindow, c: &SyncConnection) {
     );
 }
 
-fn action_clicked(ui: &AppWindow, id: &str) {
+pub fn action_clicked(ui: &AppWindow, id: &str) {
     if !allowed(id) {
         toast(ui, "You do not have the permission for this action.", 2);
         return;
@@ -2292,8 +2295,8 @@ fn action_clicked(ui: &AppWindow, id: &str) {
                         Ok(m) => toast(ui, &m, if m.contains("failed") { 2 } else { 3 }),
                         Err(e) => toast_err(ui, &e),
                     }
-                    if on_page("settings", 6) {
-                        load(ui);
+                    if with(|s| s.page == "settings") {
+                        crate::shell::reload(ui);
                     }
                     refresh_sync_badge(ui);
                 },
@@ -2621,7 +2624,7 @@ fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) {
                             with(|s| {
                                 s.exchange_credit = Some((ret.credit_note_no.clone(), credit))
                             });
-                            navigate(ui, "sell");
+                            crate::shell::navigate(ui, "sell");
                             toast(ui, &format!("Credit note {} for ₹{} is ready. Add the new items, then press F2.", ret.credit_note_no, fmt_money(credit)), 3);
                             return;
                         }
@@ -2833,7 +2836,9 @@ fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) {
             );
         }
         _ => {
-            if !crate::purchases::on_submit(ui, id, &arg, v)
+            if !crate::shell_menu::on_submit(ui, id, v)
+                && !crate::shell::dispatch_form(ui, id, &arg, v)
+                && !crate::purchases::on_submit(ui, id, &arg, v)
                 && !crate::stock::on_submit(ui, id, &arg, v)
                 && !crate::admin::on_submit(ui, id, &arg, v)
             {
@@ -2847,7 +2852,7 @@ fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) {
 pub fn saved_reload<T>(ui: &AppWindow, r: ApiResult<T>) {
     if form_done(ui, &r, "Saved.") {
         with(|s| s.offset = 0);
-        load(ui);
+        crate::shell::reload(ui);
     }
 }
 

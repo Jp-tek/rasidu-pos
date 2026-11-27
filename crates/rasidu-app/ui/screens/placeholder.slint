@@ -1,0 +1,12 @@
+// Placeholder for a screen that is in the sidebar but is not built yet.
+import { Theme } from "../theme.slint";
+import { Shell } from "../state.slint";
+import { EmptyState } from "../components/feedback.slint";
+
+export component PlaceholderScreen inherits Rectangle {
+    EmptyState {
+        icon: Shell.screen-icon;
+        title: Shell.screen-title;
+        text: "In progress. This screen is not built yet.";
+    }
+}

@@ -1,0 +1,171 @@
+// Sidebar: grouped navigation with icons. It collapses to an icon rail.
+// Rust (`src/shell.rs`) builds `Shell.nav` from the navigation catalogue and the permissions.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Shell, NavEntry } from "../state.slint";
+import { IconBtn, Badge, KeyChip, Tooltip, FocusRing } from "../components/base.slint";
+
+component NavRow inherits Rectangle {
+    in property <NavEntry> entry;
+    in property <bool> rail;
+    in property <bool> active;
+    out property <bool> hovered: ta.has-hover || fs.has-focus;
+    callback clicked();
+    height: Theme.compact ? 26px : 30px;
+    border-radius: Theme.radius-element;
+    background: active ? Theme.accent-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
+    accessible-role: button;
+    accessible-label: root.entry.label + (root.entry.badge != "" ? ", " + root.entry.badge : "");
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; offset: 0px; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    if !root.rail: HorizontalLayout {
+        padding-left: Theme.s2 + 2px;
+        padding-right: Theme.s2;
+        spacing: Theme.s2 + 2px;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.entry.icon; size: 18px; colour: root.active ? Theme.text-accent : Theme.icon-secondary; }
+        }
+        Text {
+            text: root.entry.label;
+            color: root.active ? Theme.text-accent : Theme.text-primary;
+            font-weight: root.active ? Theme.weight-semibold : Theme.weight-normal;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.entry.badge != "": VerticalLayout {
+            alignment: center;
+            Badge { text: root.entry.badge; tone: root.active ? 1 : 0; }
+        }
+        if root.entry.key != "": VerticalLayout {
+            alignment: center;
+            KeyChip { text: root.entry.key; }
+        }
+    }
+    if root.rail: Icon {
+        name: root.entry.icon;
+        size: 20px;
+        colour: root.active ? Theme.text-accent : Theme.icon-secondary;
+    }
+    if root.rail && root.entry.badge != "": Rectangle {
+        x: parent.width - 14px;
+        y: 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    // On a narrow window the sidebar is always a rail, so that the screens keep their width.
+    private property <bool> force-rail: Shell.narrow;
+    private property <bool> rail: Shell.rail || root.force-rail;
+    private property <string> tip;
+    private property <length> tip-y;
+    private property <bool> tip-shown;
+    width: root.rail ? Theme.rail-width : Theme.sidebar-width;
+    background: Theme.surface-2;
+    accessible-role: groupbox;
+    accessible-label: "Navigation";
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.topbar-height;
+            padding-left: root.rail ? (Theme.rail-width - Theme.size-md) / 2 : Theme.s4;
+            padding-right: Theme.s2;
+            spacing: Theme.s2;
+            if !root.rail: Text {
+                text: "Rasidu";
+                color: Theme.text-primary;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-bold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if !root.force-rail: VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: "panel-left";
+                    label: root.rail ? "Expand the sidebar" : "Collapse the sidebar";
+                    tip-side: "right";
+                    clicked => { Shell.toggle-rail(); }
+                }
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                padding-left: root.rail ? 6px : Theme.s2;
+                padding-right: root.rail ? 6px : Theme.s2;
+                padding-bottom: Theme.s3;
+                spacing: 1px;
+                alignment: start;
+                for n in Shell.nav: Rectangle {
+                    height: n.header ? (root.rail ? 9px : (Theme.compact ? 18px : 22px)) : row.height;
+                    if n.header && !root.rail: Text {
+                        x: Theme.s2 + 2px;
+                        y: parent.height - self.height - 2px;
+                        height: 18px;
+                        text: n.label;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                    if n.header && root.rail: Rectangle {
+                        height: 1px;
+                        width: parent.width - 12px;
+                        background: Theme.border;
+                    }
+                    row := NavRow {
+                        visible: !n.header;
+                        entry: n;
+                        rail: root.rail;
+                        active: Shell.page == n.id;
+                        clicked => { Shell.navigate(n.id); }
+                        changed hovered => {
+                            if (self.hovered && root.rail) {
+                                root.tip = n.label;
+                                root.tip-y = self.absolute-position.y - root.absolute-position.y + (self.height - 26px) / 2;
+                                root.tip-shown = true;
+                            } else if (root.tip == n.label) {
+                                root.tip-shown = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    // One tooltip for the rail. It is outside the Flickable, so that nothing clips it.
+    Tooltip {
+        text: root.tip;
+        shown: root.tip-shown && root.rail;
+        x: root.width + 6px;
+        y: root.tip-y;
+    }
+}

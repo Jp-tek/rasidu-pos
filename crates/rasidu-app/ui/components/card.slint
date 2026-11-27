@@ -1,0 +1,88 @@
+// Card with a header, header actions and an optional footer. Do not put a Card inside a Card.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Surface, Muted } from "base.slint";
+
+export component Card inherits Surface {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> icon;
+    in property <string> footer;
+    // Set to false for content that draws to the card edge (a table).
+    in property <bool> padded: true;
+    // Width of the header action area. Put the actions in a child with `x`/`y` or use `HeaderActions`.
+    in property <length> header-actions-width: 0px;
+    out property <length> header-height: title == "" ? 0px : (subtitle == "" ? 44px : 56px);
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    clip: true;
+    if root.title != "": Rectangle {
+        y: 0;
+        height: root.header-height;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding + root.header-actions-width;
+            spacing: Theme.s2;
+            if root.icon != "": VerticalLayout {
+                alignment: center;
+                Icon { name: root.icon; size: 16px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-base;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                if root.subtitle != "": Muted { text: root.subtitle; }
+            }
+        }
+    }
+    Rectangle {
+        y: root.header-height;
+        height: root.height - root.header-height - (root.footer == "" ? 0px : 32px);
+        VerticalLayout {
+            padding-left: root.padded ? Theme.card-padding : 0px;
+            padding-right: root.padded ? Theme.card-padding : 0px;
+            padding-bottom: root.padded ? Theme.card-padding : 0px;
+            padding-top: root.padded && root.title == "" ? Theme.card-padding : 0px;
+            @children
+        }
+    }
+    if root.footer != "": Rectangle {
+        y: root.height - 32px;
+        height: 32px;
+        background: Theme.muted;
+        Muted {
+            x: Theme.card-padding;
+            width: parent.width - 2 * Theme.card-padding;
+            text: root.footer;
+        }
+    }
+}
+
+// Label and value pairs in two columns.
+export struct KeyValueItem { label: string, value: string }
+
+export component KeyValueList inherits VerticalLayout {
+    in property <[KeyValueItem]> items;
+    in property <length> label-width: 130px;
+    spacing: Theme.s1;
+    for kv in root.items: HorizontalLayout {
+        height: max(22px, v.preferred-height);
+        spacing: Theme.s3;
+        accessible-role: AccessibleRole.text;
+        accessible-label: kv.label + ": " + kv.value;
+        Muted { text: kv.label; width: root.label-width; vertical-alignment: top; }
+        v := Text {
+            text: kv.value == "" ? "—" : kv.value;
+            color: kv.value == "" ? Theme.text-disabled : Theme.text-primary;
+            font-weight: Theme.weight-medium;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}

@@ -19,6 +19,10 @@ pub const REPORTS_VIEW: &str = "reports.view";
 pub const REPORTS_ALL_STORES: &str = "reports.all_stores";
 pub const ADMIN_MANAGE: &str = "admin.manage";
 pub const INTEGRATIONS_MANAGE: &str = "integrations.manage";
+/// Design store locations and map products to bins. Default: owner and manager.
+pub const LOCATION_MANAGE: &str = "location.manage";
+/// Edit a bill of a different user or of a closed shift. Default: owner and manager.
+pub const SALE_EDIT_ANY: &str = "sale.edit_any";
 
 const ALL: &[&str] = &[
     SALE_CREATE,
@@ -39,6 +43,8 @@ const ALL: &[&str] = &[
     REPORTS_ALL_STORES,
     ADMIN_MANAGE,
     INTEGRATIONS_MANAGE,
+    LOCATION_MANAGE,
+    SALE_EDIT_ANY,
 ];
 const MANAGER: &[&str] = &[
     SALE_CREATE,
@@ -56,6 +62,8 @@ const MANAGER: &[&str] = &[
     SHIFT_APPROVE,
     PARTY_EDIT,
     REPORTS_VIEW,
+    LOCATION_MANAGE,
+    SALE_EDIT_ANY,
 ];
 const CASHIER: &[&str] = &[
     SALE_CREATE,
@@ -116,6 +124,10 @@ mod tests {
     #[test]
     fn matrix() {
         assert!(has_permission(RoleKind::Owner, ADMIN_MANAGE));
+        for perm in [SALE_EDIT_ANY, LOCATION_MANAGE] {
+            assert!(has_permission(RoleKind::Owner, perm) && has_permission(RoleKind::Manager, perm));
+            assert!(!has_permission(RoleKind::Cashier, perm) && !has_permission(RoleKind::Accountant, perm));
+        }
         assert!(!has_permission(RoleKind::Manager, ADMIN_MANAGE));
         assert!(has_permission(RoleKind::Manager, SALE_VOID));
         assert!(!has_permission(RoleKind::Cashier, SALE_VOID));

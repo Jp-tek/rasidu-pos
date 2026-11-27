@@ -477,3 +477,30 @@ pub(crate) fn pay_supplier(
         Ok(entry)
     })
 }
+
+/// Bills of one customer in the store of the context, newest first.
+pub(crate) fn customer_sales(db: &Db, ctx: &Ctx, customer_id: &Id, limit: u32) -> ApiResult<Vec<SaleSummary>> {
+    let limit = if limit == 0 { 100 } else { limit.min(1000) };
+    db.with_conn(|conn| {
+        crate::db::require_perm(conn, ctx, rasidu_core::perm::SALE_CREATE)
+            .or_else(|_| crate::db::require_perm(conn, ctx, rasidu_core::perm::REPORTS_VIEW))?;
+        get_customer(conn, customer_id)?;
+        crate::db::query_all(
+            conn,
+            "SELECT id, bill_no, at, customer_name, cashier_name, grand_total, status FROM sale
+             WHERE customer_id = ?1 AND store_id = ?2 ORDER BY at DESC, id DESC LIMIT ?3",
+            params![customer_id, ctx.store_id, limit],
+            |r| {
+                Ok(SaleSummary {
+                    id: r.get(0)?,
+                    bill_no: r.get(1)?,
+                    at: r.get(2)?,
+                    customer_name: r.get(3)?,
+                    cashier_name: r.get(4)?,
+                    total: r.get(5)?,
+                    status: r.get(6)?,
+                })
+            },
+        )
+    })
+}

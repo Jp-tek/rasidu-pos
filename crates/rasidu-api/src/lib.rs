@@ -794,6 +794,465 @@ pub struct ImportResult {
     pub errors: Vec<(u32, String)>,
 }
 
+// ---------- Operations (agent S2/B2): stock take, purchase orders, expiry returns, bill edit ----------
+
+/// Input for a new stock take. `scope`: "ALL" | "CATEGORY" (scope_value = category id) | "LOCATION" (scope_value = rack text prefix).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StockTakeInput {
+    pub scope: String,
+    pub scope_value: String,
+    pub note: String,
+}
+
+/// A stock take session. `status`: "DRAFT" | "COUNTING" | "REVIEW" | "POSTED" | "CANCELLED".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StockTake {
+    pub id: Id,
+    pub take_no: String,
+    pub store_id: Id,
+    pub status: String,
+    pub scope: String,
+    pub scope_value: String,
+    pub note: String,
+    pub created_at: String,
+    pub created_by_name: String,
+    pub started_at: Option<String>,
+    pub posted_at: Option<String>,
+    pub line_count: u32,
+    pub counted_count: u32,
+    pub recount_count: u32,
+    /// Counted lines with a difference.
+    pub variance_count: u32,
+    /// Sum of (counted - expected) x cost of the counted lines. Negative = loss.
+    pub variance_value: Micros,
+}
+
+/// One lot in a stock take. `expected_qty` is the snapshot at the start.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StockTakeLine {
+    pub id: Id,
+    pub lot_id: Id,
+    pub product_id: Id,
+    pub product_name: String,
+    pub sku: String,
+    pub rack: String,
+    pub batch_no: String,
+    pub expiry: String,
+    pub cost: Micros,
+    pub expected_qty: Milli,
+    pub counted_qty: Option<Milli>,
+    /// counted - expected. 0 when not counted.
+    pub variance_qty: Milli,
+    pub variance_value: Micros,
+    pub counted_by_name: String,
+    pub counted_at: Option<String>,
+    pub needs_recount: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StockTakeDetail {
+    pub take: StockTake,
+    pub lines: Vec<StockTakeLine>,
+}
+
+/// One count entry. Give `lot_id`, or `code` (barcode, SKU, or product id) for a product with one lot in the take.
+/// `add` = true adds `qty` to the current count (scan mode); false sets the count.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StockCountInput {
+    pub lot_id: Option<Id>,
+    pub code: String,
+    pub qty: Milli,
+    pub add: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseOrderLineInput {
+    pub product_id: Id,
+    pub qty: Milli,
+    /// Expected tax-exclusive rate for one base unit.
+    pub rate: Micros,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseOrderInput {
+    /// `None` = new order. Only a DRAFT order can change.
+    pub id: Option<Id>,
+    pub supplier_id: Id,
+    pub expected_date: String,
+    pub note: String,
+    pub lines: Vec<PurchaseOrderLineInput>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseOrderLine {
+    pub product_id: Id,
+    pub product_name: String,
+    pub sku: String,
+    pub unit: String,
+    pub qty: Milli,
+    pub rate: Micros,
+    /// Quantity on the linked purchase bills (paid plus free).
+    pub received_qty: Milli,
+    /// qty x rate, tax-exclusive.
+    pub amount: Micros,
+}
+
+/// `status`: "DRAFT" | "SENT" | "PARTIAL" | "RECEIVED" | "CANCELLED" | "CLOSED".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseOrder {
+    pub id: Id,
+    pub po_no: String,
+    pub store_id: Id,
+    pub supplier_id: Id,
+    pub supplier_name: String,
+    pub status: String,
+    pub order_date: String,
+    pub expected_date: String,
+    pub note: String,
+    pub lines: Vec<PurchaseOrderLine>,
+    pub total: Micros,
+    pub purchase_ids: Vec<Id>,
+}
+
+/// A product at or below its reorder level.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReorderSuggestion {
+    pub product_id: Id,
+    pub product_name: String,
+    pub sku: String,
+    pub unit: String,
+    pub stock: Milli,
+    pub reorder_level: Milli,
+    pub sold_30d: Milli,
+    /// Quantity on open purchase orders that is not received yet.
+    pub on_order: Milli,
+    pub suggested_qty: Milli,
+    /// Supplier of the last purchase of the product.
+    pub supplier_id: Option<Id>,
+    pub supplier_name: String,
+    pub last_rate: Micros,
+}
+
+/// One chosen suggestion line for `create_purchase_orders`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReorderPick {
+    pub product_id: Id,
+    pub supplier_id: Id,
+    pub qty: Milli,
+    pub rate: Micros,
+}
+
+/// A lot that expires soon or is expired, with the supplier of the purchase that made it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ExpiryLot {
+    pub lot_id: Id,
+    pub product_id: Id,
+    pub product_name: String,
+    pub batch_no: String,
+    pub expiry: String,
+    /// Negative = expired that many days ago.
+    pub days_left: i64,
+    pub qty: Milli,
+    pub cost: Micros,
+    /// qty x cost.
+    pub value: Micros,
+    pub supplier_id: Option<Id>,
+    pub supplier_name: String,
+    pub purchase_invoice_no: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SupplierReturnLine {
+    pub lot_id: Id,
+    pub product_name: String,
+    pub batch_no: String,
+    pub expiry: String,
+    pub qty: Milli,
+    pub total: Micros,
+}
+
+/// A return to a supplier (debit note) with the credit that the supplier gave for it.
+/// `status`: "OPEN" (credit_received < total) | "SETTLED".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SupplierReturn {
+    pub id: Id,
+    pub debit_note_no: String,
+    pub at: String,
+    pub supplier_id: Id,
+    pub supplier_name: String,
+    pub reason: String,
+    pub total: Micros,
+    pub credit_received: Micros,
+    pub status: String,
+    pub lines: Vec<SupplierReturnLine>,
+}
+
+/// Credit from the supplier for a return. `mode`: "CREDIT_NOTE" (adjusted in the ledger) | "REFUND" (money received).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SupplierCreditInput {
+    pub purchase_return_id: Id,
+    pub amount: Micros,
+    pub mode: String,
+    pub reference: String,
+    pub note: String,
+}
+
+/// One line of an edited bill. `origin_key` = `PricedLine.key` of the bill line it replaces; `None` = a new line.
+/// A retained line (same origin key, product, and lot) keeps its price and tax rate (bill clock).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SaleEditLineInput {
+    pub origin_key: Option<String>,
+    pub product_id: Id,
+    /// `None` = keep the lot of the origin line, or FEFO for a new line.
+    pub lot_id: Option<Id>,
+    pub qty: Milli,
+    pub unit: String,
+    pub discount: Discount,
+}
+
+/// A payment difference. `amount` > 0 = collect from the customer; < 0 = refund.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SettlementLine {
+    pub mode: PaymentMode,
+    pub amount: Micros,
+    /// UPI/card ref, gift voucher code, or credit note number.
+    pub reference: String,
+    /// Largest refund on this tender. `None` = no limit (cash) or not refundable.
+    pub max_refund: Option<Micros>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SaleEditInput {
+    pub sale_id: Id,
+    /// Version that the client loaded (`SaleEditPreview.version`).
+    pub expected_version: u32,
+    pub customer_id: Option<Id>,
+    pub buyer_gstin: String,
+    pub place_of_supply: String,
+    pub prescription: Option<Prescription>,
+    pub lines: Vec<SaleEditLineInput>,
+    pub bill_discount: Discount,
+    pub coupon_code: String,
+    pub settlement: Vec<SettlementLine>,
+    pub reason: String,
+    pub approver_id: Option<Id>,
+    /// Must be true to edit a bill of an earlier GST month.
+    pub acknowledge_previous_period: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SaleEditPreview {
+    pub sale_id: Id,
+    pub version: u32,
+    pub bill_no: String,
+    pub can_edit: bool,
+    pub requires_reason: bool,
+    /// Errors that block the save. Empty = the save can go.
+    pub blockers: Vec<String>,
+    pub warnings: Vec<String>,
+    pub preview: CartPreview,
+    pub original_total: Micros,
+    pub new_total: Micros,
+    /// new_total - original_total.
+    pub delta: Micros,
+    /// Net paid on the bill for each tender, with the refund limits.
+    pub paid_by_tender: Vec<SettlementLine>,
+    pub suggested_settlement: Vec<SettlementLine>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SaleRevision {
+    pub id: Id,
+    pub sale_id: Id,
+    pub version: u32,
+    pub at: String,
+    pub actor_name: String,
+    pub reason: String,
+    pub total_before: Micros,
+    pub total_after: Micros,
+    pub total_delta: Micros,
+    /// Short lines for the history view. Example: "Added Tea 250g x 2".
+    pub changes: Vec<String>,
+    pub settlement: Vec<SettlementLine>,
+    /// JSON of the bill (`Sale`) before and after the save.
+    pub before_json: String,
+    pub after_json: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SaleEditResult {
+    pub sale: Sale,
+    pub revision: SaleRevision,
+    /// Cash to give back when the cash collected is more than the difference.
+    pub change_due: Micros,
+}
+
+/// Khata ageing of one customer (first in, first out).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KhataAgeing {
+    pub customer_id: Id,
+    pub name: String,
+    pub phone: String,
+    pub days_0_30: Micros,
+    pub days_31_60: Micros,
+    pub days_61_90: Micros,
+    pub days_over_90: Micros,
+    pub total: Micros,
+    pub credit_limit: Micros,
+    pub last_payment_at: Option<String>,
+}
+
+
+// ---------- Store locations (agent S1/B1). See docs/API_LOCATIONS.md. ----------
+
+/// One cell or one merged block of cells in a unit.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LocationBin {
+    pub id: Id,
+    pub unit_id: Id,
+    /// "B3" = row letter + column number. Unique in the unit.
+    pub code: String,
+    pub label: String,
+    /// 0-based top-left cell.
+    pub row: u32,
+    pub col: u32,
+    pub row_span: u32,
+    pub col_span: u32,
+    pub is_custom_code: bool,
+    /// A blank cell. No product can go there.
+    pub is_disabled: bool,
+    /// Read-only: text for the bin label, `LOC:<unit short code>:<bin code>`.
+    pub scan_code: String,
+    /// Read-only: number of products in the bin.
+    pub product_count: u32,
+}
+
+/// A cabinet, shelf, fridge, or drawer block of a store.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LocationUnit {
+    pub id: Id,
+    pub store_id: Id,
+    pub name: String,
+    /// Badge text, 6 characters maximum. Empty on create = made from the name.
+    pub short_code: String,
+    /// "CABINET" | "SHELF" | "FRIDGE" | "DRAWERS" | "COUNTER" | "OTHER".
+    pub kind: String,
+    /// 1 to 26.
+    pub rows: u32,
+    /// 1 to 30.
+    pub columns: u32,
+    /// 0-based. The picker goes to the lower number first.
+    pub walk_order: u32,
+    /// "ROW_MAJOR" | "SERPENTINE" | "COLUMN_MAJOR".
+    pub pick_pattern: String,
+    pub is_locked: bool,
+    pub notes: String,
+    /// Read-only: bins in row then column order.
+    pub bins: Vec<LocationBin>,
+}
+
+/// Where a product is in the store of the `Ctx`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LocationRef {
+    pub unit_id: Id,
+    pub unit_short_code: String,
+    pub unit_name: String,
+    pub bin_id: Id,
+    pub bin_code: String,
+    pub is_primary: bool,
+    /// The unit is a locked cabinet.
+    pub is_locked: bool,
+}
+
+/// One bin with its unit and its products.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BinDetail {
+    pub bin: LocationBin,
+    pub unit_name: String,
+    pub unit_short_code: String,
+    pub is_locked: bool,
+    pub products: Vec<Product>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PickStopLine {
+    /// `CartLineInput.key`.
+    pub key: String,
+    pub product_id: Id,
+    pub product_name: String,
+    pub qty: Milli,
+    pub unit: String,
+    /// Other bins that hold the product.
+    pub overflow: Vec<LocationRef>,
+    /// `Product.rack` text. Use it when the stop has no location.
+    pub fallback_text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PickStop {
+    /// 1-based, in walking order.
+    pub stop_number: u32,
+    /// `None` = the last stop, for lines without a location.
+    pub location: Option<LocationRef>,
+    pub lines: Vec<PickStopLine>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PickRoute {
+    /// Only the units that hold a stop, in walking order, with all their bins.
+    pub units: Vec<LocationUnit>,
+    pub stops: Vec<PickStop>,
+}
+
+/// One unit that `create_units_from_rack_text` makes or uses.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RackUnitPlan {
+    pub name: String,
+    pub short_code: String,
+    pub rows: u32,
+    pub is_locked: bool,
+    /// False = a unit with this short code exists and is used.
+    pub is_new: bool,
+    pub product_count: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RackTextResult {
+    pub units: Vec<RackUnitPlan>,
+    /// Products that get a bin.
+    pub assigned: u32,
+    /// Products with rack text that does not parse. They stay unmapped.
+    pub skipped: u32,
+    /// (product name, rack text) of the skipped products, 50 maximum.
+    pub skipped_samples: Vec<(String, String)>,
+    /// False = dry run, no write.
+    pub is_applied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum StockState {
+    #[default]
+    All,
+    /// Stock above zero.
+    InStock,
+    /// Stock above zero, and at or below the reorder level.
+    Low,
+    /// Stock zero or below.
+    Out,
+    /// A lot with stock expires in `OrgSettings.near_expiry_days` days or fewer.
+    Expiring,
+    /// A lot with stock is expired.
+    Expired,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductFilter {
+    pub category_id: Option<Id>,
+    pub brand_id: Option<Id>,
+    pub stock_state: StockState,
+    pub include_inactive: bool,
+}
+
 /// The back end. `rasidu-store` implements it on SQLite.
 #[allow(unused_variables)]
 pub trait Backend: Send + Sync {
@@ -1184,6 +1643,107 @@ pub trait Backend: Send + Sync {
     fn export_tally_xml(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
         ni()
     }
+
+    // Operations (agent S2/B2). See docs/API_OPERATIONS.md.
+    fn create_stock_take(&self, ctx: &Ctx, input: StockTakeInput) -> ApiResult<StockTake> { ni() }
+    fn stock_takes(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<StockTake>> { ni() }
+    /// `filter`: "all" | "variances" | "uncounted" | "recount".
+    fn stock_take(&self, ctx: &Ctx, id: &Id, filter: &str) -> ApiResult<StockTakeDetail> { ni() }
+    /// DRAFT -> COUNTING. Takes the snapshot of the expected quantities.
+    fn start_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { ni() }
+    /// COUNTING -> REVIEW, or REVIEW -> COUNTING when `back` is true.
+    fn review_stock_take(&self, ctx: &Ctx, id: &Id, back: bool) -> ApiResult<StockTake> { ni() }
+    fn set_stock_count(&self, ctx: &Ctx, take_id: &Id, input: StockCountInput) -> ApiResult<StockTakeLine> { ni() }
+    fn request_recount(&self, ctx: &Ctx, take_id: &Id, line_ids: Vec<Id>) -> ApiResult<StockTake> { ni() }
+    /// REVIEW -> POSTED. Writes one STOCK_TAKE movement for each counted lot with a difference.
+    fn post_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { ni() }
+    fn cancel_stock_take(&self, ctx: &Ctx, id: &Id, reason: &str) -> ApiResult<StockTake> { ni() }
+
+    fn save_purchase_order(&self, ctx: &Ctx, input: PurchaseOrderInput) -> ApiResult<PurchaseOrder> { ni() }
+    fn purchase_orders(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<PurchaseOrder>> { ni() }
+    fn purchase_order(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseOrder> { ni() }
+    /// `status`: "SENT" | "CANCELLED" | "CLOSED".
+    fn set_purchase_order_status(&self, ctx: &Ctx, id: &Id, status: &str) -> ApiResult<PurchaseOrder> { ni() }
+    /// A purchase bill input with the quantities that are not received yet. The user completes it.
+    fn purchase_order_receipt_input(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseInput> { ni() }
+    /// Saves the purchase bill (`save_purchase`) and links it to the order.
+    fn receive_purchase_order(&self, ctx: &Ctx, id: &Id, purchase: PurchaseInput) -> ApiResult<PurchaseOrder> { ni() }
+    /// `format`: "text" (for WhatsApp or e-mail) | "html" (for print).
+    fn purchase_order_document(&self, ctx: &Ctx, id: &Id, format: &str) -> ApiResult<String> { ni() }
+    fn reorder_suggestions(&self, ctx: &Ctx) -> ApiResult<Vec<ReorderSuggestion>> { ni() }
+    /// Makes one DRAFT order for each supplier in `picks`.
+    fn create_purchase_orders(&self, ctx: &Ctx, picks: Vec<ReorderPick>) -> ApiResult<Vec<PurchaseOrder>> { ni() }
+
+    /// Lots that expire in `days` days or less (and expired lots when `include_expired`).
+    fn expiry_lots(&self, ctx: &Ctx, days: u32, include_expired: bool) -> ApiResult<Vec<ExpiryLot>> { ni() }
+    /// Returns several lots to one supplier with one debit note. Lines: (lot_id, qty).
+    fn create_supplier_return(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<SupplierReturn> { ni() }
+    fn supplier_returns(&self, ctx: &Ctx, supplier_id: Option<Id>, limit: u32) -> ApiResult<Vec<SupplierReturn>> { ni() }
+    fn record_supplier_credit(&self, ctx: &Ctx, input: SupplierCreditInput) -> ApiResult<SupplierReturn> { ni() }
+
+    /// An edit input with the current lines of the bill.
+    fn sale_edit_input(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<SaleEditInput> { ni() }
+    fn sale_edit_preview(&self, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<SaleEditPreview> { ni() }
+    fn sale_edit_commit(&self, ctx: &Ctx, input: SaleEditInput, idempotency_key: &str) -> ApiResult<SaleEditResult> { ni() }
+    fn sale_revisions(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<Vec<SaleRevision>> { ni() }
+    /// Bills on or before this date cannot change. `None` = no lock.
+    fn books_lock(&self) -> ApiResult<Option<String>> { ni() }
+    /// Owner only.
+    fn set_books_lock(&self, ctx: &Ctx, locked_until: Option<String>) -> ApiResult<()> { ni() }
+
+    /// GSTR-3B summary for a period as CSV (INT-03).
+    fn export_gstr3b_csv(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { ni() }
+    fn khata_ageing(&self, ctx: &Ctx) -> ApiResult<Vec<KhataAgeing>> { ni() }
+    /// Bills of one customer, newest first.
+    fn customer_sales(&self, ctx: &Ctx, customer_id: &Id, limit: u32) -> ApiResult<Vec<SaleSummary>> { ni() }
+
+    // Store locations (agent S1/B1). See docs/API_LOCATIONS.md. Reads: all roles. Writes: `location.manage`.
+    /// Units of the store of the `Ctx` in walking order, each with its bins and the product count of each bin.
+    fn location_units(&self, ctx: &Ctx) -> ApiResult<Vec<LocationUnit>> { ni() }
+    /// Create (empty or unknown `id`): makes the unit and a full grid of 1×1 bins.
+    /// Update: name, short code, kind, pick pattern, lock, notes. Use `resize_location_unit` for the size.
+    fn save_location_unit(&self, ctx: &Ctx, unit: LocationUnit) -> ApiResult<LocationUnit> { ni() }
+    /// Changes the rows and columns. A removed bin with products gives `Conflict`, unless `move_to_bin_id` is set.
+    fn resize_location_unit(&self, ctx: &Ctx, unit_id: &Id, rows: u32, columns: u32, move_to_bin_id: Option<Id>) -> ApiResult<LocationUnit> { ni() }
+    /// Soft delete. The products of the unit lose this location.
+    fn delete_location_unit(&self, ctx: &Ctx, unit_id: &Id) -> ApiResult<()> { ni() }
+    /// Sets the walking order. `unit_ids` = all units of the store, first to last.
+    fn reorder_location_units(&self, ctx: &Ctx, unit_ids: Vec<Id>) -> ApiResult<Vec<LocationUnit>> { ni() }
+    /// Changes the code, the label, and `is_disabled` of a bin. Returns the full unit.
+    fn save_location_bin(&self, ctx: &Ctx, bin: LocationBin) -> ApiResult<LocationUnit> { ni() }
+    /// Merges bins that make one full rectangle. The top-left bin stays and gets the products of the others.
+    fn merge_location_bins(&self, ctx: &Ctx, unit_id: &Id, bin_ids: Vec<Id>) -> ApiResult<LocationUnit> { ni() }
+    /// Splits a merged bin into 1×1 bins. The products stay in the top-left bin.
+    fn split_location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<LocationUnit> { ni() }
+    fn location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<BinDetail> { ni() }
+    /// Puts a product in a bin. The first bin of a product is its primary bin. Returns all locations of the product.
+    fn assign_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id, make_primary: bool) -> ApiResult<Vec<LocationRef>> { ni() }
+    fn set_primary_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { ni() }
+    /// Removes a product from a bin. If it was the primary bin, the next bin in walking order becomes primary.
+    fn remove_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { ni() }
+    /// Batch lookup for search results and cart lines (one query). One entry for each id, in the same order.
+    /// The primary location is first.
+    fn product_locations(&self, ctx: &Ctx, product_ids: Vec<Id>) -> ApiResult<Vec<(Id, Vec<LocationRef>)>> { ni() }
+    /// Active products without a location in the store, and the total count.
+    fn unmapped_products(&self, ctx: &Ctx, query: &str, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { ni() }
+    /// Makes units "Rack A", "Rack B" from `Product.rack` text such as "A1" or "Rack B 12", and maps the products.
+    /// `dry_run` = true gives the same result with no write.
+    fn create_units_from_rack_text(&self, ctx: &Ctx, dry_run: bool) -> ApiResult<RackTextResult> { ni() }
+    /// Finds a bin from a scanned bin label (`LOC:<unit short code>:<bin code>`). `None` = not a bin code.
+    fn find_bin_by_scan(&self, ctx: &Ctx, code: &str) -> ApiResult<Option<BinDetail>> { ni() }
+    /// CSV with a header row and the columns `sku` (or `barcode`), `unit`, `bin`, `primary` (optional).
+    /// `dry_run` = true checks the rows with no write.
+    fn import_product_locations(&self, ctx: &Ctx, csv_path: &str, dry_run: bool) -> ApiResult<ImportResult> { ni() }
+    /// Walking route for the lines of a cart.
+    fn pick_route(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<PickRoute> { ni() }
+    /// Product search with filters in SQL. Returns one page and the total count.
+    fn search_products_filtered(&self, ctx: &Ctx, query: &str, filter: &ProductFilter, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { ni() }
+    /// `Conflict` when a product or a child category uses the category.
+    fn delete_category(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { ni() }
+    /// Version of a bill: 1 = no edit, 2 = one edit. Print "Revised (vN)" under the bill number when N is above 1.
+    fn sale_version(&self, sale_id: &Id) -> ApiResult<u32> { ni() }
+    /// `Conflict` when a product uses the brand.
+    fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { ni() }
 }
 
 // ---------- Sync ----------

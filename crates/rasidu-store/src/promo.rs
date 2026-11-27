@@ -532,3 +532,12 @@ pub(crate) fn save_loyalty_settings(
         audit(tx, ctx, "org_setting", "loyalty", "UPDATE", &before.unwrap_or_default(), &json)
     })
 }
+
+/// Reads the loyalty settings in a transaction. No row = loyalty off.
+pub(crate) fn read_loyalty(conn: &Connection) -> ApiResult<LoyaltySettings> {
+    let json: Option<String> = conn
+        .query_row("SELECT value FROM org_setting WHERE id = 'loyalty'", [], |r| r.get(0))
+        .optional()
+        .map_err(internal)?;
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+}

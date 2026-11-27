@@ -646,13 +646,10 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
         if rows.is_empty() {
             continue;
         }
-        let category_id = new_id();
-        tx.execute(
-            "INSERT INTO category(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)",
-            params![category_id, category, at],
-        )
-        .map_err(internal)?;
         for &(name, rupees, rate_bps, unit, is_weighed, schedule, barcode, generic) in rows {
+            let (hsn, brand, group) = demo_meta(name, unit, category);
+            let category_id = demo_named_row(tx, "category", group, &at)?;
+            let brand_id = if brand.is_empty() { None } else { Some(demo_named_row(tx, "brand", brand, &at)?) };
             let tax_rate_id: Option<String> = opt(tx.query_row(
                 "SELECT id FROM tax_rate WHERE rate_bps=?1 AND cess_bps=0 LIMIT 1",
                 [rate_bps],
@@ -661,11 +658,19 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
             let product_id = new_id();
             let price = rupees * MICROS_PER_RUPEE;
             plu += 1;
+            // Packed goods have an MRP above the selling price. Loose weighed goods have no separate MRP.
+            let mrp = if is_weighed {
+                price
+            } else {
+                let percent = [5, 8, 10, 12, 15][plu as usize % 5];
+                (rupees + (rupees * percent + 99) / 100) * MICROS_PER_RUPEE
+            };
             tx.execute(
-                "INSERT INTO product(id,name,sku,category_id,hsn,tax_rate_id,base_unit,mrp,price,is_weighed,plu,reorder_level,schedule,generic_name,is_active,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,'',?5,?6,?7,?7,?8,?9,10000,?10,?11,1,?12,?12)",
+                "INSERT INTO product(id,name,sku,category_id,hsn,tax_rate_id,base_unit,mrp,price,is_weighed,plu,reorder_level,schedule,generic_name,is_active,created_at,updated_at,brand_id,manufacturer)
+                 VALUES(?1,?2,?3,?4,?13,?5,?6,?14,?7,?8,?9,10000,?10,?11,1,?12,?12,?15,?16)",
                 params![product_id, name, format!("D{plu}"), category_id, tax_rate_id, unit, price, is_weighed,
-                    if is_weighed { format!("{plu:05}") } else { String::new() }, schedule, generic, at],
+                    if is_weighed { format!("{plu:05}") } else { String::new() }, schedule, generic, at, hsn, mrp, brand_id,
+                    if category == "Medicines" { brand } else { "" }],
             )
             .map_err(internal)?;
             if !barcode.is_empty() {
@@ -687,8 +692,8 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
             let cost =
                 rasidu_core::money::mul_div_round(price, 8_000, 10_000 + i64::from(rate_bps));
             tx.execute(
-                "INSERT INTO lot(id,store_id,product_id,batch_no,expiry,cost,mrp,price,qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7,0,?8,?8)",
-                params![lot_id, ctx.store_id, product_id, if tracked { "B001" } else { "" }, if tracked { expiry.as_str() } else { "" }, cost, price, at],
+                "INSERT INTO lot(id,store_id,product_id,batch_no,expiry,cost,mrp,price,qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?9,?7,0,?8,?8)",
+                params![lot_id, ctx.store_id, product_id, if tracked { "B001" } else { "" }, if tracked { expiry.as_str() } else { "" }, cost, price, at, mrp],
             )
             .map_err(internal)?;
             db::move_stock(
@@ -703,7 +708,93 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
             )?;
         }
     }
-    Ok(())
+    crate::locations::seed_demo(tx, &ctx.store_id, settings.profile)
+}
+
+/// Finds or makes a category or a brand by name. Returns the id.
+fn demo_named_row(tx: &Connection, table: &str, name: &str, at: &str) -> ApiResult<String> {
+    let found: Option<String> = opt(tx.query_row(&format!("SELECT id FROM {table} WHERE name=?1"), [name], |r| r.get(0)))?;
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    let id = new_id();
+    tx.execute(&format!("INSERT INTO {table}(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)"), params![id, name, at]).map_err(internal)?;
+    Ok(id)
+}
+
+/// HSN code, brand, and category of a demo product. `list` is the name of the demo list.
+fn demo_meta(name: &str, unit: &str, list: &str) -> (&'static str, &'static str, &'static str) {
+    let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    match list {
+        "Medicines" => {
+            if unit == "tab" {
+                let brand = ["Medwell", "Aarogya Labs", "Jeevan Pharma"][name.len() % 3];
+                ("3004", brand, "Tablets")
+            } else if has(&["Thermometer"]) {
+                ("9025", "Medwell", "Devices")
+            } else if has(&["Bandage"]) {
+                ("3005", "Jeevan Pharma", "First aid")
+            } else if has(&["Antiseptic"]) {
+                ("3808", "Jeevan Pharma", "First aid")
+            } else if has(&["Gel"]) {
+                ("3004", "Medwell", "First aid")
+            } else if has(&["Insulin"]) {
+                ("3004", "Aarogya Labs", "Injections")
+            } else {
+                ("3004", "Aarogya Labs", "Syrups and drops")
+            }
+        }
+        "Grocery" => {
+            if has(&["Onion", "Potato", "Tomato"]) {
+                (if has(&["Onion"]) { "0703" } else if has(&["Potato"]) { "0701" } else { "0702" }, "", "Vegetables")
+            } else if has(&["Milk", "Butter", "Ghee"]) {
+                (if has(&["Milk"]) { "0401" } else { "0405" }, "Gokul Dairy", "Dairy")
+            } else if has(&["Biscuits", "Noodles", "Namkeen"]) {
+                (if has(&["Biscuits"]) { "1905" } else if has(&["Noodles"]) { "1902" } else { "2106" }, "Swad", "Snacks")
+            } else if has(&["Cola"]) {
+                ("2202", "Fizzo", "Drinks")
+            } else if has(&["Tea"]) {
+                ("0902", "Chai Bagan", "Drinks")
+            } else if has(&["Turmeric"]) {
+                ("0910", "Dhanya", "Spices")
+            } else if has(&["Oil"]) {
+                ("1512", "Dhanya", "Staples")
+            } else if has(&["Atta"]) {
+                ("1101", "Dhanya", "Staples")
+            } else if has(&["Salt"]) {
+                ("2501", "Dhanya", "Staples")
+            } else if has(&["Rice"]) {
+                ("1006", "", "Staples")
+            } else if has(&["Dal"]) {
+                ("0713", "", "Staples")
+            } else if has(&["Groundnut"]) {
+                ("1202", "", "Staples")
+            } else {
+                ("1701", "", "Staples")
+            }
+        }
+        _ => {
+            if has(&["Pen"]) {
+                ("9608", "Likho", "Stationery")
+            } else if has(&["Notebook"]) {
+                ("4820", "Likho", "Stationery")
+            } else if has(&["Toothpaste"]) {
+                ("3306", "Nirmal Care", "Personal care")
+            } else if has(&["Shampoo"]) {
+                ("3305", "Nirmal Care", "Personal care")
+            } else if has(&["Bath Soap", "Hand Wash"]) {
+                ("3401", "Nirmal Care", "Personal care")
+            } else if has(&["Battery"]) {
+                ("8506", "Urja", "Electricals")
+            } else if has(&["Bulb"]) {
+                ("8539", "Urja", "Electricals")
+            } else if has(&["Detergent"]) {
+                ("3402", "Swachh Home", "Home care")
+            } else {
+                ("3401", "Swachh Home", "Home care")
+            }
+        }
+    }
 }
 
 fn active_user_by(

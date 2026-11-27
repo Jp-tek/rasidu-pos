@@ -1,0 +1,116 @@
+// Feedback components: EmptyState, Skeleton, Banner.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, IconBtn, Muted } from "base.slint";
+
+// Empty state. It tells the user what the area is for and gives the next action.
+export component EmptyState inherits Rectangle {
+    in property <string> icon: "inbox";
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in property <string> action-icon;
+    callback action-clicked();
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.title + ". " + root.text;
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.s2;
+        padding: Theme.s4;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: Theme.radius-container;
+                background: Theme.neutral;
+                Icon { name: root.icon; size: 22px; }
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: Theme.font-lg;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.text != "": HorizontalLayout {
+            alignment: center;
+            Text {
+                width: min(420px, root.width - 2 * Theme.s4);
+                text: root.text;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: center;
+            padding-top: Theme.s2;
+            Btn { text: root.action; icon: root.action-icon; kind: "primary"; clicked => { root.action-clicked(); } }
+        }
+    }
+}
+
+// Grey block for content that loads. Use it in the shape of the content.
+export component Skeleton inherits Rectangle {
+    height: 14px;
+    border-radius: Theme.radius-inner;
+    background: Theme.neutral;
+    opacity: Theme.reduce-motion ? 1 : 0.55;
+    animate opacity {
+        duration: 900ms;
+        iteration-count: -1;
+        direction: alternate;
+        easing: ease-in-out;
+    }
+    init => { self.opacity = 1; }
+}
+
+// Message bar in the page. tone: 1 info, 2 error, 3 success, 4 warning.
+export component Banner inherits Rectangle {
+    in property <int> tone: 1;
+    in property <string> text;
+    in property <string> action;
+    in property <bool> dismissible: false;
+    callback action-clicked();
+    callback dismissed();
+    private property <color> fg: tone == 2 ? Theme.text-error : tone == 3 ? Theme.text-success : tone == 4 ? Theme.text-warning : Theme.text-info;
+    min-height: lay.min-height;
+    border-radius: Theme.radius-element;
+    background: tone == 2 ? Theme.error-muted : tone == 3 ? Theme.success-muted : tone == 4 ? Theme.warning-muted : Theme.info-muted;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    lay := HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s1;
+        padding-top: Theme.s1;
+        padding-bottom: Theme.s1;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.tone == 2 ? "circle-x" : root.tone == 3 ? "circle-check" : root.tone == 4 ? "triangle-alert" : "info";
+                size: 16px;
+                colour: root.fg;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.fg;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            min-height: Theme.size-md;
+        }
+        if root.action != "": VerticalLayout {
+            alignment: center;
+            Btn { text: root.action; small: true; kind: "outline"; clicked => { root.action-clicked(); } }
+        }
+        if root.dismissible: VerticalLayout {
+            alignment: center;
+            IconBtn { icon: "x"; label: "Dismiss"; size: Theme.size-sm; tip-side: "left"; clicked => { root.dismissed(); } }
+        }
+    }
+}

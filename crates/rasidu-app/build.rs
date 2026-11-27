@@ -1,7 +1,7 @@
 fn main() {
     // The UI entry file imports all other .slint files.
     let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
-    if let Err(e) = slint_build::compile_with_config("ui/app.slint", config) {
+    if let Err(e) = slint_build::compile_with_config("ui/main.slint", config) {
         eprintln!("slint compile error: {e}");
         std::process::exit(1);
     }

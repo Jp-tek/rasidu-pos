@@ -16,6 +16,20 @@ pub struct Prefs {
     pub label_printer: String,
     /// "TSPL" or "ZPL".
     pub label_lang: String,
+    /// "light", "dark" or "system". Empty = use `dark` (old files).
+    pub theme: String,
+    /// Compact density. It fits 1024 x 768 screens.
+    pub compact: bool,
+    /// Font scale: 1.0, 1.1 or 1.25. 0 = 1.0.
+    pub font_scale: f32,
+    pub reduce_motion: bool,
+    /// The sidebar shows as an icon rail.
+    pub rail: bool,
+    /// The user closed the first-day checklist on the home screen.
+    pub checklist_closed: bool,
+    /// Time of the last backup (RFC 3339) and its file path.
+    pub last_backup_at: String,
+    pub last_backup_path: String,
 }
 
 fn file(dir: &Path) -> PathBuf {

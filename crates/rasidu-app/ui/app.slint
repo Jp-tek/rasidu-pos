@@ -1,47 +1,36 @@
-// App shell: sidebar, top bar, page host, modal host, toast.
-import { Palette } from "std-widgets.slint";
+// App frame: sidebar, top bar, screen area, modal host, command menu, toast.
+// Screens are registered in `main.slint`. Do not add screens here.
 import { Theme } from "theme.slint";
-import { Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender } from "state.slint";
-import { Btn, Heading, Muted, Label, SidebarItem, Tag, Card } from "components/base.slint";
+import { Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender, NavEntry, CmdItem } from "state.slint";
+import { Heading, Muted, Surface } from "components/base.slint";
 import { Toast } from "components/overlays.slint";
+import { Fmt, ComboItem } from "components/form.slint";
+import { MenuItem, TabItem } from "components/nav.slint";
+import { TableCol, TableSpec, RowAction } from "components/data_table.slint";
+import { BarPoint, Segment } from "components/charts.slint";
+import { KeyValueItem } from "components/card.slint";
 import { OnboardingView } from "onboarding.slint";
 import { LoginView } from "login.slint";
 import { CheckoutView } from "checkout.slint";
-import { DataPageView } from "data_page.slint";
 import { FormModal, PickerModal, PaymentModal } from "modals.slint";
+import { Sidebar } from "shell/sidebar.slint";
+import { TopBar } from "shell/topbar.slint";
+import { CommandMenu, ShortcutHelp } from "shell/overlays.slint";
+import { PlaceholderScreen } from "screens/placeholder.slint";
+import { LegacyPage } from "screens/legacy.slint";
 
-export { Theme, Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender }
+export { Theme, Shell, Auth, Page, Form, Picker, Checkout, Pay, Fmt }
+export { TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender, NavEntry, CmdItem }
+export { ComboItem, MenuItem, TabItem, TableCol, TableSpec, RowAction, BarPoint, Segment, KeyValueItem }
 
-struct NavItem { id: string, label: string, key: string }
-
-export component AppWindow inherits Window {
-    title: "Rasidu";
-    preferred-width: 1280px;
-    preferred-height: 800px;
-    min-width: 1024px;
-    min-height: 640px;
+// The children of this component are the screens. `main.slint` adds them.
+export component AppFrame inherits Rectangle {
     background: Theme.body;
-    default-font-size: Theme.font-base;
 
-    private property <[NavItem]> nav: [
-        { id: "home", label: "Home", key: "" },
-        { id: "sell", label: "Sell", key: "F1" },
-        { id: "bills", label: "Bills", key: "" },
-        { id: "products", label: "Products", key: "" },
-        { id: "inventory", label: "Inventory", key: "" },
-        { id: "purchases", label: "Purchases", key: "" },
-        { id: "customers", label: "Customers", key: "" },
-        { id: "suppliers", label: "Suppliers", key: "" },
-        { id: "offers", label: "Offers", key: "" },
-        { id: "reports", label: "Reports", key: "" },
-        { id: "shift", label: "Shift", key: "" },
-        { id: "settings", label: "Settings", key: "" },
-    ];
-
-    // Puts the focus on the main input of the current page.
+    // Puts the focus on the main input of the current screen.
     public function refocus() {
-        if (Shell.view == "main" && Shell.modal == "") {
-            if (Shell.page == "sell") { checkout.focus-scan(); } else { datapage.focus-first(); }
+        if (Shell.view == "main" && Shell.modal == "" && !Shell.command-open) {
+            if (Shell.page == "sell") { checkout.focus-scan(); } else if (Shell.screen-kind == "legacy") { legacy.focus-first(); }
         }
     }
 
@@ -53,14 +42,32 @@ export component AppWindow inherits Window {
 
     FocusScope {
         focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (Shell.view != "main") { return reject; }
+            if ((e.modifiers.control || e.modifiers.meta) && (e.text == "k" || e.text == "K")) {
+                Shell.open-command();
+                return accept;
+            }
+            if (e.text == Key.F1) {
+                Shell.help-open = !Shell.help-open;
+                return accept;
+            }
+            if (e.text == Key.F12 && Shell.modal == "" && !Shell.command-open) {
+                Shell.navigate("sell");
+                return accept;
+            }
+            return reject;
+        }
         key-pressed(e) => {
+            if (e.text == Key.Escape && Shell.help-open) { Shell.help-open = false; return accept; }
+            if (e.text == Key.Escape && Shell.command-open) { Shell.command-open = false; return accept; }
             if (e.text == Key.Escape && Shell.modal != "") { Shell.escape(); return accept; }
-            if (e.text == Key.F1 && Shell.view == "main" && Shell.modal == "") { Shell.navigate("sell"); return accept; }
+            if (e.text == "?" && Shell.view == "main" && Shell.modal == "") { Shell.help-open = true; return accept; }
             return reject;
         }
 
         if Shell.view == "loading": Muted { text: "Loading…"; font-size: Theme.font-lg; horizontal-alignment: center; }
-        if Shell.view == "fatal": Card {
+        if Shell.view == "fatal": Surface {
             width: min(560px, parent.width - 48px);
             height: 200px;
             VerticalLayout {
@@ -75,51 +82,23 @@ export component AppWindow inherits Window {
 
         HorizontalLayout {
             visible: Shell.view == "main";
-            // Sidebar
-            Rectangle {
-                width: 196px;
-                background: Theme.surface;
-                VerticalLayout {
-                    padding: Theme.s3;
-                    spacing: Theme.s0-5;
-                    HorizontalLayout {
-                        height: 40px;
-                        padding-left: Theme.s3;
-                        Heading { text: "Rasidu"; font-size: Theme.font-lg; }
-                    }
-                    for n in root.nav: SidebarItem {
-                        text: n.label;
-                        key-hint: n.key;
-                        active: Shell.page == n.id;
-                        clicked => { Shell.navigate(n.id); }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                    SidebarItem { text: Theme.dark ? "Light mode" : "Dark mode"; clicked => { Shell.toggle-theme(); } }
-                    SidebarItem { text: "Sign out"; clicked => { Shell.logout(); } }
-                }
-                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
-            }
+            Sidebar { }
             VerticalLayout {
                 horizontal-stretch: 1;
-                // Top bar
-                Rectangle {
-                    height: 48px;
-                    background: Theme.surface;
-                    HorizontalLayout {
-                        padding-left: Theme.s4;
-                        padding-right: Theme.s4;
-                        spacing: Theme.s3;
-                        Label { text: Shell.store-name; font-weight: Theme.weight-semibold; horizontal-stretch: 1; }
-                        VerticalLayout { alignment: center; Tag { text: Shell.shift-text; tone: Shell.shift-open ? 3 : 4; } }
-                        VerticalLayout { alignment: center; Tag { text: Shell.sync-text; tone: 0; } }
-                        Label { text: Shell.user-name; horizontal-stretch: 0; color: Theme.text-secondary; }
-                    }
-                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
-                }
+                TopBar { }
                 Rectangle {
                     vertical-stretch: 1;
                     checkout := CheckoutView { visible: Shell.page == "sell"; }
-                    datapage := DataPageView { visible: Shell.page != "sell"; }
+                    // `min-width: 0` stops a wide screen from making the window content wider than the window.
+                    min-width: 0px;
+                    min-height: 0px;
+                    clip: true;
+                    Rectangle {
+                        visible: Shell.page != "sell";
+                        legacy := LegacyPage { visible: Shell.screen-kind == "legacy"; }
+                        if Shell.screen-kind == "placeholder": PlaceholderScreen { }
+                        @children
+                    }
                 }
             }
         }
@@ -127,6 +106,8 @@ export component AppWindow inherits Window {
         if Shell.modal == "form": FormModal { }
         if Shell.modal == "picker": PickerModal { }
         if Shell.modal == "payment": PaymentModal { }
+        if Shell.command-open: CommandMenu { }
+        if Shell.help-open: ShortcutHelp { }
 
         if Shell.toast-text != "": Toast {
             x: (parent.width - self.width) / 2;

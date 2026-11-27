@@ -1,0 +1,612 @@
+// Settings: sections with forms that save in place, and lists with row actions.
+// Controller: src/screens/settings.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, FocusRing, Tag } from "../components/base.slint";
+import { TextField, Select, Switch } from "../components/inputs.slint";
+import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
+import { FormRow } from "../components/form.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec, RowAction } from "../components/data_table.slint";
+
+export struct SettingsNav { id: string, label: string, icon: string, text: string }
+
+export global SettingsState {
+    in-out property <string> section: "shop";
+    in property <[SettingsNav]> sections;
+    in property <string> title;
+    in property <string> description;
+    in property <bool> can-edit;
+    in property <bool> can-sync;
+
+    // Shop
+    in-out property <string> org-name;
+    in property <string> profile;
+    in-out property <string> timezone;
+    in property <[string]> timezones;
+    in-out property <string> upi;
+    in-out property <string> receipt-header;
+    in-out property <string> receipt-footer;
+    // Billing rules
+    in-out property <string> rounding;
+    in-out property <string> discount-limit;
+    in-out property <string> variance;
+    in-out property <string> near-expiry;
+    in-out property <bool> composition;
+    in-out property <bool> negative-stock;
+    in property <string> err-org;
+    in property <string> err-rounding;
+    in property <string> err-limit;
+    in property <string> err-variance;
+    in property <string> err-expiry;
+    // `dirty` = the form has changes that are not saved.
+    in-out property <bool> dirty;
+    in property <bool> saving;
+
+    // Lists
+    in property <TableSpec> stores-spec;
+    in property <[TableRow]> stores;
+    in property <TableSpec> registers-spec;
+    in property <[TableRow]> registers;
+    in property <TableSpec> users-spec;
+    in property <[TableRow]> users;
+    in property <TableSpec> taxes-spec;
+    in property <[TableRow]> taxes;
+    in property <TableSpec> sync-spec;
+    in property <[TableRow]> sync;
+    in property <TableSpec> history-spec;
+    in property <[TableRow]> history;
+    in property <string> history-title;
+    in property <TableSpec> import-spec;
+    in property <[TableRow]> import-errors;
+    in property <string> import-summary;
+    in property <TableSpec> log-spec;
+    in property <[TableRow]> log;
+    in property <int> log-page;
+    in property <int> log-pages;
+    in property <string> log-count;
+    in property <bool> loading;
+
+    // Printers
+    in-out property <string> printer;
+    in-out property <string> paper;
+    in-out property <string> label-printer;
+    in-out property <string> label-lang;
+    in property <string> printers-found;
+
+    // Backup
+    in property <[KeyValueItem]> backup-facts;
+    in property <string> integrity-text;
+    // 0 = not run, 3 = good, 2 = problems.
+    in property <int> integrity-tone;
+    in property <[string]> problems;
+
+    // Appearance
+    in property <string> theme-mode;
+    in property <string> density;
+    in property <string> font-size;
+    in property <bool> reduce-motion;
+
+    callback search(string);
+    callback open-section(string);
+    // Runs an action. The second value is a row id or a page number.
+    callback action(string, string);
+    // Changes one appearance setting at once: ("theme" | "density" | "font" | "motion", value).
+    callback appearance(string, string);
+}
+
+component SectionItem inherits Rectangle {
+    in property <SettingsNav> item;
+    in property <bool> active;
+    callback clicked();
+    height: Theme.compact ? 28px : 32px;
+    border-radius: Theme.radius-element;
+    background: active ? Theme.accent-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
+    accessible-role: tab;
+    accessible-label: root.item.label;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; offset: 0px; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    HorizontalLayout {
+        padding-left: Theme.s2;
+        padding-right: Theme.s2;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.item.icon; size: 16px; colour: root.active ? Theme.text-accent : Theme.icon-secondary; }
+        }
+        Text {
+            text: root.item.label;
+            color: root.active ? Theme.text-accent : Theme.text-primary;
+            font-weight: root.active ? Theme.weight-semibold : Theme.weight-normal;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}
+
+// A form page that scrolls when the window is small.
+component FormPage inherits Flickable {
+    content-width: self.width;
+    content-height: lay.preferred-height;
+    lay := VerticalLayout {
+        width: parent.width;
+        spacing: Theme.gap;
+        alignment: start;
+        @children
+    }
+}
+
+// A group of form rows on one surface.
+component FormCard inherits Surface {
+    in property <string> title;
+    min-height: lay.min-height;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    lay := VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        padding-top: Theme.s1;
+        padding-bottom: 0px;
+        if root.title != "": Text {
+            height: 30px;
+            text: root.title;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+        @children
+    }
+}
+
+export component SettingsScreen inherits Rectangle {
+    private property <bool> form-section: SettingsState.section == "shop" || SettingsState.section == "billing" || SettingsState.section == "printers";
+    HorizontalLayout {
+        // Section list with search.
+        Rectangle {
+            width: Theme.compact ? 196px : 228px;
+            VerticalLayout {
+                padding: Theme.page-padding;
+                padding-right: Theme.s2;
+                spacing: Theme.s1;
+                alignment: start;
+                Text {
+                    height: Theme.size-lg + 4px;
+                    text: "Settings";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                }
+                TextField {
+                    icon: "search";
+                    placeholder: "Find a setting";
+                    label: "Find a setting";
+                    edited(t) => { SettingsState.search(t); }
+                }
+                Rectangle { height: Theme.s1; }
+                for s in SettingsState.sections: SectionItem {
+                    item: s;
+                    active: s.id == SettingsState.section;
+                    clicked => { SettingsState.open-section(s.id); }
+                }
+                if SettingsState.sections.length == 0: Muted {
+                    text: "No setting has this word.";
+                    wrap: word-wrap;
+                    height: 40px;
+                }
+            }
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        }
+
+        // Section content.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
+            HorizontalLayout {
+                height: Theme.size-lg + 4px;
+                spacing: Theme.s2;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: SettingsState.title;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-semibold;
+                        overflow: elide;
+                    }
+                    Muted { text: SettingsState.description; }
+                }
+                // Header actions of the section.
+                if SettingsState.section == "stores" && SettingsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add store"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("store-new", ""); } }
+                }
+                if SettingsState.section == "users" && SettingsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add user"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("user-new", ""); } }
+                }
+                if SettingsState.section == "taxes" && SettingsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add tax rate"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("tax-new", ""); } }
+                }
+                if SettingsState.section == "sync" && SettingsState.can-sync: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add connection"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("sync-new", ""); } }
+                }
+                if SettingsState.section == "import" && SettingsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Import a CSV file"; icon: "file-up"; kind: "primary"; clicked => { SettingsState.action("import-start", ""); } }
+                }
+                if SettingsState.section == "backup" && SettingsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Back up now"; icon: "save"; kind: "primary"; clicked => { SettingsState.action("backup-now", ""); } }
+                }
+            }
+
+            if !SettingsState.can-edit && root.form-section: Banner {
+                tone: 1;
+                text: "You can see these settings. Only an owner can change them.";
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+
+                if SettingsState.section == "shop": FormPage {
+                    FormCard {
+                        FormRow {
+                            label: "Business name";
+                            help: "The name on receipts and reports.";
+                            error: SettingsState.err-org;
+                            TextField { text <=> SettingsState.org-name; label: "Business name"; enabled: SettingsState.can-edit; has-error: SettingsState.err-org != ""; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Business type";
+                            help: "Set at the first start. It controls batch, expiry and prescription rules.";
+                            HorizontalLayout { alignment: end; Tag { text: SettingsState.profile; icon: "store"; } }
+                        }
+                        FormRow {
+                            label: "Time zone";
+                            help: "Bill dates and the financial year use this time zone.";
+                            Select {
+                                label: "Time zone";
+                                options: SettingsState.timezones;
+                                value: SettingsState.timezone;
+                                selected(v) => {
+                                    if (SettingsState.can-edit) {
+                                        SettingsState.timezone = v;
+                                        SettingsState.dirty = true;
+                                    }
+                                }
+                            }
+                        }
+                        FormRow {
+                            label: "UPI ID";
+                            help: "The payment dialog makes a QR code for this UPI ID. Example: shop@bank";
+                            TextField { text <=> SettingsState.upi; label: "UPI ID"; placeholder: "name@bank"; enabled: SettingsState.can-edit; edited => { SettingsState.dirty = true; } }
+                        }
+                    }
+                    FormCard {
+                        title: "Receipt text";
+                        FormRow {
+                            label: "Header";
+                            help: "A line below the shop name. Example: a phone number.";
+                            TextField { text <=> SettingsState.receipt-header; label: "Receipt header"; enabled: SettingsState.can-edit; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Footer";
+                            help: "The last line of the receipt. Example: Thank you. Visit again.";
+                            TextField { text <=> SettingsState.receipt-footer; label: "Receipt footer"; enabled: SettingsState.can-edit; edited => { SettingsState.dirty = true; } }
+                        }
+                    }
+                }
+
+                if SettingsState.section == "billing": FormPage {
+                    FormCard {
+                        FormRow {
+                            label: "Bill rounding";
+                            help: "The bill total rounds to this step in rupees. 1 = nearest rupee. 0 = no rounding.";
+                            error: SettingsState.err-rounding;
+                            control-width: 160px;
+                            TextField { text <=> SettingsState.rounding; label: "Bill rounding in rupees"; align-end: true; enabled: SettingsState.can-edit; has-error: SettingsState.err-rounding != ""; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Cashier discount limit";
+                            help: "A cashier can give a discount up to this percent. A larger discount needs a manager PIN.";
+                            error: SettingsState.err-limit;
+                            control-width: 160px;
+                            TextField { text <=> SettingsState.discount-limit; label: "Cashier discount limit in percent"; align-end: true; enabled: SettingsState.can-edit; has-error: SettingsState.err-limit != ""; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Shift variance limit";
+                            help: "A shift with a larger cash difference, in rupees, needs a manager to close it.";
+                            error: SettingsState.err-variance;
+                            control-width: 160px;
+                            TextField { text <=> SettingsState.variance; label: "Shift variance limit in rupees"; align-end: true; enabled: SettingsState.can-edit; has-error: SettingsState.err-variance != ""; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Near-expiry days";
+                            help: "A lot shows as \"near expiry\" this number of days before its expiry date.";
+                            error: SettingsState.err-expiry;
+                            control-width: 160px;
+                            TextField { text <=> SettingsState.near-expiry; label: "Near-expiry days"; align-end: true; enabled: SettingsState.can-edit; has-error: SettingsState.err-expiry != ""; edited => { SettingsState.dirty = true; } }
+                        }
+                    }
+                    FormCard {
+                        FormRow {
+                            label: "GST composition scheme";
+                            help: "On: bills are a bill of supply and show no tax split.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "GST composition scheme"; checked: SettingsState.composition; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.composition = v; SettingsState.dirty = true; } } }
+                        }
+                        FormRow {
+                            label: "Allow negative stock";
+                            help: "On: a sale can complete when the stock record is zero. Use this only when the stock records are not complete.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Allow negative stock"; checked: SettingsState.negative-stock; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.negative-stock = v; SettingsState.dirty = true; } } }
+                        }
+                    }
+                }
+
+                if SettingsState.section == "stores": VerticalLayout {
+                    spacing: Theme.gap;
+                    Table {
+                        label: "Stores";
+                        spec: SettingsState.stores-spec;
+                        rows: SettingsState.stores;
+                        loading: SettingsState.loading;
+                        vertical-stretch: 1;
+                        empty-icon: "store";
+                        empty-title: "No stores";
+                        row-actions: SettingsState.can-edit ? [{ id: "store-edit", label: "Edit the store", icon: "pencil" }, { id: "register-new", label: "Add a register to this store", icon: "plus" }] : [];
+                        row-selected(i) => { SettingsState.action("store-select", SettingsState.stores[i].id); }
+                        row-activated(i) => { SettingsState.action("store-edit", SettingsState.stores[i].id); }
+                        row-action(a, id) => { SettingsState.action(a, id); }
+                    }
+                    Table {
+                        label: "Registers";
+                        spec: SettingsState.registers-spec;
+                        rows: SettingsState.registers;
+                        vertical-stretch: 1;
+                        empty-icon: "monitor";
+                        empty-title: "Select a store";
+                        empty-text: "The registers of the selected store show here. A register is one billing counter.";
+                        row-actions: SettingsState.can-edit ? [{ id: "register-edit", label: "Edit the registers of this store", icon: "pencil" }] : [];
+                        row-action(a, id) => { SettingsState.action(a, id); }
+                    }
+                }
+
+                if SettingsState.section == "users": Table {
+                    label: "Users";
+                    spec: SettingsState.users-spec;
+                    rows: SettingsState.users;
+                    loading: SettingsState.loading;
+                    empty-icon: "users";
+                    empty-title: "No users";
+                    row-actions: SettingsState.can-edit ? [{ id: "user-edit", label: "Edit the user", icon: "pencil" }] : [];
+                    row-activated(i) => { SettingsState.action("user-edit", SettingsState.users[i].id); }
+                    row-action(a, id) => { SettingsState.action(a, id); }
+                }
+
+                if SettingsState.section == "taxes": Table {
+                    label: "Tax rates";
+                    spec: SettingsState.taxes-spec;
+                    rows: SettingsState.taxes;
+                    loading: SettingsState.loading;
+                    empty-icon: "badge-percent";
+                    empty-title: "No tax rates";
+                    empty-text: "Add the GST rates that your products use. Example: GST 5%, GST 12%, GST 18%.";
+                    empty-action: SettingsState.can-edit ? "Add tax rate" : "";
+                    empty-action-clicked => { SettingsState.action("tax-new", ""); }
+                    row-actions: SettingsState.can-edit ? [{ id: "tax-edit", label: "Edit the tax rate", icon: "pencil" }] : [];
+                    row-activated(i) => { SettingsState.action("tax-edit", SettingsState.taxes[i].id); }
+                    row-action(a, id) => { SettingsState.action(a, id); }
+                }
+
+                if SettingsState.section == "printers": FormPage {
+                    FormCard {
+                        title: "Receipt printer";
+                        FormRow {
+                            label: "Printer";
+                            help: "A printer name of this computer, a network address (192.168.1.50:9100), or a port (COM3). Empty = save receipts to files.";
+                            TextField { text <=> SettingsState.printer; label: "Receipt printer"; placeholder: "Save to files"; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Paper";
+                            help: "58 mm and 80 mm are thermal rolls. A4 opens the invoice in the system print dialog.";
+                            control-width: 220px;
+                            Select { label: "Paper"; options: ["58", "80", "A4"]; value: SettingsState.paper; selected(v) => { SettingsState.paper = v; SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Test";
+                            help: "Prints a short test receipt with the saved settings.";
+                            control-width: 220px;
+                            HorizontalLayout { alignment: end; Btn { text: "Print a test receipt"; icon: "printer"; enabled: !SettingsState.dirty; clicked => { SettingsState.action("test-receipt", ""); } } }
+                        }
+                    }
+                    FormCard {
+                        title: "Label printer";
+                        FormRow {
+                            label: "Printer";
+                            help: "The printer for product labels. Empty = save label commands to files.";
+                            TextField { text <=> SettingsState.label-printer; label: "Label printer"; placeholder: "Save to files"; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Label language";
+                            help: "TSPL for TSC and most low-cost printers. ZPL for Zebra printers.";
+                            control-width: 220px;
+                            Select { label: "Label language"; options: ["TSPL", "ZPL"]; value: SettingsState.label-lang; selected(v) => { SettingsState.label-lang = v; SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Test";
+                            help: "Prints one test label with the saved settings.";
+                            control-width: 220px;
+                            HorizontalLayout { alignment: end; Btn { text: "Print a test label"; icon: "tag"; enabled: !SettingsState.dirty; clicked => { SettingsState.action("test-label", ""); } } }
+                        }
+                    }
+                    if SettingsState.printers-found != "": Banner { tone: 1; text: "Printers of this computer: " + SettingsState.printers-found; }
+                }
+
+                if SettingsState.section == "backup": FormPage {
+                    FormCard {
+                        title: "Backup";
+                        VerticalLayout {
+                            padding-top: Theme.s1;
+                            padding-bottom: Theme.s3;
+                            KeyValueList { items: SettingsState.backup-facts; label-width: 150px; }
+                        }
+                    }
+                    FormCard {
+                        title: "Data check";
+                        FormRow {
+                            label: "Check the data";
+                            help: "Compares each lot quantity with its stock movements, and each balance with its ledger.";
+                            control-width: 200px;
+                            HorizontalLayout { alignment: end; Btn { text: "Check now"; icon: "shield-check"; clicked => { SettingsState.action("integrity", ""); } } }
+                        }
+                        if SettingsState.integrity-tone != 0: VerticalLayout {
+                            padding-top: Theme.s2;
+                            padding-bottom: Theme.s3;
+                            spacing: Theme.s1;
+                            Banner { tone: SettingsState.integrity-tone; text: SettingsState.integrity-text; }
+                            for p in SettingsState.problems: Text { text: "• " + p; color: Theme.text-primary; wrap: word-wrap; }
+                        }
+                    }
+                }
+
+                if SettingsState.section == "sync": VerticalLayout {
+                    spacing: Theme.gap;
+                    Banner { tone: 1; text: "Sync sends a copy of your shop data to your own database. Rasidu sends nothing without your consent."; }
+                    Table {
+                        label: "Sync connections";
+                        spec: SettingsState.sync-spec;
+                        rows: SettingsState.sync;
+                        loading: SettingsState.loading;
+                        vertical-stretch: 1;
+                        empty-icon: "cloud-off";
+                        empty-title: "Sync is off";
+                        empty-text: "Add a connection to your PostgreSQL, MySQL, MongoDB or SQL Server database.";
+                        empty-action: SettingsState.can-sync ? "Add connection" : "";
+                        empty-action-clicked => { SettingsState.action("sync-new", ""); }
+                        row-actions: SettingsState.can-sync ? [
+                            { id: "sync-now", label: "Sync now", icon: "refresh-cw" },
+                            { id: "sync-test", label: "Test the connection", icon: "activity" },
+                            { id: "sync-edit", label: "Edit the connection", icon: "pencil" },
+                            { id: "sync-remove", label: "Remove the connection", icon: "trash" },
+                        ] : [];
+                        row-selected(i) => { SettingsState.action("sync-select", SettingsState.sync[i].id); }
+                        row-action(a, id) => { SettingsState.action(a, id); }
+                    }
+                    if SettingsState.history-title != "": Table {
+                        label: SettingsState.history-title;
+                        spec: SettingsState.history-spec;
+                        rows: SettingsState.history;
+                        vertical-stretch: 1;
+                        empty-icon: "history";
+                        empty-title: "No sync run yet";
+                        empty-text: SettingsState.history-title;
+                    }
+                }
+
+                if SettingsState.section == "import": VerticalLayout {
+                    spacing: Theme.gap;
+                    if SettingsState.import-summary != "": Banner { tone: SettingsState.import-errors.length > 0 ? 4 : 3; text: SettingsState.import-summary; }
+                    Table {
+                        label: "Import errors";
+                        spec: SettingsState.import-spec;
+                        rows: SettingsState.import-errors;
+                        vertical-stretch: 1;
+                        empty-icon: "file-up";
+                        empty-title: SettingsState.import-summary == "" ? "Import from a CSV file" : "No row had an error";
+                        empty-text: SettingsState.import-summary == "" ? "Bring in products, opening stock, customers or suppliers. The first row of the file must have the column names." : "";
+                        empty-action: SettingsState.import-summary == "" && SettingsState.can-edit ? "Import a CSV file" : "";
+                        empty-action-clicked => { SettingsState.action("import-start", ""); }
+                    }
+                }
+
+                if SettingsState.section == "appearance": FormPage {
+                    FormCard {
+                        FormRow {
+                            label: "Theme";
+                            help: "\"System\" follows the light or dark setting of this computer.";
+                            Select { label: "Theme"; options: ["Light", "Dark", "System"]; value: SettingsState.theme-mode; selected(v) => { SettingsState.appearance("theme", v); } }
+                        }
+                        FormRow {
+                            label: "Density";
+                            help: "Compact shows more rows. Use it on a 1024 × 768 screen.";
+                            Select { label: "Density"; options: ["Comfortable", "Compact"]; value: SettingsState.density; selected(v) => { SettingsState.appearance("density", v); } }
+                        }
+                        FormRow {
+                            label: "Text size";
+                            help: "Larger text is easier to read from a distance.";
+                            Select { label: "Text size"; options: ["Normal", "Large", "Larger"]; value: SettingsState.font-size; selected(v) => { SettingsState.appearance("font", v); } }
+                        }
+                        FormRow {
+                            label: "Reduce motion";
+                            help: "On: dialogs, panels and lists change with no animation.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Reduce motion"; checked: SettingsState.reduce-motion; toggled(v) => { SettingsState.appearance("motion", v ? "on" : "off"); } } }
+                        }
+                    }
+                    Muted { text: "These settings are for this computer only. They apply at once."; }
+                }
+
+                if SettingsState.section == "activity": Table {
+                    label: "Activity log";
+                    spec: SettingsState.log-spec;
+                    rows: SettingsState.log;
+                    loading: SettingsState.loading;
+                    empty-icon: "history";
+                    empty-title: "No activity yet";
+                    empty-text: "Each change of a record shows here with the user and the time.";
+                    count-text: SettingsState.log-count;
+                    page: SettingsState.log-page;
+                    page-count: SettingsState.log-pages;
+                    page-changed(p) => { SettingsState.action("log-page", p); }
+                }
+
+                if SettingsState.sections.length == 0: EmptyState {
+                    icon: "search";
+                    title: "No setting found";
+                    text: "Try a different word. Example: printer, GST, PIN, backup.";
+                }
+            }
+
+            // Save bar. It shows only when the form has changes.
+            if SettingsState.dirty && root.form-section: Surface {
+                height: Theme.size-lg + 2 * Theme.s2;
+                background: Theme.popover;
+                drop-shadow-blur: Theme.shadow-low-blur;
+                drop-shadow-offset-y: Theme.shadow-low-y;
+                drop-shadow-color: Theme.shadow-color;
+                HorizontalLayout {
+                    padding-left: Theme.card-padding;
+                    padding-right: Theme.s2;
+                    spacing: Theme.s2;
+                    VerticalLayout { alignment: center; Icon { name: "circle-dot"; size: 16px; colour: Theme.text-accent; } }
+                    Text { text: "You have changes that are not saved."; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    VerticalLayout { alignment: center; Btn { text: "Discard"; kind: "ghost"; enabled: !SettingsState.saving; clicked => { SettingsState.action("discard", ""); } } }
+                    VerticalLayout { alignment: center; Btn { text: SettingsState.saving ? "Saving…" : "Save changes"; icon: "save"; kind: "primary"; enabled: !SettingsState.saving; clicked => { SettingsState.action("save", ""); } } }
+                }
+            }
+        }
+    }
+}

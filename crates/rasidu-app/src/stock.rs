@@ -223,7 +223,7 @@ pub fn show_lots(ui: &AppWindow, lots: &[Lot]) {
                 } else {
                     l.batch_no.clone()
                 },
-                l.expiry.clone(),
+                crate::dates::fmt_date(&l.expiry),
                 fmt_qty(l.qty),
                 expiry_tag(state).to_string(),
             ];
@@ -244,9 +244,9 @@ pub fn show_lots(ui: &AppWindow, lots: &[Lot]) {
         })
         .collect();
     let mut defs: Vec<(&str, f32, bool)> = vec![
-        ("Batch", 1.6, false),
-        ("Expiry", 1.5, false),
-        ("Qty", 1.0, true),
+        ("Batch", 1.3, false),
+        ("Expiry", 2.0, false),
+        ("Qty", 0.9, true),
         ("Status", 1.4, false),
     ];
     if show_cost {
@@ -536,7 +536,7 @@ pub fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
                     Ok(t) => {
                         close_modal(ui);
                         toast(ui, &format!("Transfer {} sent.", t.transfer_no), 3);
-                        pages::load(ui);
+                        crate::shell::reload(ui);
                     }
                     Err(e) => form_error(ui, &e),
                 },

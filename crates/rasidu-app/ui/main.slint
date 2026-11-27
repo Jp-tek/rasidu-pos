@@ -1,0 +1,45 @@
+// SHARED FILE (append-only). Read docs/UI_CONVENTIONS.md, section "Shared files", before you edit.
+// This is the root file of the UI. To register a screen, add exactly two lines here:
+//   1. one import line in the "screen imports" block (it also exports the state global of the screen),
+//   2. one `if` line in the "screen branches" block.
+// Then add one line to `src/screens/mod.rs`. Do not change other lines in this file.
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { AppFrame } from "app.slint";
+export { Theme, Shell, Auth, Page, Form, Picker, Checkout, Pay, Fmt } from "app.slint";
+export { TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender, NavEntry, CmdItem } from "app.slint";
+export { ComboItem, MenuItem, TabItem, TableCol, TableSpec, RowAction, BarPoint, Segment, KeyValueItem } from "app.slint";
+import { Shell } from "state.slint";
+
+// --- screen imports: one line for each screen, in alphabetical order ---
+import { HomeScreen, HomeState, HomeStat, HomeStep, HomeAlert, HomeTop } from "screens/home.slint"; export { HomeState, HomeStat, HomeStep, HomeAlert, HomeTop }
+import { SettingsScreen, SettingsState, SettingsNav } from "screens/settings.slint"; export { SettingsState, SettingsNav }
+// --- end of screen imports ---
+
+export component AppWindow inherits Window {
+    title: "Rasidu";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 1024px;
+    min-height: 640px;
+    background: Theme.body;
+    default-font-size: Theme.font-base;
+
+    // `true` when the operating system uses a dark colour scheme.
+    out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
+    changed system-dark => { Shell.system-theme-changed(self.system-dark); }
+
+    // A change callback, not a binding: a binding on the window width makes a layout loop.
+    changed width => { Shell.narrow = self.width < 1100px; }
+    init => { Shell.narrow = self.width < 1100px; }
+
+    // Puts the focus on the main input of the current screen.
+    public function refocus() { frame.refocus(); }
+
+    frame := AppFrame {
+        // --- screen branches: one line for each screen, in alphabetical order ---
+        if Shell.page == "home": HomeScreen { }
+        if Shell.page == "settings": SettingsScreen { }
+        // --- end of screen branches ---
+    }
+}

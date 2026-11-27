@@ -1,0 +1,327 @@
+// Home dashboard: first-day checklist, today's numbers, sales of 7 days, payment split,
+// items that need attention, top products. Controller: src/screens/home.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, IconBtn, Muted, Surface, Badge, FocusRing } from "../components/base.slint";
+import { Card } from "../components/card.slint";
+import { BarChart, BarPoint, SplitBar, Segment } from "../components/charts.slint";
+import { EmptyState, Skeleton } from "../components/feedback.slint";
+
+// One number of the day. `id` is the screen that opens on a click.
+export struct HomeStat { id: string, label: string, value: string, hint: string }
+// One step of the first-day checklist.
+export struct HomeStep { id: string, title: string, done: bool }
+// tone: 0 neutral, 2 error, 4 warning.
+export struct HomeAlert { id: string, icon: string, title: string, text: string, count: string, tone: int }
+export struct HomeTop { name: string, amount: string, share: float }
+
+export global HomeState {
+    in property <bool> loading: true;
+    in property <string> error;
+    in property <string> day-text;
+    in property <[HomeStat]> stats;
+    in property <[BarPoint]> week;
+    in property <float> week-top: 1;
+    in property <string> week-total;
+    in property <bool> week-empty;
+    in property <[Segment]> split;
+    in property <[HomeAlert]> alerts;
+    in property <[HomeTop]> top;
+    in property <[HomeStep]> steps;
+    in property <int> steps-done;
+    in property <bool> show-steps;
+    in property <bool> can-sell;
+    // Opens a screen: "bills", "customers", "inventory-low", "inventory-expiring", "sell".
+    callback open(string);
+    callback step-action(string);
+    callback close-steps();
+    callback refresh();
+}
+
+// A row that the user can click or activate with Enter.
+component ClickRow inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    border-radius: Theme.radius-element;
+    background: ta.pressed ? Theme.overlay-pressed : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; offset: 0px; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    @children
+}
+
+export component HomeScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+
+        // Page header.
+        HorizontalLayout {
+            height: Theme.size-lg + 4px;
+            spacing: Theme.s2;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Today";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                }
+                Muted { text: HomeState.day-text; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { HomeState.refresh(); } }
+            }
+            if HomeState.can-sell: VerticalLayout {
+                alignment: center;
+                Btn { text: "New bill"; icon: "shopping-cart"; kind: "primary"; key-hint: "F12"; clicked => { HomeState.open("sell"); } }
+            }
+        }
+
+        // First-day checklist. It goes away when all steps are complete or the user closes it.
+        if HomeState.show-steps: Surface {
+            height: Theme.compact ? 76px : 88px;
+            accessible-role: groupbox;
+            accessible-label: "Start here: " + HomeState.steps-done + " of " + HomeState.steps.length + " steps are complete";
+            VerticalLayout {
+                padding-left: Theme.card-padding;
+                padding-right: Theme.s2;
+                padding-top: Theme.s2;
+                padding-bottom: Theme.s2;
+                spacing: Theme.s1;
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Text {
+                        text: "Start here";
+                        color: Theme.text-primary;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                    Muted {
+                        text: HomeState.steps-done + " of " + HomeState.steps.length + " steps are complete";
+                        horizontal-stretch: 1;
+                    }
+                    IconBtn { icon: "x"; label: "Hide the checklist"; size: Theme.size-sm; tip-side: "left"; clicked => { HomeState.close-steps(); } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    vertical-stretch: 1;
+                    for s in HomeState.steps: ClickRow {
+                        horizontal-stretch: 1;
+                        label: s.title + (s.done ? ", complete" : ", not complete");
+                        clicked => { HomeState.step-action(s.id); }
+                        HorizontalLayout {
+                            padding-left: Theme.s2;
+                            padding-right: Theme.s2;
+                            spacing: Theme.s2;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    name: s.done ? "circle-check" : "circle-dot";
+                                    size: 18px;
+                                    colour: s.done ? Theme.success : Theme.text-accent;
+                                }
+                            }
+                            Text {
+                                text: s.title;
+                                color: s.done ? Theme.text-secondary : Theme.text-primary;
+                                font-weight: s.done ? Theme.weight-normal : Theme.weight-medium;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if !s.done: VerticalLayout {
+                                alignment: center;
+                                Icon { name: "arrow-right"; size: 14px; colour: Theme.text-accent; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if HomeState.error != "": Surface {
+            vertical-stretch: 1;
+            EmptyState {
+                icon: "triangle-alert";
+                title: "The numbers did not load";
+                text: HomeState.error;
+                action: "Try again";
+                action-clicked => { HomeState.refresh(); }
+            }
+        }
+
+        // Numbers of the day: one strip, not four cards.
+        if HomeState.error == "": Surface {
+            height: Theme.compact ? 68px : 82px;
+            HorizontalLayout {
+                padding: 4px;
+                for s[i] in HomeState.stats: HorizontalLayout {
+                    horizontal-stretch: 1;
+                    if i > 0: VerticalLayout {
+                        padding-top: Theme.s2;
+                        padding-bottom: Theme.s2;
+                        Rectangle { width: 1px; background: Theme.border; }
+                    }
+                    ClickRow {
+                        horizontal-stretch: 1;
+                        label: s.label + ": " + s.value + ". " + s.hint;
+                        clicked => { HomeState.open(s.id); }
+                        VerticalLayout {
+                            padding-left: Theme.card-padding - 4px;
+                            padding-right: Theme.s2;
+                            alignment: center;
+                            spacing: 1px;
+                            Muted { text: s.label; }
+                            if HomeState.loading: Skeleton { height: 22px; width: 96px; }
+                            if !HomeState.loading: Text {
+                                text: s.value;
+                                color: Theme.text-primary;
+                                font-size: Theme.compact ? Theme.font-xl : Theme.font-2xl;
+                                font-weight: Theme.weight-semibold;
+                                overflow: elide;
+                            }
+                            if !Theme.compact: Muted { text: s.hint; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sales of 7 days and the payment split.
+        if HomeState.error == "": HorizontalLayout {
+            spacing: Theme.gap;
+            vertical-stretch: 1;
+            Card {
+                title: "Sales in the last 7 days";
+                subtitle: HomeState.week-total;
+                icon: "chart-column";
+                horizontal-stretch: 1;
+                min-height: 190px;
+                Rectangle {
+                    BarChart {
+                        points: HomeState.week;
+                        top: HomeState.week-top;
+                        label: "Sales in the last 7 days. " + HomeState.week-total;
+                    }
+                    if HomeState.week-empty && !HomeState.loading: Muted {
+                        y: (parent.height - 44px) / 2 - 10px;
+                        height: 20px;
+                        text: "No sales in the last 7 days. The bars show here after the first bill.";
+                        font-size: Theme.font-base;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            Card {
+                title: "Payment modes today";
+                icon: "wallet";
+                width: Theme.compact ? 280px : 320px;
+                SplitBar {
+                    segments: HomeState.split;
+                    empty-text: "No payments yet today.";
+                }
+            }
+        }
+
+        // Items that need attention, and the top products.
+        if HomeState.error == "": HorizontalLayout {
+            spacing: Theme.gap;
+            height: (Theme.compact ? 44px : 56px) + 3 * (Theme.compact ? 40px : 46px) + Theme.card-padding;
+            Card {
+                title: "Needs attention";
+                icon: "circle-alert";
+                horizontal-stretch: 1;
+                padded: false;
+                VerticalLayout {
+                    padding-left: Theme.card-padding - Theme.s2;
+                    padding-right: Theme.card-padding - Theme.s2;
+                    alignment: start;
+                    for a in HomeState.alerts: ClickRow {
+                        height: Theme.compact ? 40px : 46px;
+                        label: a.title + ". " + a.text;
+                        clicked => { HomeState.open(a.id); }
+                        HorizontalLayout {
+                            padding-left: Theme.s2;
+                            padding-right: Theme.s2;
+                            spacing: Theme.s3;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    name: a.icon;
+                                    size: 18px;
+                                    colour: a.tone == 2 ? Theme.error : a.tone == 4 ? Theme.warning : Theme.icon-secondary;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: a.title; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
+                                Muted { text: a.text; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Badge { text: a.count; tone: a.tone == 2 ? 2 : 0; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { name: "chevron-right"; size: 16px; }
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                title: "Top products today";
+                icon: "package";
+                horizontal-stretch: 1;
+                if HomeState.top.length == 0: Muted {
+                    text: HomeState.loading ? "Loading…" : "No sales yet today. The best sellers show here after the first bill.";
+                    font-size: Theme.font-base;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                }
+                if HomeState.top.length > 0: VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.s1;
+                    for t in HomeState.top: Rectangle {
+                        height: Theme.compact ? 22px : 26px;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: t.name + ": " + t.amount;
+                        // The bar shows the share of the best seller.
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * t.share;
+                            border-radius: Theme.radius-inner;
+                            background: Theme.accent-muted;
+                        }
+                        HorizontalLayout {
+                            padding-left: Theme.s2;
+                            padding-right: Theme.s2;
+                            spacing: Theme.s2;
+                            Text { text: t.name; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: t.amount; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

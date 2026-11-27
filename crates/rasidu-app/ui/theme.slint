@@ -6,6 +6,13 @@
 
 export global Theme {
     in-out property <bool> dark: false;
+    // Density. Compact fits 1024 x 768 screens.
+    in-out property <bool> compact: false;
+    // Font scale: 1.0 normal, 1.1 large, 1.25 larger.
+    in-out property <float> font-scale: 1.0;
+    // The user preference "reduce motion" sets all durations to zero.
+    in-out property <bool> reduce-motion: false;
+    private property <float> size-scale: max(1.0, font-scale);
 
     // Colour: accent
     out property <color> accent: dark ? #0171E3 : #0064E0;
@@ -65,9 +72,17 @@ export global Theme {
     out property <length> s12: 48px;
 
     // Element sizes (--size-element-*)
-    out property <length> size-sm: 28px;
-    out property <length> size-md: 32px;
-    out property <length> size-lg: 36px;
+    out property <length> size-sm: (compact ? 24px : 28px) * size-scale;
+    out property <length> size-md: (compact ? 28px : 32px) * size-scale;
+    out property <length> size-lg: (compact ? 30px : 36px) * size-scale;
+    // Density tokens: table row, list row, page padding, gap between blocks, card padding.
+    out property <length> row-height: (compact ? 30px : 38px) * size-scale;
+    out property <length> page-padding: compact ? 12px : 20px;
+    out property <length> gap: compact ? 8px : 12px;
+    out property <length> card-padding: compact ? 12px : 16px;
+    out property <length> topbar-height: compact ? 44px : 52px;
+    out property <length> sidebar-width: compact ? 200px : 224px;
+    out property <length> rail-width: compact ? 48px : 56px;
 
     // Radii (--radius-*)
     out property <length> radius-inner: 4px;
@@ -81,19 +96,47 @@ export global Theme {
     out property <length> focus-offset: 3px;
 
     // Type scale (--font-size-*)
-    out property <length> font-xs: 10px;
-    out property <length> font-sm: 12px;
-    out property <length> font-base: 14px;
-    out property <length> font-lg: 17px;
-    out property <length> font-xl: 20px;
-    out property <length> font-2xl: 24px;
-    out property <length> font-3xl: 29px;
-    out property <length> font-4xl: 35px;
+    out property <length> font-xs: 10px * font-scale;
+    out property <length> font-sm: 12px * font-scale;
+    out property <length> font-base: 14px * font-scale;
+    out property <length> font-lg: 17px * font-scale;
+    out property <length> font-xl: 20px * font-scale;
+    out property <length> font-2xl: 24px * font-scale;
+    out property <length> font-3xl: 29px * font-scale;
+    out property <length> font-4xl: 35px * font-scale;
     out property <int> weight-normal: 400;
     out property <int> weight-medium: 500;
     out property <int> weight-semibold: 600;
     out property <int> weight-bold: 700;
 
     // Motion (--duration-fast)
-    out property <duration> duration-fast: 175ms;
+    out property <duration> duration-fast: reduce-motion ? 0ms : 130ms;
+    out property <duration> duration-medium: reduce-motion ? 0ms : 200ms;
+    out property <duration> duration-slow: reduce-motion ? 0ms : 300ms;
+
+    // Elevation: shadow colour, blur and offset for three levels.
+    out property <color> shadow-color: dark ? #00000073 : #0A131729;
+    out property <length> shadow-low-blur: 8px;
+    out property <length> shadow-low-y: 2px;
+    out property <length> shadow-med-blur: 16px;
+    out property <length> shadow-med-y: 4px;
+    out property <length> shadow-high-blur: 28px;
+    out property <length> shadow-high-y: 10px;
+
+    // Second neutral layer for the sidebar and toolbars.
+    out property <color> surface-2: dark ? #19191B : #F8FAFC;
+    out property <color> on-success: #FFFFFF;
+    out property <color> on-accent-muted: #FFFFFF33;
+    out property <color> on-accent-hover: #FFFFFF55;
+    // A QR code must have a white background in both themes.
+    out property <color> qr-background: #FFFFFF;
+    out property <color> icon-secondary: dark ? #AAAFB5 : #4E606F;
+
+    // Chart colours (Astryx icon colours: blue, teal, orange, purple, pink, gray).
+    out property <color> chart-1: dark ? #2694FE : #0064E0;
+    out property <color> chart-2: dark ? #26A69A : #009688;
+    out property <color> chart-3: dark ? #FB8C00 : #E9690B;
+    out property <color> chart-4: dark ? #7952FF : #5B08D8;
+    out property <color> chart-5: dark ? #EC407A : #C2185B;
+    out property <color> chart-6: dark ? #AAAFB5 : #4E606F;
 }

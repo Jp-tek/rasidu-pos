@@ -1,7 +1,7 @@
 // Login screen (FND-04): password login and PIN quick-switch.
 import { Theme } from "theme.slint";
 import { Auth } from "state.slint";
-import { Btn, Card, Heading, Muted, Label } from "components/base.slint";
+import { Btn, Surface, Heading, Muted, Label } from "components/base.slint";
 import { TextField } from "components/inputs.slint";
 
 export component LoginView inherits Rectangle {
@@ -9,7 +9,7 @@ export component LoginView inherits Rectangle {
     private property <string> pin-user-name;
     background: Theme.body;
     init => { user.focus-input(); }
-    Card {
+    Surface {
         width: min(420px, parent.width - 48px);
         height: lay.preferred-height;
         lay := VerticalLayout {

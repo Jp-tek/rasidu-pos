@@ -162,7 +162,7 @@ export component PaymentModal inherits Modal {
                 Rectangle {
                     height: 190px;
                     border-radius: Theme.radius-element;
-                    background: Pay.has-qr ? white : Theme.muted;
+                    background: Pay.has-qr ? Theme.qr-background : Theme.muted;
                     if Pay.has-qr: Image { source: Pay.qr; width: 170px; height: 170px; image-rendering: pixelated; }
                     if !Pay.has-qr: Muted { text: "Select UPI to show the QR code"; horizontal-alignment: center; }
                 }

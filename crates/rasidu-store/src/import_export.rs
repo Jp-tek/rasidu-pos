@@ -823,3 +823,100 @@ pub(crate) fn export_tally_xml(
     );
     std::fs::write(path, xml).map_err(internal)
 }
+
+// ---------- GSTR-3B summary (INT-03) ----------
+
+/// Writes the GSTR-3B summary for a period as CSV. Sales are net of credit notes (by return date).
+/// Rows: 3.1(a) taxable outward supplies, 3.1(c) nil-rated supplies, 3.2 inter-state supplies to
+/// unregistered persons by place of supply, 4(A)(5) ITC from purchases, 4(B)(2) ITC reversed by debit notes.
+/// ITC split: IGST when the supplier state differs from the store state, else half CGST and half SGST.
+pub(crate) fn export_gstr3b_csv(db: &Db, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+    crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
+    let (f, t) = date_bounds(from, to);
+    let csv = db.with_conn(|conn| {
+        let store_state: String = conn
+            .query_row("SELECT state_code FROM store WHERE id = ?1", [&ctx.store_id], |r| r.get(0))
+            .optional()
+            .map_err(internal)?
+            .ok_or_else(|| ApiError::NotFound("store".into()))?;
+        // Sale lines minus return lines, with the facts for each section.
+        const NET: &str = "SELECT l.tax_rate_bps AS rt, s.is_inter_state AS inter, s.buyer_gstin AS gstin, s.place_of_supply AS pos,
+               l.taxable AS tx, l.igst AS ig, l.cgst AS cg, l.sgst AS sg, l.cess AS cs
+             FROM sale_line l JOIN sale s ON s.id = l.sale_id
+             WHERE s.status = 'POSTED' AND s.invoice_type = 'TAX_INVOICE' AND s.store_id = ?1 AND s.bill_date >= ?2 AND s.bill_date <= ?3
+             UNION ALL
+             SELECT l.tax_rate_bps, s.is_inter_state, s.buyer_gstin, s.place_of_supply, -x.taxable, -x.igst, -x.cgst, -x.sgst, -x.cess
+             FROM sale_return_line x JOIN sale_return r ON r.id = x.sale_return_id JOIN sale_line l ON l.id = x.sale_line_id
+             JOIN sale s ON s.id = r.sale_id
+             WHERE s.invoice_type = 'TAX_INVOICE' AND r.store_id = ?1
+               AND COALESCE(NULLIF(r.return_date, ''), substr(r.at, 1, 10)) >= ?2 AND COALESCE(NULLIF(r.return_date, ''), substr(r.at, 1, 10)) <= ?3";
+        let sum5 = |cond: &str| -> ApiResult<[i64; 5]> {
+            conn.query_row(
+                &format!("SELECT COALESCE(SUM(tx),0), COALESCE(SUM(ig),0), COALESCE(SUM(cg),0), COALESCE(SUM(sg),0), COALESCE(SUM(cs),0) FROM ({NET}) WHERE {cond}"),
+                params![ctx.store_id, f, t],
+                |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]),
+            )
+            .map_err(internal)
+        };
+        let mut rows: Vec<(String, String, String, [i64; 5])> = Vec::new();
+        rows.push(("3.1(a)".into(), "Outward taxable supplies (other than zero rated, nil rated and exempted)".into(), String::new(), sum5("rt > 0")?));
+        rows.push(("3.1(c)".into(), "Other outward supplies (nil rated, exempted)".into(), String::new(), sum5("rt = 0")?));
+        let by_pos: Vec<(String, i64, i64)> = crate::db::query_all(
+            conn,
+            &format!("SELECT pos, COALESCE(SUM(tx),0), COALESCE(SUM(ig),0) FROM ({NET}) WHERE inter = 1 AND gstin = '' GROUP BY pos ORDER BY pos"),
+            params![ctx.store_id, f, t],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        for (pos, tx, ig) in by_pos {
+            rows.push(("3.2".into(), "Inter-state supplies to unregistered persons".into(), pos, [tx, ig, 0, 0, 0]));
+        }
+        let itc = |sql: &str| -> ApiResult<[i64; 5]> {
+            let parts: Vec<(String, i64, i64)> = crate::db::query_all(conn, sql, params![ctx.store_id, f, t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let mut v = [0i64; 5];
+            for (state, taxable, tax) in parts {
+                v[0] += taxable;
+                if !state.is_empty() && state != store_state {
+                    v[1] += tax;
+                } else {
+                    let half = tax / 2;
+                    v[2] += half;
+                    v[3] += tax - half;
+                }
+            }
+            Ok(v)
+        };
+        rows.push((
+            "4(A)(5)".into(),
+            "All other ITC (purchases)".into(),
+            String::new(),
+            itc("SELECT COALESCE(su.state_code, ''), SUM(pl.taxable), SUM(pl.tax) FROM purchase_line pl JOIN purchase p ON p.id = pl.purchase_id
+                 LEFT JOIN supplier su ON su.id = p.supplier_id
+                 WHERE p.is_opening_stock = 0 AND p.store_id = ?1 AND COALESCE(NULLIF(p.invoice_date, ''), substr(p.at, 1, 10)) >= ?2
+                   AND COALESCE(NULLIF(p.invoice_date, ''), substr(p.at, 1, 10)) <= ?3 GROUP BY 1")?,
+        ));
+        rows.push((
+            "4(B)(2)".into(),
+            "ITC reversed: debit notes to suppliers".into(),
+            String::new(),
+            itc("SELECT COALESCE(su.state_code, ''), SUM(x.total - x.tax), SUM(x.tax) FROM purchase_return_line x JOIN purchase_return r ON r.id = x.purchase_return_id
+                 LEFT JOIN supplier su ON su.id = r.supplier_id
+                 WHERE r.store_id = ?1 AND substr(r.at, 1, 10) >= ?2 AND substr(r.at, 1, 10) <= ?3 GROUP BY 1")?,
+        ));
+        let mut out = String::from("Section,Description,Place of supply,Taxable value,IGST,CGST,SGST,Cess\r\n");
+        for (sec, desc, pos, v) in rows {
+            out.push_str(&format!(
+                "{},{},{},{},{},{},{},{}\r\n",
+                sec,
+                crate::reports::csv_field(&desc),
+                pos,
+                plain(v[0]),
+                plain(v[1]),
+                plain(v[2]),
+                plain(v[3]),
+                plain(v[4])
+            ));
+        }
+        Ok(out)
+    })?;
+    std::fs::write(path, csv).map_err(internal)
+}

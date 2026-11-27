@@ -6,21 +6,28 @@ export component Modal inherits Rectangle {
     in property <string> title;
     in property <string> note;
     in property <length> card-width: 480px;
+    private property <bool> entered;
+    init => { self.entered = true; }
     background: Theme.overlay;
+    opacity: entered ? 1 : 0;
+    animate opacity { duration: Theme.duration-fast; }
+    accessible-role: groupbox;
+    accessible-label: root.title;
     // This TouchArea stops clicks on the page below.
     TouchArea { }
     Rectangle {
         width: min(root.card-width, root.width - 2 * Theme.s6);
         height: min(lay.preferred-height, root.height - 2 * Theme.s6);
         x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        y: (root.height - self.height) / 2 + (root.entered ? 0px : 8px);
+        animate y { duration: Theme.duration-medium; easing: ease-out; }
         background: Theme.popover;
         border-radius: Theme.radius-container;
         border-width: Theme.border-width;
         border-color: Theme.border-emphasized;
         drop-shadow-blur: 24px;
         drop-shadow-offset-y: 8px;
-        drop-shadow-color: #0000004D;
+        drop-shadow-color: Theme.shadow-color;
         clip: true;
         lay := VerticalLayout {
             padding: Theme.s5;
@@ -49,12 +56,12 @@ export component Toast inherits Rectangle {
     background: tone == 2 ? Theme.error : tone == 3 ? Theme.success : Theme.inverted;
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 2px;
-    drop-shadow-color: #00000040;
+    drop-shadow-color: Theme.shadow-color;
     t := Text {
         x: Theme.s4;
         width: parent.width - 2 * Theme.s4 - root.action-width;
         text: root.text;
-        color: root.tone == 2 ? Theme.on-error : root.tone == 3 ? #FFFFFF : Theme.text-on-inverted;
+        color: root.tone == 2 ? Theme.on-error : root.tone == 3 ? Theme.on-success : Theme.text-on-inverted;
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
         horizontal-alignment: center;
@@ -66,7 +73,7 @@ export component Toast inherits Rectangle {
         width: at.preferred-width + 2 * Theme.s3;
         height: parent.height - 2 * Theme.s1-5;
         border-radius: Theme.radius-element - 2px;
-        background: ata.has-hover ? #FFFFFF55 : #FFFFFF33;
+        background: ata.has-hover ? Theme.on-accent-hover : Theme.on-accent-muted;
         ata := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.action-clicked(); }

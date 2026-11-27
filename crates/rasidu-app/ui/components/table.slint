@@ -19,8 +19,9 @@ export component DataTable inherits Rectangle {
     public function focus-table() { fs.focus(); }
     background: Theme.card;
     border-radius: Theme.radius-container;
-    border-width: fs.has-focus ? Theme.focus-width : Theme.border-width;
-    border-color: fs.has-focus ? Theme.accent : Theme.border;
+    // The keyboard focus shows on the selected row, not around the table.
+    border-width: Theme.border-width;
+    border-color: Theme.border;
     clip: true;
     min-width: 200px;
     min-height: 120px;
@@ -98,6 +99,12 @@ export component DataTable inherits Rectangle {
                     y: parent.height - 1px;
                     height: 1px;
                     background: Theme.border;
+                }
+                Rectangle {
+                    visible: fs.has-focus && i == root.selected;
+                    border-width: Theme.focus-width;
+                    border-color: Theme.accent;
+                    border-radius: Theme.radius-inner;
                 }
             }
         }

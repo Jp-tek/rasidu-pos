@@ -1,6 +1,6 @@
 //! Debug builds only: scripted steps for screenshots and smoke checks.
 //! `RASIDU_DEV_STEPS` is a comma-separated list. One step runs each 900 ms.
-//! Steps: `shift`, `cart`, `pay`, `mode:UPI`, `page:NAME`, `tab:N`, `row:N`, `act:ID`, `cmd:NAME`, `dark`, `logout`, `snap:FILE.bmp`.
+//! Steps: `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `page:NAME`, `tab:N`, `row:N`, `act:ID`, `cmd:NAME`, `dark`, `compact`, `rail`, `help`, `cmdk:TEXT`, `size:WxH`, `param:SCREEN=VALUE`, `logout`, `snap:FILE.bmp`.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -69,6 +69,8 @@ fn run(ui: &AppWindow, step: &str) {
             );
         }
         "pay" => ui.global::<Checkout>().invoke_command("pay".into()),
+        // Completes the sale in the payment dialog without a print.
+        "complete" => ui.global::<Pay>().invoke_complete(false),
         "cmd" => ui.global::<Checkout>().invoke_command(arg.into()),
         "mode" => ui.global::<Pay>().invoke_set_mode(arg.into()),
         "page" => ui.global::<Shell>().invoke_navigate(arg.into()),
@@ -79,6 +81,28 @@ fn run(ui: &AppWindow, step: &str) {
         }
         "act" => ui.global::<Page>().invoke_action(arg.into()),
         "dark" => ui.global::<Theme>().set_dark(true),
+        "compact" => ui.global::<Theme>().set_compact(true),
+        "rail" => ui.global::<Shell>().set_rail(true),
+        "help" => ui.global::<Shell>().set_help_open(true),
+        // `cmdk:text` opens the command menu and searches for the text.
+        "cmdk" => {
+            ui.global::<Shell>().invoke_open_command();
+            ui.global::<Shell>().invoke_command_search(arg.into());
+        }
+        // `size:1024x768` sets the window size in logical pixels.
+        "size" => {
+            if let Some((w, h)) = arg.split_once('x') {
+                if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
+                    ui.window().set_size(slint::LogicalSize::new(w, h));
+                }
+            }
+        }
+        // `param:screen=value` opens a screen with a parameter (a section or a search text).
+        "param" => {
+            if let Some((screen, value)) = arg.split_once('=') {
+                crate::shell::navigate_with(ui, screen, value);
+            }
+        }
         "logout" => ui.global::<Shell>().invoke_logout(),
         "snap" => snapshot(ui, arg),
         _ => {}

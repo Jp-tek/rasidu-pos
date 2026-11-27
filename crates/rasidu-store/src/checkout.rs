@@ -789,7 +789,8 @@ fn load_sale(conn: &Connection, id: &str) -> ApiResult<Sale> {
     )?;
     sale.payments = query_all(
         conn,
-        "SELECT mode,amount,reference FROM payment WHERE sale_id=?1 AND kind='SALE' ORDER BY rowid",
+        // Net of each tender. A bill edit adds settlement rows to the same bill.
+        "SELECT mode,SUM(amount),reference FROM payment WHERE sale_id=?1 AND kind='SALE' GROUP BY mode,reference HAVING SUM(amount)<>0 ORDER BY MIN(rowid)",
         [id],
         |r| {
             Ok(PaymentInput {
@@ -875,6 +876,18 @@ pub(crate) fn resume_sale(db: &Db, ctx: &Ctx, held_id: &Id) -> ApiResult<CartInp
 }
 
 // ---------- Read ----------
+
+/// Version of a bill: 1 for a bill without an edit, plus one for each revision.
+pub(crate) fn sale_version(db: &Db, sale_id: &Id) -> ApiResult<u32> {
+    db.with_conn(|c| {
+        let found: Option<u32> = opt(c.query_row(
+            "SELECT 1 + (SELECT COUNT(*) FROM sale_revision r WHERE r.sale_id=s.id) FROM sale s WHERE s.id=?1",
+            [sale_id],
+            |r| r.get(0),
+        ))?;
+        found.ok_or_else(|| ApiError::NotFound("sale".into()))
+    })
+}
 
 pub(crate) fn customer(db: &Db, id: &Id) -> ApiResult<Customer> {
     db.with_conn(|c| load_customer(c, id))
@@ -962,8 +975,13 @@ pub(crate) fn void_sale(db: &Db, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiRe
         for (lot_id, qty) in lines {
             db::move_stock(tx, ctx, &lot_id, qty, "SALE_VOID", sale_id, &bill_no, reason.trim())?;
         }
-        let pays: Vec<(String, i64, String)> =
-            query_all(tx, "SELECT mode,amount,reference FROM payment WHERE sale_id=?1 AND kind='SALE'", [sale_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        // Reverse the net of each tender. A bill edit adds payment rows, so one tender can have many rows.
+        let pays: Vec<(String, i64, String)> = query_all(
+            tx,
+            "SELECT mode,SUM(amount),reference FROM payment WHERE sale_id=?1 AND kind='SALE' GROUP BY mode,reference HAVING SUM(amount)<>0 ORDER BY MIN(rowid)",
+            [sale_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
         for (mode, amount, reference) in pays {
             tx.execute(
                 "INSERT INTO payment(id,store_id,shift_id,at,kind,sale_id,ref_id,mode,amount,reference,created_at,updated_at) VALUES(?1,?2,?3,?4,'SALE_VOID',?5,?5,?6,?7,?8,?4,?4)",
@@ -974,26 +992,40 @@ pub(crate) fn void_sale(db: &Db, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiRe
                 if let Some(cid) = &customer_id {
                     tx.execute(
                         "INSERT INTO khata_entry(id,customer_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
-                         VALUES(?1,?2,?3,?4,'SALE_VOID',?5,?6,0,?7,?8,?9,?4,?4)",
-                        params![new_id(), cid, store_id, at, sale_id, bill_no, amount, reason.trim(), ctx.user_id],
+                         VALUES(?1,?2,?3,?4,'SALE_VOID',?5,?6,?10,?7,?8,?9,?4,?4)",
+                        params![new_id(), cid, store_id, at, sale_id, bill_no, amount.max(0), reason.trim(), ctx.user_id, (-amount).max(0)],
                     )
                     .map_err(internal)?;
                 }
             }
         }
-        // Reverse the voucher and loyalty entries of the sale.
-        tx.execute(
-            "INSERT INTO voucher_entry(id,voucher_id,at,kind,amount,ref_id,ref_no,created_at,updated_at)
-             SELECT lower(hex(randomblob(16))),voucher_id,?2,'REVERSE',-amount,ref_id,ref_no,?2,?2 FROM voucher_entry WHERE ref_id=?1 AND kind='REDEEM'",
-            params![sale_id, at],
-        )
-        .map_err(internal)?;
-        tx.execute(
-            "INSERT INTO loyalty_entry(id,customer_id,at,kind,points,ref_id,ref_no,note,created_at,updated_at)
-             SELECT lower(hex(randomblob(16))),customer_id,?2,'REVERSE',-points,ref_id,ref_no,'Bill cancelled',?2,?2 FROM loyalty_entry WHERE ref_id=?1 AND kind IN ('EARN','REDEEM')",
-            params![sale_id, at],
-        )
-        .map_err(internal)?;
+        // Reverse the net of the voucher entries and of the loyalty entries of the sale.
+        let vouchers: Vec<(String, i64)> = query_all(
+            tx,
+            "SELECT voucher_id,SUM(amount) FROM voucher_entry WHERE ref_id=?1 AND kind='REDEEM' GROUP BY voucher_id HAVING SUM(amount)<>0",
+            [sale_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        for (voucher_id, net) in vouchers {
+            tx.execute(
+                "INSERT INTO voucher_entry(id,voucher_id,at,kind,amount,ref_id,ref_no,created_at,updated_at) VALUES(?1,?2,?3,'REVERSE',?4,?5,?6,?3,?3)",
+                params![new_id(), voucher_id, at, -net, sale_id, bill_no],
+            )
+            .map_err(internal)?;
+        }
+        let points: Vec<(String, i64)> = query_all(
+            tx,
+            "SELECT customer_id,SUM(points) FROM loyalty_entry WHERE ref_id=?1 AND kind IN ('EARN','REDEEM') GROUP BY customer_id HAVING SUM(points)<>0",
+            [sale_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        for (customer, net) in points {
+            tx.execute(
+                "INSERT INTO loyalty_entry(id,customer_id,at,kind,points,ref_id,ref_no,note,created_at,updated_at) VALUES(?1,?2,?3,'REVERSE',?4,?5,?6,'Bill cancelled',?3,?3)",
+                params![new_id(), customer, at, -net, sale_id, bill_no],
+            )
+            .map_err(internal)?;
+        }
         tx.execute("UPDATE coupon_use SET is_reversed=1,updated_at=?2 WHERE sale_id=?1", params![sale_id, at]).map_err(internal)?;
         tx.execute(
             "UPDATE sale SET status='VOIDED',void_reason=?2,voided_at=?3,voided_by=?4,updated_at=?3 WHERE id=?1",

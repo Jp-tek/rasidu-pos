@@ -68,6 +68,7 @@ pub struct State {
     pub import_preview: Option<ImportPreview>,
     pub import_result: Option<ImportResult>,
     pub report_product: Option<Id>,
+    pub tax_rates: Vec<TaxRate>,
     pub draft: Option<crate::purchases::Draft>,
     pub pending_line: Option<crate::purchases::DraftLine>,
     /// Sale to print again from the toast action.
@@ -291,10 +292,7 @@ pub fn month_start() -> String {
 
 /// Shows only the date and time part of an RFC 3339 instant.
 pub fn short_time(at: &str) -> String {
-    at.chars()
-        .take(16)
-        .map(|c| if c == 'T' { ' ' } else { c })
-        .collect()
+    crate::dates::fmt_short(at)
 }
 
 // ---------- Models ----------

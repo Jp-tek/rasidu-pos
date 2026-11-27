@@ -141,15 +141,17 @@ pub(crate) fn integrity_check(db: &Db) -> ApiResult<Vec<String>> {
         for r in rows {
             out.push(r.map_err(internal)?);
         }
-        // Negative stock.
+        // Negative stock is a problem only when the setting does not allow it.
+        let allow_negative = crate::db::org_settings(conn).map(|s| s.allow_negative_stock).unwrap_or(false);
         let neg: i64 = conn.query_row("SELECT COUNT(*) FROM lot WHERE qty < 0", [], |r| r.get(0)).map_err(internal)?;
-        if neg > 0 {
+        if neg > 0 && !allow_negative {
             out.push(format!("{neg} lot(s) have negative stock"));
         }
-        // Khata entries must have one side only, and no negative amounts.
+        // Khata entries must not have negative amounts. Exception: the void of a bill edit reverses
+        // a khata refund row of the edit, so its SALE_VOID entry can have a negative credit.
         let bad: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM khata_entry WHERE debit < 0 OR credit < 0",
+                "SELECT COUNT(*) FROM khata_entry WHERE debit < 0 OR (credit < 0 AND kind <> 'SALE_VOID')",
                 [],
                 |r| r.get(0),
             )
@@ -182,7 +184,7 @@ pub(crate) fn integrity_check(db: &Db) -> ApiResult<Vec<String>> {
         let mut st = conn
             .prepare(
                 "SELECT s.bill_no, COALESCE((SELECT SUM(amount) FROM payment p WHERE p.sale_id = s.id AND p.mode = 'Khata' AND p.kind = 'SALE'), 0),
-                        COALESCE((SELECT SUM(debit) FROM khata_entry k WHERE k.ref_id = s.id AND k.kind = 'SALE'), 0)
+                        COALESCE((SELECT SUM(debit - credit) FROM khata_entry k WHERE k.ref_id = s.id AND k.kind IN ('SALE', 'SALE_EDIT')), 0)
                  FROM sale s",
             )
             .map_err(internal)?;
