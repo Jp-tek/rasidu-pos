@@ -1,0 +1,427 @@
+// EditGrid: a table with cells that the user edits in place (purchase lines, order lines, counts).
+// Owner: agent U2. Rust helper: `src/screens/u2_kit.rs` (`Grid`).
+//
+// Keys: Enter sends `accepted` (the owner moves the focus to the next cell or adds a row),
+// Tab goes to the next cell, Up and Down change the row, Escape closes the suggestion list.
+// A column of kind "pick" shows the `suggestions` below the cell while the user types.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { IconBtn, Btn, Muted } from "base.slint";
+import { EmptyState } from "feedback.slint";
+import { ComboItem } from "form.slint";
+
+// kind: "text" (edit) | "pick" (edit with suggestions) | "ro" (read only).
+export struct GridCol { title: string, width: length, stretch: float, right: bool, kind: string }
+// fixed: the sum of the column widths. stretch: the sum of the stretch values.
+export struct GridSpec { cols: [GridCol], fixed: length, stretch: float }
+// errors: one text for each cell; empty = the value is valid.
+// header: not empty = a group title row (no cells). tone: 0 normal, 1 muted, 2 error, 3 success.
+export struct GridRow { id: string, cells: [string], errors: [string], header: string, header-action: string, checked: bool, tone: int }
+
+component Tick inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    width: 20px;
+    height: 20px;
+    border-radius: Theme.radius-inner;
+    border-width: fs.has-focus ? Theme.focus-width : Theme.border-width;
+    border-color: fs.has-focus || root.checked ? Theme.accent : Theme.border-emphasized;
+    background: root.checked ? Theme.accent : Theme.surface;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+    if root.checked: Icon { name: "check"; size: 14px; colour: Theme.on-accent; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.checked); }
+        }
+    }
+}
+
+component Cell inherits Rectangle {
+    in property <string> value;
+    in property <string> error;
+    in property <bool> right;
+    in property <bool> pick;
+    // This cell is the focus target of the grid.
+    in property <bool> want;
+    in property <int> seq;
+    in property <string> label;
+    in property <bool> list-open;
+    out property <bool> has-focus: ti.has-focus;
+    callback edited(string);
+    callback accepted();
+    callback step(int);
+    callback list-step(int);
+    callback escape();
+    callback focused();
+    changed value => {
+        if (ti.text != root.value) { ti.text = root.value; }
+    }
+    changed seq => {
+        if (root.want) {
+            ti.focus();
+            ti.select-all();
+        }
+    }
+    changed has-focus => {
+        if (self.has-focus) { root.focused(); }
+    }
+    init => {
+        ti.text = root.value;
+        if (root.want && root.seq > 0) { ti.focus(); }
+    }
+    border-radius: Theme.radius-inner;
+    border-width: ti.has-focus || root.error != "" ? Theme.focus-width : Theme.border-width;
+    border-color: root.error != "" ? Theme.error : ti.has-focus ? Theme.accent : Theme.border-emphasized;
+    background: ti.has-focus ? Theme.surface : ta.has-hover ? Theme.overlay-hover : transparent;
+    accessible-role: text-input;
+    accessible-label: root.label + (root.error != "" ? ". " + root.error : "");
+    accessible-value: ti.text;
+    ta := TouchArea {
+        mouse-cursor: text;
+        clicked => { ti.focus(); }
+    }
+    FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                if (root.list-open) { root.list-step(1); } else { root.step(1); }
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                if (root.list-open) { root.list-step(-1); } else { root.step(-1); }
+                return accept;
+            }
+            if (e.text == Key.Escape && root.list-open) {
+                root.escape();
+                return accept;
+            }
+            return reject;
+        }
+        if root.pick && ti.text == "": Icon {
+            x: 6px;
+            name: "scan-barcode";
+            size: 14px;
+            colour: Theme.text-disabled;
+        }
+        ti := TextInput {
+            x: 6px;
+            width: parent.width - 12px;
+            accessible-role: none;
+            single-line: true;
+            vertical-alignment: center;
+            horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            color: Theme.text-primary;
+            font-size: Theme.font-base;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accepted => { root.accepted(); }
+            edited => { root.edited(self.text); }
+        }
+    }
+}
+
+export component EditGrid inherits Rectangle {
+    in property <GridSpec> spec;
+    in property <[GridRow]> rows;
+    // A check box at the start of each row.
+    in property <bool> checkable: false;
+    // A remove button at the end of each row.
+    in property <bool> removable: false;
+    in property <string> label;
+    // Help text in the bottom strip. The error of the current cell replaces it.
+    in property <string> hint;
+    in property <string> empty-icon: "inbox";
+    in property <string> empty-title: "No lines";
+    in property <string> empty-text;
+    in property <string> empty-action;
+    in property <[ComboItem]> suggestions;
+    in-out property <bool> suggest-open;
+    // The focus target. Rust sets the row and the column, then adds 1 to `focus-seq`.
+    in-out property <int> focus-row: 0;
+    in-out property <int> focus-col: 0;
+    in-out property <int> focus-seq: 0;
+    callback edited(int, int, string);
+    callback accepted(int, int);
+    // (row, column, id of the suggestion)
+    callback picked(int, int, string);
+    callback remove(int);
+    callback toggled(int, bool);
+    callback header-action(int);
+    callback empty-action-clicked();
+
+    // true after the user or the owner puts the focus in a cell.
+    out property <bool> active;
+    private property <int> current: 0;
+    private property <length> gap: Theme.compact ? 4px : Theme.s2;
+    private property <length> side: Theme.compact ? 4px : Theme.s2;
+    private property <length> lead: root.side + (root.checkable ? 28px : 0px);
+    private property <length> tail: root.removable ? Theme.size-sm + 4px : 0px;
+    private property <length> row-h: Theme.row-height + 2px;
+    private property <length> head-h: Theme.size-lg;
+    private property <length> foot-h: Theme.size-md;
+    private property <length> free: max(0px, self.width - root.lead - root.side - root.tail - 14px - spec.fixed - gap * max(0, spec.cols.length - 1));
+    private property <string> cell-error: root.focus-row >= 0 && root.focus-row < root.rows.length ? root.rows[root.focus-row].errors[root.focus-col] : "";
+    private property <length> pop-h: min(root.suggestions.length, 6) * 40px + 8px;
+    private property <length> pop-y: root.head-h + root.focus-row * root.row-h + lv.content-y + root.row-h;
+    pure function col-width(i: int) -> length {
+        return spec.cols[i].width + (spec.stretch > 0 ? free * spec.cols[i].stretch / spec.stretch : 0px);
+    }
+    // Left edge of column `i`. Slint has no loop: 12 columns maximum.
+    pure function x-of(i: int) -> length {
+        return root.lead + i * root.gap + (i > 0 ? col-width(0) : 0px) + (i > 1 ? col-width(1) : 0px) + (i > 2 ? col-width(2) : 0px) + (i > 3 ? col-width(3) : 0px)
+            + (i > 4 ? col-width(4) : 0px) + (i > 5 ? col-width(5) : 0px) + (i > 6 ? col-width(6) : 0px) + (i > 7 ? col-width(7) : 0px)
+            + (i > 8 ? col-width(8) : 0px) + (i > 9 ? col-width(9) : 0px) + (i > 10 ? col-width(10) : 0px);
+    }
+    function move-row(from: int, col: int, d: int) {
+        root.suggest-open = false;
+        if (from + d >= 0 && from + d < root.rows.length) {
+            if (root.rows[from + d].header == "") {
+                root.focus-row = from + d;
+            } else if (from + 2 * d >= 0 && from + 2 * d < root.rows.length) {
+                root.focus-row = from + 2 * d;
+            }
+            root.focus-col = col;
+            root.focus-seq += 1;
+        }
+    }
+    // Scrolls so that the focus row is in view.
+    changed focus-seq => {
+        if (root.focus-row * root.row-h < -lv.content-y) {
+            lv.content-y = -root.focus-row * root.row-h;
+        } else if ((root.focus-row + 1) * root.row-h > -lv.content-y + lv.visible-height) {
+            lv.content-y = lv.visible-height - (root.focus-row + 1) * root.row-h;
+        }
+    }
+    changed suggestions => { root.current = 0; }
+
+    background: Theme.card;
+    border-radius: Theme.radius-container;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    min-height: 140px;
+    min-width: 200px;
+    accessible-role: table;
+    accessible-label: root.label + ", " + root.rows.length + " rows";
+
+    // Header.
+    Rectangle {
+        y: 0;
+        height: root.head-h;
+        background: Theme.muted;
+        border-top-left-radius: Theme.radius-container;
+        border-top-right-radius: Theme.radius-container;
+        for c[i] in root.spec.cols: Text {
+            x: root.x-of(i) + (c.kind == "ro" ? 0px : 6px);
+            width: root.col-width(i) - (c.kind == "ro" ? 0px : 12px);
+            text: c.title;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: c.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Rows.
+    Rectangle {
+        y: root.head-h;
+        height: root.height - root.head-h - root.foot-h;
+        clip: true;
+        lv := ListView {
+            visible: root.rows.length > 0;
+            for r[i] in root.rows: Rectangle {
+                height: root.row-h;
+                background: r.header != "" ? Theme.muted : i == root.focus-row && root.active ? Theme.overlay-hover : transparent;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: r.header != "" ? r.header : "Row " + (i + 1);
+                if root.checkable: Tick {
+                    x: root.side + 2px;
+                    y: (parent.height - self.height) / 2;
+                    checked: r.checked;
+                    label: r.header != "" ? "Select all of " + r.header : "Select row " + (i + 1);
+                    toggled(v) => { root.toggled(i, v); }
+                }
+                if r.header != "": Text {
+                    x: root.lead;
+                    width: parent.width - root.lead - root.side - (r.header-action != "" ? ha.width + root.side : 0px) - 14px;
+                    text: r.header;
+                    color: Theme.text-primary;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ha := Btn {
+                    visible: r.header != "" && r.header-action != "";
+                    x: parent.width - self.width - root.side - 14px;
+                    y: (parent.height - self.height) / 2;
+                    width: self.min-width;
+                    small: true;
+                    kind: "outline";
+                    text: r.header-action;
+                    clicked => { root.header-action(i); }
+                }
+                if r.header == "": Rectangle {
+                    for cell[j] in r.cells: Rectangle {
+                        x: root.x-of(j);
+                        y: 3px;
+                        width: root.col-width(j);
+                        height: parent.height - 7px;
+                        if root.spec.cols[j].kind == "ro": Text {
+                            text: cell;
+                            color: r.tone == 1 ? Theme.text-secondary : r.tone == 2 ? Theme.text-error : r.tone == 3 ? Theme.text-success : Theme.text-primary;
+                            horizontal-alignment: root.spec.cols[j].right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.spec.cols[j].kind != "ro": Cell {
+                            value: cell;
+                            error: r.errors[j];
+                            right: root.spec.cols[j].right;
+                            pick: root.spec.cols[j].kind == "pick";
+                            want: root.focus-row == i && root.focus-col == j;
+                            seq: root.focus-seq;
+                            label: "Row " + (i + 1) + ", " + root.spec.cols[j].title;
+                            list-open: root.suggest-open && root.focus-row == i && root.focus-col == j && root.suggestions.length > 0;
+                            focused => {
+                                if (root.focus-row != i || root.focus-col != j) { root.suggest-open = false; }
+                                root.focus-row = i;
+                                root.focus-col = j;
+                                root.active = true;
+                            }
+                            edited(t) => {
+                                if (self.pick) { root.suggest-open = t != ""; }
+                                root.edited(i, j, t);
+                            }
+                            accepted => {
+                                if (self.list-open) {
+                                    root.suggest-open = false;
+                                    root.picked(i, j, root.suggestions[root.current].id);
+                                } else {
+                                    root.accepted(i, j);
+                                }
+                            }
+                            step(d) => { root.move-row(i, j, d); }
+                            list-step(d) => { root.current = max(0, min(root.current + d, min(root.suggestions.length, 6) - 1)); }
+                            escape => { root.suggest-open = false; }
+                        }
+                    }
+                    if root.removable: IconBtn {
+                        x: parent.width - self.width - root.side - 12px;
+                        y: (parent.height - self.height) / 2;
+                        icon: "trash";
+                        label: "Remove row " + (i + 1);
+                        size: Theme.size-sm;
+                        tip-side: "left";
+                        clicked => { root.remove(i); }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+        }
+        if root.rows.length == 0: EmptyState {
+            icon: root.empty-icon;
+            title: root.empty-title;
+            text: root.empty-text;
+            action: root.empty-action;
+            action-icon: "plus";
+            action-clicked => { root.empty-action-clicked(); }
+        }
+    }
+
+    // Bottom strip: the error of the current cell, or the hint.
+    Rectangle {
+        y: root.height - root.foot-h;
+        height: root.foot-h;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: root.side + 4px;
+            padding-right: root.side;
+            spacing: Theme.s1;
+            if root.cell-error != "": VerticalLayout {
+                alignment: center;
+                Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+            }
+            Text {
+                text: root.cell-error != "" ? "Row " + (root.focus-row + 1) + ": " + root.cell-error : root.hint;
+                color: root.cell-error != "" ? Theme.text-error : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: AccessibleRole.text;
+            }
+        }
+    }
+
+    // Suggestions for the current "pick" cell. It opens above the cell when there is no room below.
+    if root.suggest-open && root.suggestions.length > 0: Rectangle {
+        x: min(root.x-of(root.focus-col), root.width - self.width - root.side);
+        y: root.pop-y + root.pop-h > root.height + 60px && root.pop-y - root.row-h - root.pop-h > -40px ? root.pop-y - root.row-h - root.pop-h : root.pop-y;
+        z: 100;
+        width: min(max(root.col-width(root.focus-col), 420px), root.width - 2 * root.side);
+        height: root.pop-h;
+        background: Theme.popover;
+        border-radius: Theme.radius-element;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: Theme.shadow-med-blur;
+        drop-shadow-offset-y: Theme.shadow-med-y;
+        drop-shadow-color: Theme.shadow-color;
+        clip: true;
+        accessible-role: list;
+        accessible-label: "Matching products";
+        VerticalLayout {
+            padding: 4px;
+            alignment: start;
+            for it[k] in root.suggestions: Rectangle {
+                visible: k < 6;
+                height: k < 6 ? 40px : 0px;
+                border-radius: Theme.radius-inner + 2px;
+                background: k == root.current ? Theme.accent-muted : sta.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: list-item;
+                accessible-label: it.title + " " + it.sub;
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    // `pointer-event` runs before the cell loses the focus.
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.suggest-open = false;
+                            root.picked(root.focus-row, root.focus-col, it.id);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s3;
+                    spacing: Theme.s3;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: it.title; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
+                        if it.sub != "": Muted { text: it.sub; }
+                    }
+                    Text { text: it.trailing; color: Theme.text-secondary; vertical-alignment: center; horizontal-alignment: right; }
+                }
+            }
+        }
+    }
+}

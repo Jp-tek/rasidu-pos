@@ -1,0 +1,708 @@
+// Shift: open a shift, see the live totals, record cash in and out, close with a count, and see past shifts.
+// Controller: src/screens/shift.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Select, Switch, Check } from "../components/inputs.slint";
+import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
+import { Stepper } from "../components/form.slint";
+import { Tabs, Drawer } from "../components/nav.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+export struct ShiftTile { label: string, value: string, hint: string }
+// One payment mode in the count step. `counted` is the start value of the field.
+export struct ShiftCount { mode: string, expected: string, counted: string, error: string }
+// One note value in the cash count helper. `amount` is the value of the notes of this row.
+export struct ShiftDenom { label: string, amount: string }
+// tone: 0 no difference, 2 short, 4 over.
+export struct ShiftVar { mode: string, expected: string, counted: string, diff: string, tone: int }
+
+export global ShiftState {
+    // "current" or "history".
+    in-out property <string> tab: "current";
+    // "none" = no open shift, "live" = open shift, "close" = the close flow.
+    in property <string> view: "none";
+    in property <bool> loading: true;
+    in property <string> error;
+    in property <string> subtitle;
+    in property <string> history-count;
+    in property <string> history-footer;
+
+    // Open shift card.
+    in-out property <string> open-cash;
+    in property <string> open-error;
+    in property <bool> open-busy;
+    in-out property <bool> open-denoms;
+
+    // Cash count helper (open card and close flow).
+    in property <[ShiftDenom]> denoms;
+    in property <string> denom-total;
+    in property <string> denom-error;
+
+    // Live view.
+    in property <[ShiftTile]> tiles;
+    in property <TableSpec> modes-spec;
+    in property <[TableRow]> modes;
+    in property <[string]> modes-totals;
+    in property <[KeyValueItem]> drawer-facts;
+    in property <TableSpec> moves-spec;
+    in property <[TableRow]> moves;
+    in property <bool> moves-loading;
+    in-out property <string> move-kind: "Cash in";
+    in-out property <string> move-amount;
+    in-out property <string> move-reason;
+    in property <string> move-error;
+    in property <bool> move-busy;
+
+    // Close flow. Step 0 = count, 1 = variance, 2 = Z-report.
+    in property <int> step;
+    in property <string> cash-expected;
+    in-out property <string> cash-counted;
+    in property <string> cash-error;
+    in property <[ShiftCount]> counts;
+    in property <[ShiftVar]> vars;
+    in property <string> var-total;
+    in property <string> var-text;
+    in property <int> var-tone;
+    in property <bool> needs-approval;
+    in property <string> limit-text;
+    in-out property <string> pin;
+    in property <string> pin-error;
+    in property <string> approver;
+    in property <string> z-text;
+    in-out property <bool> print-z: true;
+    in property <bool> busy;
+    in property <string> close-error;
+
+    // History.
+    in property <TableSpec> recent-spec;
+    in property <[TableRow]> recent;
+    in property <TableSpec> history-spec;
+    in property <[TableRow]> history;
+    in property <bool> history-loading;
+    in property <bool> detail-open;
+    in property <string> detail-title;
+    in property <string> detail-sub;
+    in property <[KeyValueItem]> detail-facts;
+    in property <TableSpec> detail-spec;
+    in property <[TableRow]> detail-modes;
+    in property <bool> detail-closed;
+    in property <string> detail-variance;
+    in property <int> detail-tone;
+
+    callback refresh();
+    callback set-tab(string);
+    callback open-shift();
+    callback record-move();
+    callback start-close();
+    callback cancel-close();
+    callback next();
+    callback back();
+    callback denom-edited(int, string);
+    callback count-edited(int, string);
+    callback history-selected(int);
+    callback close-detail();
+    callback print-detail();
+}
+
+// The cash count helper: the number of notes for each value, and the sum.
+component DenomGrid inherits VerticalLayout {
+    spacing: Theme.s1;
+    for d[i] in ShiftState.denoms: HorizontalLayout {
+        height: Theme.size-lg;
+        spacing: Theme.s2;
+        Text {
+            width: 76px;
+            text: d.label;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+        }
+        Muted { text: "×"; width: 10px; }
+        TextField {
+            width: 84px;
+            align-end: true;
+            placeholder: "0";
+            label: i == ShiftState.denoms.length - 1 ? "Coins, value in rupees" : "Number of " + d.label + " notes";
+            edited(t) => { ShiftState.denom-edited(i, t); }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: d.amount;
+            color: d.amount == "" ? Theme.text-disabled : Theme.text-primary;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    if ShiftState.denom-error != "": HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+        Text { text: ShiftState.denom-error; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        height: Theme.size-md;
+        Text { text: "Cash counted"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: ShiftState.denom-total; color: Theme.text-primary; font-weight: Theme.weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+// An error line below a field.
+component FieldError inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.s1;
+    alignment: start;
+    Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+    Text { text: root.text; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; accessible-role: AccessibleRole.text; }
+}
+
+// A label above a control.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: Theme.s1;
+    Text { text: root.label; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+    @children
+}
+
+export component ShiftScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+
+        // Page header.
+        HorizontalLayout {
+            height: Theme.size-lg + 4px;
+            spacing: Theme.s2;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: ShiftState.view == "close" ? "Close shift" : "Shift";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                }
+                Muted { text: ShiftState.subtitle; overflow: elide; }
+            }
+            if ShiftState.view != "close": VerticalLayout {
+                alignment: center;
+                Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { ShiftState.refresh(); } }
+            }
+            if ShiftState.view == "live" && ShiftState.tab == "current": VerticalLayout {
+                alignment: center;
+                Btn { text: "Close shift"; icon: "lock"; kind: "primary"; clicked => { ShiftState.start-close(); } }
+            }
+            if ShiftState.view == "close": VerticalLayout {
+                alignment: center;
+                Btn { text: "Cancel"; icon: "x"; kind: "ghost"; enabled: !ShiftState.busy; clicked => { ShiftState.cancel-close(); } }
+            }
+        }
+
+        if ShiftState.view != "close": Tabs {
+            tabs: [
+                { id: "current", label: "Current shift" },
+                { id: "history", label: "History", count: ShiftState.history-count },
+            ];
+            current: ShiftState.tab;
+            selected(id) => { ShiftState.set-tab(id); }
+        }
+
+        if ShiftState.error != "": Surface {
+            vertical-stretch: 1;
+            EmptyState {
+                icon: "triangle-alert";
+                title: "The shift did not load";
+                text: ShiftState.error;
+                action: "Try again";
+                action-clicked => { ShiftState.refresh(); }
+            }
+        }
+
+        // ---------- No open shift ----------
+        if ShiftState.error == "" && ShiftState.view == "none" && ShiftState.tab == "current": HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            VerticalLayout {
+                width: Theme.compact ? 340px : 380px;
+                alignment: start;
+                Surface {
+                    min-height: openlay.min-height;
+                    accessible-role: groupbox;
+                    accessible-label: "Open shift";
+                    openlay := VerticalLayout {
+                        padding: Theme.card-padding;
+                        spacing: Theme.s3;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            VerticalLayout { alignment: center; Icon { name: "clock"; size: 18px; colour: Theme.text-accent; } }
+                            Text { text: "Open shift"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                        }
+                        Muted { text: "Count the cash in the drawer before the first bill."; wrap: word-wrap; }
+                        Field {
+                            label: "Opening cash (₹)";
+                            TextField {
+                                text <=> ShiftState.open-cash;
+                                label: "Opening cash in rupees";
+                                placeholder: "0.00";
+                                align-end: true;
+                                large: true;
+                                enabled: !ShiftState.open-busy && !ShiftState.open-denoms;
+                                has-error: ShiftState.open-error != "";
+                                accepted => { ShiftState.open-shift(); }
+                            }
+                            if ShiftState.open-error != "": FieldError { text: ShiftState.open-error; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            Switch {
+                                label: "Count by note";
+                                checked: ShiftState.open-denoms;
+                                toggled(v) => {
+                                    ShiftState.open-denoms = v;
+                                    ShiftState.denom-edited(-1, "");
+                                }
+                            }
+                            Text { text: "Count by note"; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        if ShiftState.open-denoms: DenomGrid { }
+                        Btn {
+                            text: ShiftState.open-busy ? "Opening…" : "Open shift";
+                            icon: "check";
+                            kind: "primary";
+                            large: true;
+                            enabled: !ShiftState.open-busy;
+                            clicked => { ShiftState.open-shift(); }
+                        }
+                    }
+                }
+            }
+            Table {
+                horizontal-stretch: 1;
+                label: "Recent shifts";
+                spec: ShiftState.recent-spec;
+                rows: ShiftState.recent;
+                loading: ShiftState.history-loading;
+                empty-icon: "history";
+                empty-title: "No shift yet";
+                empty-text: "A shift holds the bills and the cash of one cashier on one register. Past shifts show here.";
+                row-selected(i) => { ShiftState.history-selected(i); }
+                row-activated(i) => { ShiftState.history-selected(i); }
+            }
+        }
+
+        // ---------- Open shift ----------
+        if ShiftState.error == "" && ShiftState.view == "live" && ShiftState.tab == "current": Surface {
+            height: Theme.compact ? 60px : 72px;
+            HorizontalLayout {
+                padding: 4px;
+                for s[i] in ShiftState.tiles: HorizontalLayout {
+                    horizontal-stretch: 1;
+                    if i > 0: VerticalLayout {
+                        padding-top: Theme.s2;
+                        padding-bottom: Theme.s2;
+                        Rectangle { width: 1px; background: Theme.border; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding-left: Theme.card-padding - 4px;
+                        padding-right: Theme.s2;
+                        alignment: center;
+                        spacing: 1px;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: s.label + ": " + s.value;
+                        Muted { text: s.label; overflow: elide; }
+                        Text {
+                            text: s.value;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xl;
+                            font-weight: Theme.weight-semibold;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+        if ShiftState.error == "" && ShiftState.view == "live" && ShiftState.tab == "current": HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            Card {
+                title: "Payments by mode";
+                subtitle: "The amounts that the count must match.";
+                icon: "wallet";
+                padded: false;
+                width: Theme.compact ? 356px : 420px;
+                Table {
+                    framed: false;
+                    label: "Payments by mode";
+                    spec: ShiftState.modes-spec;
+                    rows: ShiftState.modes;
+                    totals: ShiftState.modes-totals;
+                    loading: ShiftState.loading;
+                    empty-icon: "wallet";
+                    empty-title: "No payments yet";
+                    empty-text: "The payments of this shift show here after the first bill.";
+                }
+            }
+            Card {
+                title: "Cash drawer";
+                icon: "banknote";
+                padded: false;
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    VerticalLayout {
+                        padding-left: Theme.card-padding;
+                        padding-right: Theme.card-padding;
+                        padding-bottom: Theme.s3;
+                        spacing: Theme.s2;
+                        KeyValueList { items: ShiftState.drawer-facts; label-width: 150px; }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            Select {
+                                width: 170px;
+                                label: "Cash movement type";
+                                options: ["Cash in", "Cash out"];
+                                value: ShiftState.move-kind;
+                                selected(v) => { ShiftState.move-kind = v; }
+                            }
+                            TextField {
+                                horizontal-stretch: 1;
+                                text <=> ShiftState.move-amount;
+                                label: "Amount in rupees";
+                                placeholder: "Amount (₹)";
+                                align-end: true;
+                                has-error: ShiftState.move-error != "";
+                                accepted => { ShiftState.record-move(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            TextField {
+                                horizontal-stretch: 1;
+                                text <=> ShiftState.move-reason;
+                                label: "Reason for the cash movement";
+                                placeholder: "Reason. Example: change from the bank";
+                                accepted => { ShiftState.record-move(); }
+                            }
+                            Btn {
+                                text: "Record";
+                                icon: "plus";
+                                enabled: !ShiftState.move-busy;
+                                clicked => { ShiftState.record-move(); }
+                            }
+                        }
+                        if ShiftState.move-error != "": FieldError { text: ShiftState.move-error; }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Table {
+                        framed: false;
+                        vertical-stretch: 1;
+                        label: "Cash in and out";
+                        spec: ShiftState.moves-spec;
+                        rows: ShiftState.moves;
+                        loading: ShiftState.moves-loading;
+                        empty-icon: "banknote";
+                        empty-title: "No cash in or out";
+                        empty-text: "Record cash that goes in or out of the drawer for a reason other than a bill.";
+                    }
+                }
+            }
+        }
+
+        // ---------- History ----------
+        if ShiftState.error == "" && ShiftState.view != "close" && ShiftState.tab == "history": Table {
+            vertical-stretch: 1;
+            label: "Past shifts";
+            spec: ShiftState.history-spec;
+            rows: ShiftState.history;
+            loading: ShiftState.history-loading;
+            empty-icon: "history";
+            empty-title: "No shift yet";
+            empty-text: "Each shift shows here with its sales and its cash difference.";
+            empty-action: ShiftState.view == "none" ? "Open a shift" : "";
+            empty-action-clicked => { ShiftState.set-tab("current"); }
+            count-text: ShiftState.history-footer;
+            row-selected(i) => { ShiftState.history-selected(i); }
+            row-activated(i) => { ShiftState.history-selected(i); }
+        }
+
+        // ---------- Close flow ----------
+        if ShiftState.view == "close": HorizontalLayout {
+            height: 28px;
+            Stepper { steps: ["Count", "Difference", "Z-report"]; current: ShiftState.step; }
+        }
+
+        if ShiftState.view == "close" && ShiftState.step == 0: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            Card {
+                title: "Count each payment mode";
+                subtitle: "Enter what you have. The next step shows the difference.";
+                icon: "clipboard-check";
+                horizontal-stretch: 1;
+                Flickable {
+                    content-height: countlay.preferred-height;
+                    countlay := VerticalLayout {
+                        width: parent.width;
+                        spacing: Theme.s3;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: "Cash"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Expected " + ShiftState.cash-expected; }
+                            }
+                            TextField {
+                                width: 160px;
+                                text <=> ShiftState.cash-counted;
+                                label: "Cash counted in rupees";
+                                placeholder: "0.00";
+                                align-end: true;
+                                has-error: ShiftState.cash-error != "";
+                                accepted => { ShiftState.next(); }
+                            }
+                        }
+                        if ShiftState.cash-error != "": FieldError { text: ShiftState.cash-error; }
+                        for c[i] in ShiftState.counts: VerticalLayout {
+                            spacing: Theme.s1;
+                            Rectangle { height: 1px; background: Theme.border; }
+                            HorizontalLayout {
+                                spacing: Theme.s3;
+                                padding-top: Theme.s2;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: c.mode; color: Theme.text-primary; font-weight: Theme.weight-medium; }
+                                    Muted { text: "Expected " + c.expected; }
+                                }
+                                TextField {
+                                    width: 160px;
+                                    text: c.counted;
+                                    label: c.mode + " counted in rupees";
+                                    align-end: true;
+                                    has-error: c.error != "";
+                                    edited(t) => { ShiftState.count-edited(i, t); }
+                                    accepted => { ShiftState.next(); }
+                                }
+                            }
+                            if c.error != "": FieldError { text: c.error; }
+                        }
+                    }
+                }
+            }
+            Card {
+                title: "Count the cash by note";
+                subtitle: "Optional. The sum goes into the cash field.";
+                icon: "banknote";
+                width: Theme.compact ? 300px : 340px;
+                VerticalLayout {
+                    alignment: start;
+                    DenomGrid { }
+                }
+            }
+        }
+
+        if ShiftState.view == "close" && ShiftState.step == 1: Card {
+            vertical-stretch: 1;
+            title: "Difference between the count and the records";
+            icon: "activity";
+            VerticalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                HorizontalLayout {
+                    height: Theme.size-md;
+                    spacing: Theme.s3;
+                    Muted { text: "Payment mode"; horizontal-stretch: 1; }
+                    Muted { text: "Expected"; width: 130px; horizontal-alignment: right; }
+                    Muted { text: "Counted"; width: 130px; horizontal-alignment: right; }
+                    Muted { text: "Difference"; width: 150px; horizontal-alignment: right; }
+                }
+                for v in ShiftState.vars: VerticalLayout {
+                    Rectangle { height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        height: Theme.row-height;
+                        spacing: Theme.s3;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: v.mode + ": expected " + v.expected + ", counted " + v.counted + ", difference " + v.diff;
+                        Text { text: v.mode; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: v.expected; color: Theme.text-primary; width: 130px; horizontal-alignment: right; vertical-alignment: center; }
+                        Text { text: v.counted; color: Theme.text-primary; width: 130px; horizontal-alignment: right; vertical-alignment: center; }
+                        Text {
+                            text: v.diff;
+                            color: v.tone == 2 ? Theme.text-error : v.tone == 4 ? Theme.text-warning : Theme.text-secondary;
+                            font-weight: v.tone == 0 ? Theme.weight-normal : Theme.weight-semibold;
+                            width: 150px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border-emphasized; }
+                HorizontalLayout {
+                    height: Theme.size-lg + 8px;
+                    spacing: Theme.s3;
+                    Text { text: "Total difference"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: start;
+                            Tag {
+                                text: ShiftState.var-text;
+                                icon: ShiftState.var-tone == 3 ? "circle-check" : "triangle-alert";
+                                tone: ShiftState.var-tone;
+                            }
+                        }
+                    }
+                    Text {
+                        text: ShiftState.var-total;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-xl;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                if ShiftState.needs-approval: Banner {
+                    tone: 4;
+                    text: "The difference is above the limit of " + ShiftState.limit-text + ". A manager or the owner must enter a PIN to approve the close.";
+                }
+                if ShiftState.needs-approval: HorizontalLayout {
+                    spacing: Theme.s3;
+                    alignment: start;
+                    Field {
+                        label: "Manager PIN";
+                        width: 200px;
+                        TextField {
+                            text <=> ShiftState.pin;
+                            label: "Manager PIN";
+                            password: true;
+                            icon: "lock";
+                            has-error: ShiftState.pin-error != "";
+                            accepted => { ShiftState.next(); }
+                        }
+                    }
+                    if ShiftState.approver != "": VerticalLayout {
+                        alignment: end;
+                        Tag { text: "Approved by " + ShiftState.approver; icon: "shield-check"; tone: 3; }
+                    }
+                }
+                if ShiftState.pin-error != "": FieldError { text: ShiftState.pin-error; }
+            }
+        }
+
+        if ShiftState.view == "close" && ShiftState.step == 2: Card {
+            vertical-stretch: 1;
+            title: "Z-report preview";
+            subtitle: "The shift closes when you press \"Close shift\". You cannot open it again.";
+            icon: "file-text";
+            HorizontalLayout {
+                spacing: Theme.gap;
+                Rectangle {
+                    width: min(parent.width - 2 * Theme.card-padding, 420px);
+                    background: Theme.surface-2;
+                    border-radius: Theme.radius-element;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
+                    clip: true;
+                    Flickable {
+                        content-height: ztext.preferred-height + 2 * Theme.s3;
+                        ztext := Text {
+                            x: Theme.s3;
+                            y: Theme.s3;
+                            width: parent.width - 2 * Theme.s3;
+                            text: ShiftState.z-text;
+                            color: Theme.text-primary;
+                            font-family: "Courier New";
+                            font-size: Theme.font-sm;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: "Z-report preview";
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.s3;
+                    horizontal-stretch: 1;
+                    Check {
+                        text: "Print the Z-report after the close";
+                        checked: ShiftState.print-z;
+                        toggled(v) => { ShiftState.print-z = v; }
+                    }
+                    Muted {
+                        text: "A print failure does not stop the close. You can print the Z-report again from the History tab.";
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        if ShiftState.view == "close" && ShiftState.close-error != "": Banner { tone: 2; text: ShiftState.close-error; }
+
+        if ShiftState.view == "close": HorizontalLayout {
+            height: Theme.size-lg;
+            spacing: Theme.s2;
+            Btn {
+                text: "Back";
+                icon: "chevron-left";
+                enabled: ShiftState.step > 0 && !ShiftState.busy;
+                clicked => { ShiftState.back(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Btn {
+                text: ShiftState.busy ? "Wait…" : ShiftState.step == 0 ? "Next: difference" : ShiftState.step == 1 ? "Next: Z-report" : "Close shift";
+                icon: ShiftState.step == 2 ? "lock" : "arrow-right";
+                kind: "primary";
+                enabled: !ShiftState.busy;
+                clicked => { ShiftState.next(); }
+            }
+        }
+    }
+
+    // Detail of one shift of the history.
+    Drawer {
+        open: ShiftState.detail-open;
+        title: ShiftState.detail-title;
+        subtitle: ShiftState.detail-sub;
+        close => { ShiftState.close-detail(); }
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.s2;
+            Tag {
+                text: ShiftState.detail-closed ? "Closed" : "Open";
+                icon: ShiftState.detail-closed ? "lock" : "clock";
+                tone: ShiftState.detail-closed ? 0 : 1;
+            }
+            if ShiftState.detail-closed: Tag {
+                text: ShiftState.detail-variance;
+                icon: ShiftState.detail-tone == 3 ? "circle-check" : "triangle-alert";
+                tone: ShiftState.detail-tone;
+            }
+        }
+        KeyValueList { items: ShiftState.detail-facts; label-width: 130px; }
+        Table {
+            vertical-stretch: 1;
+            label: "Payment modes of the shift";
+            spec: ShiftState.detail-spec;
+            rows: ShiftState.detail-modes;
+            empty-icon: "wallet";
+            empty-title: "No payments";
+            empty-text: "This shift has no payment.";
+        }
+        HorizontalLayout {
+            alignment: end;
+            Btn {
+                text: "Print Z-report";
+                icon: "printer";
+                kind: "primary";
+                enabled: ShiftState.detail-closed;
+                clicked => { ShiftState.print-detail(); }
+            }
+        }
+    }
+}

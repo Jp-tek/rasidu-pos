@@ -1,0 +1,382 @@
+// Reports: a grouped report menu, a period and store filter, a chart for the sales reports,
+// the result table with sort and totals, and the exports. Controller: src/screens/reports.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, IconBtn, Muted, Surface, FocusRing } from "../components/base.slint";
+import { TextField } from "../components/inputs.slint";
+import { DateField } from "../components/form.slint";
+import { FilterChip, MenuList, MenuItem, SplitButton } from "../components/nav.slint";
+import { Banner } from "../components/feedback.slint";
+import { BarChart, BarPoint } from "../components/charts.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+// One row of the report menu. `header` = a group title with an icon.
+export struct ReportNav { id: string, label: string, icon: string, header: bool }
+export struct ReportPreset { id: string, label: string }
+
+export global ReportsState {
+    in property <[ReportNav]> menu;
+    in-out property <bool> menu-open: true;
+    in property <string> key;
+    in property <string> title;
+    in property <string> subtitle;
+
+    // Period.
+    in property <[ReportPreset]> presets;
+    in property <string> preset: "month";
+    in-out property <string> from;
+    in-out property <string> to;
+    // Store filter. It shows only for a user who can see all stores.
+    in property <bool> show-store;
+    in property <[MenuItem]> stores;
+    in property <string> store-label;
+    // Product filter of the movement ledger.
+    in property <bool> needs-product;
+    in property <string> product-label;
+
+    // Result.
+    in property <bool> loading;
+    in property <string> error;
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> totals;
+    in property <int> sort-column: -1;
+    in property <bool> sort-ascending: true;
+    in property <string> count-text;
+    in property <int> page;
+    in property <int> page-count;
+    // Width that shows all columns with no cut number.
+    in property <length> table-width;
+    in property <string> empty-icon: "chart-column";
+    in property <string> empty-title;
+    in property <string> empty-text;
+    in property <string> empty-action;
+    in property <bool> has-chart;
+    in property <[BarPoint]> chart;
+    in property <float> chart-top: 1;
+    in property <string> chart-title;
+
+    // Export. `export-kind` = "" (closed), "csv", "gstr1", "gstr3b" or "tally".
+    in property <string> export-kind;
+    in property <string> export-title;
+    in-out property <string> export-path;
+    in property <string> export-error;
+    in property <bool> export-busy;
+
+    callback open(string);
+    callback set-preset(string);
+    callback dates-changed();
+    callback pick-store(string);
+    callback pick-product();
+    callback sort(int);
+    callback page-changed(int);
+    callback empty-action-clicked();
+    callback export(string);
+    callback export-save();
+    callback export-cancel();
+    callback refresh();
+}
+
+component ReportItem inherits Rectangle {
+    in property <ReportNav> item;
+    in property <bool> active;
+    callback clicked();
+    height: Theme.compact ? 26px : 30px;
+    border-radius: Theme.radius-element;
+    background: active ? Theme.accent-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
+    accessible-role: tab;
+    accessible-label: root.item.label;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; offset: 0px; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    Text {
+        x: Theme.s2 + 24px;
+        width: parent.width - self.x - Theme.s2;
+        text: root.item.label;
+        color: root.active ? Theme.text-accent : Theme.text-primary;
+        font-weight: root.active ? Theme.weight-semibold : Theme.weight-normal;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component ReportsScreen inherits Rectangle {
+    HorizontalLayout {
+        // Report menu.
+        if ReportsState.menu-open: Rectangle {
+            width: Theme.compact ? 204px : 236px;
+            VerticalLayout {
+                padding: Theme.page-padding;
+                padding-right: Theme.s2;
+                padding-bottom: 0px;
+                spacing: Theme.s1;
+                Text {
+                    height: Theme.size-lg + 4px;
+                    text: "Reports";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: menulay.preferred-height + Theme.s3;
+                    menulay := VerticalLayout {
+                        width: parent.width;
+                        spacing: 1px;
+                        alignment: start;
+                        for m in ReportsState.menu: VerticalLayout {
+                            if m.header: HorizontalLayout {
+                                height: Theme.compact ? 28px : 34px;
+                                padding-left: Theme.s2;
+                                padding-top: Theme.s1;
+                                spacing: Theme.s2;
+                                accessible-role: AccessibleRole.text;
+                                accessible-label: m.label + " reports";
+                                VerticalLayout { alignment: center; Icon { name: m.icon; size: 16px; colour: Theme.icon-secondary; } }
+                                Text {
+                                    text: m.label;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    font-weight: Theme.weight-semibold;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if !m.header: ReportItem {
+                                item: m;
+                                active: m.id == ReportsState.key;
+                                clicked => { ReportsState.open(m.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        }
+
+        // Report content.
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
+
+            HorizontalLayout {
+                height: Theme.size-lg + 4px;
+                spacing: Theme.s2;
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: "panel-left";
+                        label: ReportsState.menu-open ? "Hide the report list" : "Show the report list";
+                        active: ReportsState.menu-open;
+                        tip-side: "right";
+                        clicked => { ReportsState.menu-open = !ReportsState.menu-open; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: ReportsState.title;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-semibold;
+                        overflow: elide;
+                    }
+                    Muted { text: ReportsState.subtitle; overflow: elide; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn { icon: "refresh-cw"; label: "Run the report again"; tip-side: "left"; clicked => { ReportsState.refresh(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SplitButton {
+                        text: "Export CSV";
+                        icon: "download";
+                        kind: "primary";
+                        menu-width: 240px;
+                        items: [
+                            { id: "csv", label: "This report as CSV", icon: "file-text" },
+                            { separator: true },
+                            { id: "gstr1", label: "GSTR-1 as JSON", icon: "download" },
+                            { id: "gstr3b", label: "GSTR-3B as CSV", icon: "download" },
+                            { id: "tally", label: "Tally vouchers as XML", icon: "download" },
+                        ];
+                        clicked => { ReportsState.export("csv"); }
+                        picked(id) => { ReportsState.export(id); }
+                    }
+                }
+            }
+
+            // Period presets.
+            HorizontalLayout {
+                spacing: Theme.s1-5;
+                alignment: start;
+                for p in ReportsState.presets: FilterChip {
+                    text: p.label;
+                    checked: p.id == ReportsState.preset;
+                    toggled => { ReportsState.set-preset(p.id); }
+                }
+            }
+            HorizontalLayout {
+                height: Theme.size-lg;
+                spacing: Theme.s2;
+                DateField {
+                    width: Theme.compact ? 172px : 190px;
+                    label: "From date";
+                    value <=> ReportsState.from;
+                    changed => { ReportsState.dates-changed(); }
+                }
+                Muted { text: "to"; }
+                DateField {
+                    width: Theme.compact ? 172px : 190px;
+                    label: "To date";
+                    value <=> ReportsState.to;
+                    changed => { ReportsState.dates-changed(); }
+                }
+                if ReportsState.show-store: Rectangle {
+                    width: storebtn.preferred-width;
+                    storebtn := Btn {
+                        width: parent.width;
+                        text: ReportsState.store-label;
+                        icon: "store";
+                        accessible-label: "Store filter: " + ReportsState.store-label;
+                        clicked => { storemenu.show(); }
+                    }
+                    storemenu := PopupWindow {
+                        x: 0;
+                        y: parent.height + 4px;
+                        width: 240px;
+                        height: storelist.wanted-height;
+                        storelist := MenuList {
+                            heading: "Store";
+                            items: ReportsState.stores;
+                            picked(id) => {
+                                storemenu.close();
+                                ReportsState.pick-store(id);
+                            }
+                        }
+                    }
+                }
+                if ReportsState.needs-product: Btn {
+                    text: ReportsState.product-label;
+                    icon: "package";
+                    accessible-label: "Product of the report: " + ReportsState.product-label;
+                    clicked => { ReportsState.pick-product(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                // Buttons to move a wide table. They show only when the table is wider than the window.
+                Rectangle {
+                    width: 2 * Theme.size-md + 2px;
+                    visible: ReportsState.table-width > tablebox.width;
+                    IconBtn { x: 0px; y: (parent.height - self.height) / 2; icon: "chevrons-left"; label: "Show the first columns"; tip-side: "left"; clicked => { scroller.content-x = 0px; } }
+                    IconBtn { x: Theme.size-md + 2px; y: (parent.height - self.height) / 2; icon: "chevrons-right"; label: "Show the last columns"; tip-side: "left"; clicked => { scroller.content-x = scroller.width - scroller.content-width; } }
+                }
+            }
+
+            // Export bar: the user checks the file path, then saves.
+            if ReportsState.export-kind != "": Surface {
+                height: (ReportsState.export-error != "" ? 22px : 0px) + Theme.size-lg + 2 * Theme.s2;
+                background: Theme.popover;
+                drop-shadow-blur: Theme.shadow-low-blur;
+                drop-shadow-offset-y: Theme.shadow-low-y;
+                drop-shadow-color: Theme.shadow-color;
+                accessible-role: groupbox;
+                accessible-label: ReportsState.export-title;
+                VerticalLayout {
+                    padding: Theme.s2;
+                    padding-left: Theme.card-padding;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        height: Theme.size-lg;
+                        spacing: Theme.s2;
+                        Text { text: ReportsState.export-title; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; }
+                        TextField {
+                            horizontal-stretch: 1;
+                            text <=> ReportsState.export-path;
+                            label: "File path for the export";
+                            icon: "file-text";
+                            has-error: ReportsState.export-error != "";
+                            enabled: !ReportsState.export-busy;
+                            accepted => { ReportsState.export-save(); }
+                        }
+                        Btn { text: "Cancel"; kind: "ghost"; enabled: !ReportsState.export-busy; clicked => { ReportsState.export-cancel(); } }
+                        Btn { text: ReportsState.export-busy ? "Saving…" : "Save file"; icon: "save"; kind: "primary"; enabled: !ReportsState.export-busy; clicked => { ReportsState.export-save(); } }
+                    }
+                    if ReportsState.export-error != "": Text { text: ReportsState.export-error; color: Theme.error; font-size: Theme.font-sm; overflow: elide; }
+                }
+            }
+
+            if ReportsState.error != "": Banner {
+                tone: 2;
+                text: ReportsState.error;
+                action: "Try again";
+                action-clicked => { ReportsState.refresh(); }
+            }
+
+            if ReportsState.has-chart: Surface {
+                height: Theme.compact ? 150px : 180px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    padding-top: Theme.s2;
+                    padding-bottom: Theme.s2;
+                    spacing: Theme.s1;
+                    Text { text: ReportsState.chart-title; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; }
+                    BarChart {
+                        vertical-stretch: 1;
+                        points: ReportsState.chart;
+                        top: ReportsState.chart-top;
+                        label: ReportsState.chart-title;
+                    }
+                }
+            }
+
+            // The table can be wider than the window. Then it scrolls to the side.
+            tablebox := Rectangle {
+                vertical-stretch: 1;
+                min-height: 120px;
+                scroller := Flickable {
+                    content-width: max(self.width, ReportsState.table-width);
+                    content-height: self.height;
+                    Table {
+                        width: scroller.content-width;
+                        height: scroller.height;
+                        label: ReportsState.title;
+                        spec: ReportsState.spec;
+                        rows: ReportsState.rows;
+                        totals: ReportsState.totals;
+                        sort-column: ReportsState.sort-column;
+                        sort-ascending: ReportsState.sort-ascending;
+                        loading: ReportsState.loading;
+                        empty-icon: ReportsState.empty-icon;
+                        empty-title: ReportsState.empty-title;
+                        empty-text: ReportsState.empty-text;
+                        empty-action: ReportsState.empty-action;
+                        count-text: ReportsState.count-text;
+                        page: ReportsState.page;
+                        page-count: ReportsState.page-count;
+                        sort(i) => { ReportsState.sort(i); }
+                        page-changed(p) => { ReportsState.page-changed(p); }
+                        empty-action-clicked => { ReportsState.empty-action-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+}

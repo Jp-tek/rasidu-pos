@@ -89,13 +89,43 @@ pub fn split_parts(modes: &[ModeTotal]) -> Vec<(String, String, f32, i32)> {
         .collect()
 }
 
+thread_local! {
+    /// The store of the dashboard numbers: `None` = the store of the session, `Some("")` = all stores.
+    static STORE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The store filter of the dashboard query for a selection. An empty id means all stores.
+pub fn store_filter(selected: Option<&str>, session_store: &str, can_all: bool) -> Option<Id> {
+    match selected {
+        Some("") if can_all => None,
+        Some(id) if can_all && !id.is_empty() => Some(id.to_string()),
+        _ => Some(session_store.to_string()),
+    }
+}
+
+/// The screen that a tile opens, and its navigation argument (docs/UI_CONVENTIONS.md, section 13).
+pub fn target(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "bills" => ("bills", "today"),
+        "customers" => ("customers", "dues"),
+        "inventory-low" => ("inventory", "low"),
+        "inventory-expiring" => ("inventory", "expiring"),
+        "sell" => ("sell", ""),
+        "shift" => ("shift", ""),
+        _ => ("", ""),
+    }
+}
+
 fn load(ui: &AppWindow) {
     let st = ui.global::<HomeState>();
     st.set_loading(true);
     st.set_error("".into());
     let today = crate::app::today();
-    let store = with(|s| s.store.as_ref().map(|x| x.name.clone()).unwrap_or_default());
-    st.set_day_text(format!("{} · {}", dates::fmt_day(&today), store).into());
+    let can_all = can(rasidu_core::perm::REPORTS_ALL_STORES);
+    let selected = STORE.with(|s| s.borrow().clone());
+    let filter = store_filter(selected.as_deref(), &with(|s| s.ctx.store_id.clone()), can_all);
+    let session_store = with(|s| s.store.as_ref().map(|x| x.name.clone()).unwrap_or_default());
+    st.set_day_text(format!("{} · {}", dates::fmt_day(&today), if filter.is_none() { "All stores" } else { session_store.as_str() }).into());
     st.set_can_sell(can(rasidu_core::perm::SALE_CREATE));
     let cx = ctx();
     let sync = globals().map(|g| g.sync.clone());
@@ -103,7 +133,8 @@ fn load(ui: &AppWindow) {
         with(|s| (!s.prefs.printer.is_empty(), s.shift.is_some(), s.prefs.checklist_closed));
     bg(
         move |b| {
-            let dash = b.dashboard(&cx, Some(cx.store_id.clone()))?;
+            let dash = b.dashboard(&cx, filter.clone())?;
+            let stores = if can_all { b.stores().unwrap_or_default() } else { Vec::new() };
             let setup = Setup {
                 shift_open,
                 has_products: b.search_products(&cx, "", 1, 0).map(|p| !p.is_empty()).unwrap_or(false),
@@ -111,7 +142,7 @@ fn load(ui: &AppWindow) {
                 printer_set,
                 sync_connected: sync.and_then(|s| s.connections().ok()).map(|c| !c.is_empty()).unwrap_or(false),
             };
-            Ok::<_, ApiError>((dash, setup))
+            Ok::<_, ApiError>((dash, setup, stores, filter))
         },
         move |ui, r| {
             if with(|s| s.page != "home") {
@@ -120,7 +151,25 @@ fn load(ui: &AppWindow) {
             let st = ui.global::<HomeState>();
             st.set_loading(false);
             match r {
-                Ok((d, setup)) => render(ui, &d, &setup, &today, closed),
+                Ok((d, setup, stores, filter)) => {
+                    render(ui, &d, &setup, &today, closed);
+                    // Store selector: all stores, then each active store.
+                    let current = filter.clone().unwrap_or_default();
+                    let mut items = vec![crate::shell_menu::menu_item("", "All stores", "building")];
+                    items.extend(stores.iter().filter(|s| s.is_active).map(|s| crate::shell_menu::menu_item(&s.id, &s.name, "store")));
+                    for it in items.iter_mut() {
+                        it.checked = it.id.as_str() == current;
+                    }
+                    let label = match &filter {
+                        None => "All stores".to_string(),
+                        Some(id) => stores.iter().find(|s| &s.id == id).map(|s| s.name.clone()).unwrap_or_default(),
+                    };
+                    if !label.is_empty() {
+                        st.set_day_text(format!("{} · {}", dates::fmt_day(&today), label).into());
+                    }
+                    st.set_store_label(label.into());
+                    st.set_stores(model(if stores.len() > 1 { items } else { Vec::new() }));
+                }
                 Err(e) => st.set_error(err_text(&e).into()),
             }
         },
@@ -221,15 +270,19 @@ fn render(ui: &AppWindow, d: &Dashboard, setup: &Setup, today: &str, closed: boo
 }
 
 fn open(ui: &AppWindow, id: &str) {
-    match id {
-        "inventory-low" | "inventory-expiring" => {
-            shell::navigate(ui, "inventory");
-            // The legacy inventory page has the low-stock list on its second tab.
-            if id == "inventory-low" && shell::kind("inventory") == "legacy" && with(|s| s.page == "inventory") {
-                ui.global::<Page>().invoke_tab_changed(1);
-            }
+    let (screen, arg) = target(id);
+    if screen.is_empty() {
+        shell::navigate(ui, id);
+    } else if arg.is_empty() {
+        shell::navigate(ui, screen);
+    } else if shell::kind(screen) == "legacy" {
+        // A legacy page reads the argument as a search text. Open it without the argument.
+        shell::navigate(ui, screen);
+        if id == "inventory-low" && with(|s| s.page == "inventory") {
+            ui.global::<Page>().invoke_tab_changed(1);
         }
-        other => shell::navigate(ui, other),
+    } else {
+        shell::navigate_with(ui, screen, arg);
     }
     ui.invoke_refocus();
 }
@@ -268,6 +321,13 @@ pub fn init(ui: &AppWindow) {
         }
     });
     let weak = ui.as_weak();
+    st.on_pick_store(move |id| {
+        if let Some(ui) = weak.upgrade() {
+            STORE.with(|s| *s.borrow_mut() = Some(id.to_string()));
+            load(&ui);
+        }
+    });
+    let weak = ui.as_weak();
     st.on_step_action(move |id| {
         if let Some(ui) = weak.upgrade() {
             step_action(&ui, id.as_str());
@@ -285,6 +345,21 @@ pub fn init(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_open_the_filtered_lists() {
+        assert_eq!(target("bills"), ("bills", "today"));
+        assert_eq!(target("customers"), ("customers", "dues"));
+        assert_eq!(target("inventory-low"), ("inventory", "low"));
+        assert_eq!(target("inventory-expiring"), ("inventory", "expiring"));
+        assert_eq!(target("sell"), ("sell", ""));
+        // The store filter: only a user with the permission can see a different store or all stores.
+        assert_eq!(store_filter(None, "s1", true), Some("s1".to_string()));
+        assert_eq!(store_filter(Some(""), "s1", true), None);
+        assert_eq!(store_filter(Some("s2"), "s1", true), Some("s2".to_string()));
+        assert_eq!(store_filter(Some("s2"), "s1", false), Some("s1".to_string()));
+        assert_eq!(store_filter(Some(""), "s1", false), Some("s1".to_string()));
+    }
 
     #[test]
     fn short_amounts() {

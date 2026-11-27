@@ -103,8 +103,42 @@ fn run(ui: &AppWindow, step: &str) {
                 crate::shell::navigate_with(ui, screen, value);
             }
         }
+        // `bills:open`, `bills:edit`, `bills:return` and more: steps of the bills screen.
+        "bills" => crate::screens::bills::dev(ui, arg),
+        // Shift screen (U3): close flow, cash count, history and cash movement.
+        "shift_close" => ui.global::<crate::ShiftState>().invoke_start_close(),
+        "shift_next" => ui.global::<crate::ShiftState>().invoke_next(),
+        "shift_cash" => ui.global::<crate::ShiftState>().set_cash_counted(arg.into()),
+        "shift_pin" => ui.global::<crate::ShiftState>().set_pin(arg.into()),
+        "shift_tab" => ui.global::<crate::ShiftState>().invoke_set_tab(arg.into()),
+        "shift_row" => ui.global::<crate::ShiftState>().invoke_history_selected(n),
+        "shift_denom" => {
+            let st = ui.global::<crate::ShiftState>();
+            st.set_open_denoms(true);
+            st.invoke_denom_edited(0, "2".into());
+            st.invoke_denom_edited(2, "5".into());
+        }
+        "shift_move" => {
+            let st = ui.global::<crate::ShiftState>();
+            st.set_move_amount("500".into());
+            st.set_move_reason(arg.into());
+            st.invoke_record_move();
+        }
+        // Reports screen (U3): export bar, sort and the report list.
+        "reports_export" => ui.global::<crate::ReportsState>().invoke_export(arg.into()),
+        "reports_sort" => ui.global::<crate::ReportsState>().invoke_sort(n),
+        "reports_menu" => ui.global::<crate::ReportsState>().set_menu_open(false),
+        "settings" => crate::screens::settings::dev(ui, arg),
         "logout" => ui.global::<Shell>().invoke_logout(),
+        // `u2:NAME` runs a debug step of the stock and buying screens (src/screens/u2_kit.rs).
+        "u2" => crate::screens::purchases::kit::dev(ui, arg),
         "snap" => snapshot(ui, arg),
+        // `loc:NAME=VALUE` runs a step of the locations screen.
+        "loc" => crate::screens::locations::dev_step(ui, arg),
+        // `sell:NAME=VALUE` runs a step of the checkout.
+        "sell" => crate::checkout::dev_step(ui, arg),
+        n if n.starts_with("customers_") => crate::screens::customers::dev_step(ui, n, arg),
+        n if n.starts_with("offers_") => crate::screens::offers::dev_step(ui, n, arg),
         _ => {}
     }
 }

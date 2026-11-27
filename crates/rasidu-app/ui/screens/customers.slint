@@ -1,0 +1,527 @@
+// Customers: list and khata ageing, customer detail (khata ledger, loyalty, bills),
+// add and edit form, collect payment form. Controller: src/screens/customers.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, IconBtn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Select, Check } from "../components/inputs.slint";
+import { KeyValueList, KeyValueItem } from "../components/card.slint";
+import { DateField } from "../components/form.slint";
+import { Tabs, TabItem, FilterChip, Drawer } from "../components/nav.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+export global CustomersState {
+    // "list" or "detail".
+    in-out property <string> view: "list";
+    // "customers" or "ageing".
+    in-out property <string> tab: "customers";
+    in property <[TabItem]> tabs;
+    in property <bool> can-edit;
+
+    // Customer list.
+    in-out property <string> query;
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in-out property <int> selected: -1;
+    in property <bool> loading: true;
+    in property <string> error;
+    in property <string> count-text;
+    in property <int> page;
+    in property <int> page-count;
+    in property <int> sort-column;
+    in property <bool> sort-ascending: true;
+
+    // Ageing.
+    in property <TableSpec> ageing-spec;
+    in property <[TableRow]> ageing-rows;
+    in property <[string]> ageing-totals;
+    in property <bool> ageing-loading: true;
+    in property <string> ageing-note;
+    in property <string> ageing-error;
+
+    // Detail page.
+    in property <bool> d-loading;
+    in property <string> d-name;
+    in property <string> d-sub;
+    in property <string> d-balance;
+    in property <string> d-balance-hint;
+    in property <string> d-limit;
+    in property <string> d-limit-hint;
+    in property <bool> d-over;
+    in property <string> d-points;
+    in property <string> d-points-hint;
+    in property <bool> can-collect;
+    in-out property <string> d-tab: "ledger";
+    in property <[TabItem]> d-tabs;
+    in-out property <string> from;
+    in-out property <string> to;
+    // "month", "year", "all" or "custom".
+    in property <string> range: "year";
+    in property <TableSpec> ledger-spec;
+    in property <[TableRow]> ledger-rows;
+    in property <[string]> ledger-totals;
+    in property <TableSpec> bills-spec;
+    in property <[TableRow]> bills-rows;
+    in property <bool> loyalty-on;
+    in property <[KeyValueItem]> loyalty-facts;
+
+    // Add and edit form.
+    in-out property <bool> form-open;
+    in property <string> form-title;
+    in-out property <string> f-name;
+    in-out property <string> f-phone;
+    in-out property <string> f-gstin;
+    in-out property <string> f-state;
+    in-out property <string> f-address;
+    in-out property <string> f-limit;
+    // Id of the price list. Empty = the standard prices.
+    in-out property <string> f-price-list;
+    in property <[TableRow]> price-lists;
+    in property <string> e-name;
+    in property <string> e-phone;
+    in property <string> e-gstin;
+    in property <string> e-state;
+    in property <string> e-limit;
+    in property <string> form-error;
+    in property <bool> form-busy;
+
+    // Collect payment form.
+    in-out property <bool> collect-open;
+    in property <string> c-balance;
+    in-out property <string> c-amount;
+    in-out property <string> c-mode: "Cash";
+    in-out property <string> c-reference;
+    in-out property <string> c-note;
+    in property <string> c-error;
+    in property <bool> c-busy;
+
+    // Runs an action. The second value is a row id, a tab id or a number.
+    callback action(string, string);
+}
+
+// A form field: label above the control, error or help text below.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> help;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+    }
+    @children
+    if root.error != "": HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+        Text {
+            text: root.error;
+            color: Theme.error;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+        }
+    }
+    if root.error == "" && root.help != "": Text {
+        text: root.help;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
+// One number of the customer with a hint line.
+component Fact inherits Surface {
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint;
+    in property <bool> alert;
+    height: Theme.compact ? 68px : 80px;
+    horizontal-stretch: 1;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label + ": " + root.value + ". " + root.hint;
+    VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        alignment: center;
+        spacing: 1px;
+        Muted { text: root.label; }
+        Text {
+            text: root.value;
+            color: Theme.text-primary;
+            font-size: Theme.font-xl;
+            font-weight: Theme.weight-semibold;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: Theme.s1;
+            alignment: start;
+            if root.alert: VerticalLayout {
+                alignment: center;
+                Icon { name: "triangle-alert"; size: 12px; colour: Theme.error; }
+            }
+            Text {
+                text: root.hint;
+                color: root.alert ? Theme.text-error : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The customer list with its search field.
+component CustomerTab inherits VerticalLayout {
+    spacing: Theme.gap;
+    init => { search.focus-input(); }
+
+    HorizontalLayout {
+        height: Theme.size-lg;
+        spacing: Theme.s2;
+        search := TextField {
+            max-width: 380px;
+            icon: "search";
+            placeholder: "Search name, phone or GSTIN";
+            label: "Search customers";
+            text <=> CustomersState.query;
+            edited => { CustomersState.action("search", ""); }
+            accepted => { list.focus-table(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    if CustomersState.error != "": Banner {
+        tone: 2;
+        text: "The customers did not load. " + CustomersState.error;
+        action: "Try again";
+        action-clicked => { CustomersState.action("refresh", ""); }
+    }
+
+    list := Table {
+        vertical-stretch: 1;
+        label: "Customers";
+        spec: CustomersState.spec;
+        rows: CustomersState.rows;
+        selected <=> CustomersState.selected;
+        loading: CustomersState.loading;
+        sort-column: CustomersState.sort-column;
+        sort-ascending: CustomersState.sort-ascending;
+        count-text: CustomersState.count-text;
+        page: CustomersState.page;
+        page-count: CustomersState.page-count;
+        empty-icon: "users";
+        empty-title: CustomersState.query == "" ? "No customers yet" : "No customer has this text";
+        empty-text: CustomersState.query == "" ? "Add a customer to sell on khata, to give loyalty points, and to print a GST invoice with the buyer name." : "Check the spelling, or search with the phone number.";
+        empty-action: CustomersState.can-edit ? "Add customer" : "";
+        empty-action-clicked => { CustomersState.action("add", ""); }
+        row-actions: CustomersState.can-edit ? [{ id: "open", label: "Open the customer", icon: "arrow-right" }, { id: "edit", label: "Edit the customer", icon: "pencil" }] : [{ id: "open", label: "Open the customer", icon: "arrow-right" }];
+        sort(c) => { CustomersState.action("sort", c); }
+        page-changed(p) => { CustomersState.action("page", p); }
+        row-activated(i) => { CustomersState.action("open", CustomersState.rows[i].id); }
+        row-action(a, id) => { CustomersState.action(a, id); }
+    }
+}
+
+component ListView_ inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+
+    HorizontalLayout {
+        height: Theme.size-lg + 4px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: "Customers";
+                color: Theme.text-primary;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+            }
+            Muted { text: "Khata balances, credit limits and loyalty points."; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { CustomersState.action("refresh", ""); } }
+        }
+        if CustomersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Add customer"; icon: "plus"; kind: "primary"; clicked => { CustomersState.action("add", ""); } }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.s3;
+        Tabs {
+            horizontal-stretch: 1;
+            tabs: CustomersState.tabs;
+            current: CustomersState.tab;
+            selected(id) => { CustomersState.action("tab", id); }
+        }
+    }
+
+    if CustomersState.tab == "customers": CustomerTab { vertical-stretch: 1; }
+
+    if CustomersState.tab == "ageing" && CustomersState.ageing-error != "": Banner {
+        tone: 4;
+        text: "The ageing did not load. " + CustomersState.ageing-error;
+    }
+    if CustomersState.tab == "ageing" && CustomersState.ageing-note != "": HorizontalLayout {
+        height: Theme.size-lg;
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; Icon { name: "notebook-text"; size: 16px; } }
+        Text {
+            text: CustomersState.ageing-note;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Muted { text: "Oldest dues are in the right columns. Enter opens the customer."; vertical-alignment: center; }
+    }
+    if CustomersState.tab == "ageing": Table {
+        vertical-stretch: 1;
+        label: "Khata ageing";
+        spec: CustomersState.ageing-spec;
+        rows: CustomersState.ageing-rows;
+        totals: CustomersState.ageing-totals;
+        loading: CustomersState.ageing-loading;
+        empty-icon: "circle-check";
+        empty-title: "No customer owes money";
+        empty-text: "A khata sale shows here by its age: 0 to 30 days, 31 to 60, 61 to 90, and over 90 days.";
+        empty-action: "New bill";
+        empty-action-clicked => { CustomersState.action("sell", ""); }
+        row-actions: [{ id: "open", label: "Open the customer", icon: "arrow-right" }];
+        row-activated(i) => { CustomersState.action("open", CustomersState.ageing-rows[i].id); }
+        row-action(a, id) => { CustomersState.action(a, id); }
+    }
+}
+
+component DetailView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+
+    HorizontalLayout {
+        height: Theme.size-lg + 4px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            IconBtn { icon: "chevron-left"; label: "Back to the customers"; tip-side: "right"; clicked => { CustomersState.action("back", ""); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: CustomersState.d-name == "" ? "Customer" : CustomersState.d-name;
+                color: Theme.text-primary;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+            Muted { text: CustomersState.d-sub; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Print statement"; icon: "printer"; kind: "ghost"; clicked => { CustomersState.action("statement", ""); } }
+        }
+        if CustomersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Edit"; icon: "pencil"; clicked => { CustomersState.action("edit", ""); } }
+        }
+        if CustomersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Collect payment"; icon: "indian-rupee"; kind: "primary"; enabled: CustomersState.can-collect; clicked => { CustomersState.action("collect", ""); } }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Fact { label: "Khata balance"; value: CustomersState.d-balance; hint: CustomersState.d-balance-hint; }
+        Fact { label: "Credit limit"; value: CustomersState.d-limit; hint: CustomersState.d-limit-hint; alert: CustomersState.d-over; }
+        Fact { label: "Loyalty points"; value: CustomersState.d-points; hint: CustomersState.d-points-hint; }
+    }
+
+    Tabs {
+        tabs: CustomersState.d-tabs;
+        current: CustomersState.d-tab;
+        selected(id) => { CustomersState.action("d-tab", id); }
+    }
+
+    if CustomersState.d-tab == "ledger": HorizontalLayout {
+        height: Theme.size-lg;
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; FilterChip { text: "This month"; checked: CustomersState.range == "month"; toggled => { CustomersState.action("range", "month"); } } }
+        VerticalLayout { alignment: center; FilterChip { text: "This financial year"; checked: CustomersState.range == "year"; toggled => { CustomersState.action("range", "year"); } } }
+        VerticalLayout { alignment: center; FilterChip { text: "All"; checked: CustomersState.range == "all"; toggled => { CustomersState.action("range", "all"); } } }
+        Rectangle { horizontal-stretch: 1; }
+        Muted { text: "From"; vertical-alignment: center; }
+        DateField { width: 170px; label: "Ledger from date"; value <=> CustomersState.from; changed => { CustomersState.action("dates", ""); } }
+        Muted { text: "to"; vertical-alignment: center; }
+        DateField { width: 170px; label: "Ledger to date"; value <=> CustomersState.to; changed => { CustomersState.action("dates", ""); } }
+    }
+    if CustomersState.d-tab == "ledger": Table {
+        vertical-stretch: 1;
+        label: "Khata ledger";
+        spec: CustomersState.ledger-spec;
+        rows: CustomersState.ledger-rows;
+        totals: CustomersState.ledger-totals;
+        loading: CustomersState.d-loading;
+        empty-icon: "notebook-text";
+        empty-title: "No khata entry in this period";
+        empty-text: "A bill paid by khata adds a debit. A payment from the customer adds a credit. Select \"All\" to see all entries.";
+        empty-action: CustomersState.range == "all" ? "" : "Show all entries";
+        empty-action-clicked => { CustomersState.action("range", "all"); }
+    }
+
+    if CustomersState.d-tab == "loyalty": Surface {
+        vertical-stretch: 1;
+        if CustomersState.loyalty-on: VerticalLayout {
+            padding: Theme.card-padding;
+            spacing: Theme.s3;
+            alignment: start;
+            Text { text: "Loyalty points"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+            KeyValueList { items: CustomersState.loyalty-facts; label-width: 190px; }
+            Muted { text: "The customer earns points on each bill. Change the rules in Offers, tab Loyalty."; wrap: word-wrap; }
+        }
+        if !CustomersState.loyalty-on: EmptyState {
+            icon: "star";
+            title: "Loyalty is off";
+            text: "Turn on loyalty in Offers, tab Loyalty. Then each bill of this customer earns points.";
+        }
+    }
+
+    if CustomersState.d-tab == "bills": Table {
+        vertical-stretch: 1;
+        label: "Bills of the customer";
+        spec: CustomersState.bills-spec;
+        rows: CustomersState.bills-rows;
+        loading: CustomersState.d-loading;
+        empty-icon: "receipt-text";
+        empty-title: "No bills yet";
+        empty-text: "Select this customer in the checkout with F6. The bills show here, newest first.";
+        empty-action: "New bill";
+        empty-action-clicked => { CustomersState.action("sell", ""); }
+        row-actions: [{ id: "bill", label: "Open the bill", icon: "arrow-right" }];
+        row-activated(i) => { CustomersState.action("bill", CustomersState.bills-rows[i].id); }
+        row-action(a, id) => { CustomersState.action(a, id); }
+    }
+}
+
+export component CustomersScreen inherits Rectangle {
+    private property <bool> form-open: CustomersState.form-open;
+    private property <bool> collect-open: CustomersState.collect-open;
+    changed form-open => { if (self.form-open) { name-field.focus-input(); } }
+    changed collect-open => { if (self.collect-open) { amount-field.focus-input(); amount-field.select-all(); } }
+
+    if CustomersState.view == "list": ListView_ { }
+    if CustomersState.view == "detail": DetailView { }
+
+    Drawer {
+        open: CustomersState.form-open;
+        title: CustomersState.form-title;
+        subtitle: "The phone number finds the customer in the checkout.";
+        close => { CustomersState.action("form-close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Field {
+                label: "Name";
+                error: CustomersState.e-name;
+                name-field := TextField { text <=> CustomersState.f-name; label: "Customer name"; has-error: CustomersState.e-name != ""; accepted => { CustomersState.action("form-save", ""); } }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    label: "Phone";
+                    error: CustomersState.e-phone;
+                    TextField { text <=> CustomersState.f-phone; label: "Phone number"; placeholder: "10 digits"; has-error: CustomersState.e-phone != ""; accepted => { CustomersState.action("form-save", ""); } }
+                }
+                Field {
+                    label: "Credit limit (₹)";
+                    error: CustomersState.e-limit;
+                    help: "Empty = no khata.";
+                    TextField { text <=> CustomersState.f-limit; label: "Credit limit in rupees"; placeholder: "0"; align-end: true; has-error: CustomersState.e-limit != ""; accepted => { CustomersState.action("form-save", ""); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    horizontal-stretch: 2;
+                    label: "GSTIN";
+                    error: CustomersState.e-gstin;
+                    help: "For a B2B tax invoice.";
+                    TextField { text <=> CustomersState.f-gstin; label: "GSTIN"; placeholder: "15 characters"; has-error: CustomersState.e-gstin != ""; accepted => { CustomersState.action("form-save", ""); } }
+                }
+                Field {
+                    horizontal-stretch: 1;
+                    label: "State code";
+                    error: CustomersState.e-state;
+                    TextField { text <=> CustomersState.f-state; label: "GST state code"; placeholder: "36"; has-error: CustomersState.e-state != ""; accepted => { CustomersState.action("form-save", ""); } }
+                }
+            }
+            Field {
+                label: "Address";
+                TextField { text <=> CustomersState.f-address; label: "Address"; accepted => { CustomersState.action("form-save", ""); } }
+            }
+            Field {
+                label: "Prices";
+                help: CustomersState.price-lists.length == 0 ? "Make a price list in Offers to give this customer special prices." : "";
+                Check { text: "Standard prices"; checked: CustomersState.f-price-list == ""; toggled => { CustomersState.f-price-list = ""; } }
+                for l in CustomersState.price-lists: Check {
+                    text: l.cells[0];
+                    checked: CustomersState.f-price-list == l.id;
+                    toggled => { CustomersState.f-price-list = l.id; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if CustomersState.form-error != "": Banner { tone: 2; text: CustomersState.form-error; }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: end;
+            Btn { text: "Cancel"; kind: "ghost"; clicked => { CustomersState.action("form-close", ""); } }
+            Btn { text: CustomersState.form-busy ? "Saving…" : "Save customer"; icon: "save"; kind: "primary"; enabled: !CustomersState.form-busy; clicked => { CustomersState.action("form-save", ""); } }
+        }
+    }
+
+    Drawer {
+        open: CustomersState.collect-open;
+        title: "Collect payment";
+        subtitle: CustomersState.c-balance;
+        close => { CustomersState.action("collect-close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Field {
+                label: "Amount (₹)";
+                error: CustomersState.c-error;
+                amount-field := TextField { text <=> CustomersState.c-amount; label: "Amount in rupees"; large: true; align-end: true; has-error: CustomersState.c-error != ""; accepted => { CustomersState.action("collect-save", ""); } }
+            }
+            Field {
+                label: "Paid by";
+                Select { label: "Payment mode"; options: ["Cash", "UPI", "Card"]; value: CustomersState.c-mode; selected(v) => { CustomersState.c-mode = v; } }
+            }
+            if CustomersState.c-mode != "Cash": Field {
+                label: CustomersState.c-mode == "UPI" ? "UPI reference" : "Card slip number";
+                help: "Optional. It helps to find the payment later.";
+                TextField { text <=> CustomersState.c-reference; label: "Payment reference"; accepted => { CustomersState.action("collect-save", ""); } }
+            }
+            Field {
+                label: "Note";
+                TextField { text <=> CustomersState.c-note; label: "Note"; placeholder: "Optional"; accepted => { CustomersState.action("collect-save", ""); } }
+            }
+            Muted { text: "A receipt prints after the save."; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: end;
+            Btn { text: "Cancel"; kind: "ghost"; clicked => { CustomersState.action("collect-close", ""); } }
+            Btn { text: CustomersState.c-busy ? "Saving…" : "Save payment"; icon: "check"; kind: "primary"; enabled: !CustomersState.c-busy; clicked => { CustomersState.action("collect-save", ""); } }
+        }
+    }
+}

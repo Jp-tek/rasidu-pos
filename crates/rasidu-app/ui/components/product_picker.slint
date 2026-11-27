@@ -1,0 +1,115 @@
+// Product and supplier pickers on the ComboBox. Owner: agent U2. Other screens can import them.
+//
+// Use: `ProductPicker { picked(id, name) => { ... } }`. The Rust side (`src/screens/u2_kit.rs`, `init_pickers`)
+// answers the search: name, SKU or barcode; the list shows the location, the stock and the price.
+// In Rust, `u2_kit::picked_product(id)` gives the full `Product` of the selected row.
+// One list is shared: only one picker is open at a time.
+// Put the picker in a parent that does not clip, and give the row of the picker a higher `z` than the content below it.
+import { Theme } from "../theme.slint";
+import { ComboBox, ComboItem } from "form.slint";
+import { Modal } from "overlays.slint";
+import { Btn, Muted } from "base.slint";
+
+export global ProductPick {
+    in property <[ComboItem]> items;
+    in property <bool> loading;
+    callback search(string);
+}
+
+export global SupplierPick {
+    in property <[ComboItem]> items;
+    in property <bool> loading;
+    callback search(string);
+}
+
+export component ProductPicker inherits Rectangle {
+    in property <string> placeholder: "Scan or search a product";
+    in property <string> label: "Product";
+    in property <bool> enabled: true;
+    // true = the field keeps the name of the selected product. false = the field becomes empty for the next scan.
+    in property <bool> keep-text: false;
+    in-out property <string> text <=> box.text;
+    // (product id, product name)
+    callback picked(string, string);
+    public function focus-input() { box.focus-input(); }
+    height: Theme.size-lg;
+    min-width: 200px;
+    horizontal-stretch: 1;
+    box := ComboBox {
+        icon: "scan-barcode";
+        placeholder: root.placeholder;
+        label: root.label;
+        enabled: root.enabled;
+        items: ProductPick.items;
+        loading: ProductPick.loading;
+        empty-text: "No product matches";
+        list-width: max(self.width, 420px);
+        search(t) => { ProductPick.search(t); }
+        selected(it) => {
+            self.text = root.keep-text ? it.title : "";
+            root.picked(it.id, it.title);
+        }
+    }
+}
+
+export component SupplierPicker inherits Rectangle {
+    in property <string> placeholder: "Search a supplier";
+    in property <string> label: "Supplier";
+    in property <bool> enabled: true;
+    in-out property <string> text <=> box.text;
+    // (supplier id, supplier name)
+    callback picked(string, string);
+    public function focus-input() { box.focus-input(); }
+    height: Theme.size-lg;
+    min-width: 200px;
+    horizontal-stretch: 1;
+    box := ComboBox {
+        icon: "building";
+        placeholder: root.placeholder;
+        label: root.label;
+        enabled: root.enabled;
+        items: SupplierPick.items;
+        loading: SupplierPick.loading;
+        empty-text: "No supplier matches";
+        list-width: max(self.width, 320px);
+        search(t) => { SupplierPick.search(t); }
+        selected(it) => {
+            self.text = it.title;
+            root.picked(it.id, it.title);
+        }
+    }
+}
+
+// Product picker as a dialog. Put it as the last child of the screen root: `if State.pick-open: ProductPickerDialog { ... }`.
+// Escape or Cancel sends `close`.
+export component ProductPickerDialog inherits Modal {
+    in property <string> hint: "Type a name, a SKU or a barcode. Use the arrow keys and Enter.";
+    callback picked(string, string);
+    callback close();
+    card-width: 520px;
+    title: "Select a product";
+    FocusScope {
+        focus-on-click: false;
+        height: 390px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close(); return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            p := ProductPicker {
+                keep-text: true;
+                init => { self.focus-input(); }
+                picked(id, name) => { root.picked(id, name); }
+            }
+            Muted { text: root.hint; wrap: word-wrap; }
+        }
+        HorizontalLayout {
+            y: parent.height - self.height;
+            height: Theme.size-lg;
+            alignment: end;
+            Btn { text: "Cancel"; key-hint: "Esc"; clicked => { root.close(); } }
+        }
+    }
+}

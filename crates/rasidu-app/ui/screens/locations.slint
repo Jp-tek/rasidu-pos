@@ -1,0 +1,935 @@
+// Store locations screen: Designer, Scan assign, Import, Unmapped.
+// The controller is `src/screens/locations.rs`.
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, IconBtn, Surface, Heading, Muted, Label, Tag, Badge, KeyChip } from "../components/base.slint";
+import { TextField, Select, Switch } from "../components/inputs.slint";
+import { Tabs, TabItem } from "../components/nav.slint";
+import { ComboBox, ComboItem, Stepper } from "../components/form.slint";
+import { EmptyState, Banner, Skeleton } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { Modal } from "../components/overlays.slint";
+import { CabinetView, CabUnit, CabBin, LocationBadge } from "../components/cabinet.slint";
+export { CabUnit, CabBin }
+
+export struct LocUnitRow { id: string, name: string, short: string, info: string, locked: bool }
+export struct LocProduct { id: string, name: string, sub: string, primary: bool }
+// tone: 0 note, 2 error, 3 done.
+export struct LocLog { text: string, sub: string, tone: int, undo: bool }
+export struct LocNote { head: string, text: string, tone: int }
+
+export global LocationsState {
+    in property <bool> loading: true;
+    in property <bool> can-manage;
+    in property <string> tab: "designer";
+    in property <[TabItem]> tabs;
+    // Designer
+    in property <[LocUnitRow]> units;
+    in property <int> unit-index: -1;
+    in property <CabUnit> unit;
+    in-out property <int> cursor;
+    in property <string> unit-facts;
+    in property <int> selected-count;
+    in property <bool> can-merge;
+    in property <bool> can-split;
+    in property <bool> can-disable;
+    in property <string> disable-label: "Disable";
+    in property <string> rack-hint;
+    // Bin inspector
+    in property <string> bin-id;
+    in-out property <string> bin-code;
+    in-out property <string> bin-label;
+    in property <string> bin-scan;
+    in property <string> bin-error;
+    in property <[LocProduct]> bin-products;
+    in property <[ComboItem]> product-items;
+    in property <bool> product-loading;
+    // "" | "unit" | "rack" | "picker"
+    in property <string> dialog;
+    // Unit dialog. An empty `form-id` = a new unit.
+    in property <string> form-id;
+    in-out property <string> form-name;
+    in-out property <string> form-short;
+    in property <string> form-short-auto;
+    in property <string> form-kind: "Cabinet";
+    in property <string> form-pattern: "Row by row";
+    in property <int> form-rows: 4;
+    in property <int> form-cols: 5;
+    in property <bool> form-locked;
+    in property <CabUnit> form-preview;
+    in property <string> form-error;
+    in property <bool> busy;
+    // Rack text dialog
+    in property <string> rack-summary;
+    in property <[LocNote]> rack-plan;
+    in property <[LocNote]> rack-skipped;
+    in property <bool> rack-can-apply;
+    // Scan assign
+    in-out property <string> scan-input;
+    in property <string> scan-bin;
+    in property <string> scan-bin-label;
+    in property <CabUnit> scan-unit;
+    in property <string> scan-mode: "Primary";
+    in property <[LocLog]> scan-log;
+    // Import
+    in-out property <string> import-path;
+    in property <string> import-summary;
+    in property <int> import-tone: 1;
+    in property <[LocNote]> import-errors;
+    // Unmapped
+    in-out property <string> unmapped-query;
+    in property <TableSpec> unmapped-spec;
+    in property <[TableRow]> unmapped-rows;
+    in property <string> unmapped-count;
+    in property <int> unmapped-page;
+    in property <int> unmapped-page-count;
+    in property <bool> unmapped-loading;
+    // Bin picker dialog
+    in property <string> picker-product;
+    in property <[TabItem]> picker-tabs;
+    in property <string> picker-unit-id;
+    in property <CabUnit> picker-unit;
+    in-out property <int> picker-cursor;
+
+    callback tab-selected(string);
+    callback unit-selected(int);
+    // (index, -1 up or 1 down)
+    callback unit-move(int, int);
+    callback add-unit();
+    callback edit-unit();
+    callback delete-unit();
+    // (change of rows, change of columns)
+    callback resize(int, int);
+    callback bin-activated(int, bool);
+    callback merge();
+    callback split();
+    callback toggle-disabled();
+    callback save-bin();
+    // "selection" | "unit" | "all"
+    callback print-labels(string);
+    callback product-search(string);
+    callback product-picked(string);
+    callback product-remove(string);
+    callback product-primary(string);
+    // ("kind" | "pattern" | "rows" | "cols" | "locked" | "name", value)
+    callback form-changed(string, string);
+    callback form-submit();
+    callback dialog-close();
+    callback rack-preview();
+    callback rack-apply();
+    callback scan-accepted(string);
+    callback scan-undo(int);
+    callback scan-mode-changed(string);
+    callback scan-clear();
+    callback import-run(bool);
+    callback unmapped-search(string);
+    callback unmapped-page-changed(int);
+    callback unmapped-assign(string);
+    callback picker-tab(string);
+    callback picker-bin(int);
+}
+
+// Number with minus and plus buttons.
+component NumStep inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> value;
+    in property <int> minimum: 1;
+    in property <int> maximum: 30;
+    in property <bool> enabled: true;
+    callback step(int);
+    spacing: Theme.s1;
+    alignment: start;
+    accessible-role: AccessibleRole.spinbox;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    Muted { text: root.label; font-size: Theme.font-base; }
+    Rectangle { width: Theme.s1; }
+    VerticalLayout {
+        alignment: center;
+        IconBtn { icon: "minus"; label: "Fewer " + root.label.to-lowercase(); size: Theme.size-sm; enabled: root.enabled && root.value > root.minimum; clicked => { root.step(-1); } }
+    }
+    Text {
+        width: 26px;
+        text: root.value;
+        color: Theme.text-primary;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        IconBtn { icon: "plus"; label: "More " + root.label.to-lowercase(); size: Theme.size-sm; enabled: root.enabled && root.value < root.maximum; clicked => { root.step(1); } }
+    }
+}
+
+component PaneTitle inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-sm;
+    font-weight: Theme.weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Left pane: the units in walking order.
+component UnitList inherits Surface {
+    in property <bool> can-manage;
+    private property <int> count: LocationsState.units.length;
+    public function focus-list() { fs.focus(); }
+    clip: true;
+    accessible-role: AccessibleRole.list;
+    accessible-label: "Units in walking order";
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.UpArrow && e.modifiers.alt) { LocationsState.unit-move(LocationsState.unit-index, -1); return accept; }
+            if (e.text == Key.DownArrow && e.modifiers.alt) { LocationsState.unit-move(LocationsState.unit-index, 1); return accept; }
+            if (e.text == Key.UpArrow) { LocationsState.unit-selected(max(0, LocationsState.unit-index - 1)); return accept; }
+            if (e.text == Key.DownArrow) { LocationsState.unit-selected(min(root.count - 1, LocationsState.unit-index + 1)); return accept; }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.size-lg;
+            padding-left: Theme.s3;
+            padding-right: Theme.s3;
+            PaneTitle { text: "WALKING ORDER"; horizontal-stretch: 1; }
+            Muted { text: root.count == 1 ? "1 unit" : root.count + " units"; horizontal-alignment: right; }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        ListView {
+            vertical-stretch: 1;
+            for u[i] in LocationsState.units: urow := Rectangle {
+                private property <bool> current: i == LocationsState.unit-index;
+                height: Theme.row-height + 8px;
+                background: self.current ? Theme.accent-muted : uta.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: "Stop " + (i + 1) + ", " + u.name + ", " + u.info + (u.locked ? ", locked" : "");
+                accessible-item-selected: self.current;
+                accessible-action-default => { LocationsState.unit-selected(i); }
+                uta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { fs.focus(); LocationsState.unit-selected(i); }
+                }
+                if urow.current: Rectangle { x: 0; width: 3px; background: Theme.accent; }
+                if urow.current && fs.has-focus: Rectangle {
+                    x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px;
+                    border-radius: Theme.radius-inner;
+                    border-width: Theme.focus-width;
+                    border-color: Theme.accent;
+                }
+                HorizontalLayout {
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s1;
+                    spacing: Theme.s2;
+                    Text {
+                        width: 16px;
+                        text: i + 1;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: Theme.s1;
+                            Text { text: u.name; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; vertical-alignment: center; }
+                            if u.locked: VerticalLayout { alignment: center; Icon { name: "lock"; size: 12px; colour: Theme.text-warning; } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Muted { text: u.info; }
+                    }
+                    if urow.current && root.can-manage: VerticalLayout {
+                        alignment: center;
+                        IconBtn { icon: "arrow-up"; label: "Move up (Alt+Up)"; size: Theme.size-sm; tip-side: "left"; enabled: i > 0; clicked => { LocationsState.unit-move(i, -1); } }
+                    }
+                    if urow.current && root.can-manage: VerticalLayout {
+                        alignment: center;
+                        IconBtn { icon: "arrow-down"; label: "Move down (Alt+Down)"; size: Theme.size-sm; tip-side: "left"; enabled: i < root.count - 1; clicked => { LocationsState.unit-move(i, 1); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Right pane: the selected bin and its products.
+component BinInspector inherits Surface {
+    in property <bool> can-manage;
+    public function focus-code() { code.focus-input(); code.select-all(); }
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.size-lg;
+            padding-left: Theme.s3;
+            padding-right: Theme.s3;
+            spacing: Theme.s2;
+            PaneTitle { text: LocationsState.bin-id != "" ? "BIN " + LocationsState.unit.short + " · " + LocationsState.bin-code : LocationsState.selected-count > 1 ? LocationsState.selected-count + " BINS SELECTED" : "BIN"; horizontal-stretch: 1; }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                visible: LocationsState.bin-id == "";
+                alignment: center;
+                padding: Theme.s4;
+                spacing: Theme.s2;
+                HorizontalLayout { alignment: center; Icon { name: "package-open"; size: 22px; } }
+                Text {
+                    text: LocationsState.selected-count > 1 ? "Merge the bins to make one large bin, or select one bin to see its products." : "Select a bin to see and change its products.";
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            // The fields always exist, so that `focus-code` can reach them.
+            VerticalLayout {
+            visible: LocationsState.bin-id != "";
+            padding: Theme.s3;
+            spacing: Theme.s2;
+            HorizontalLayout {
+                spacing: Theme.s2;
+                VerticalLayout {
+                    width: 76px;
+                    spacing: 2px;
+                    Muted { text: "Code"; }
+                    code := TextField {
+                        label: "Bin code";
+                        text <=> LocationsState.bin-code;
+                        enabled: root.can-manage;
+                        has-error: LocationsState.bin-error != "";
+                        accepted => { LocationsState.save-bin(); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Muted { text: "Label"; }
+                    TextField {
+                        label: "Bin label";
+                        placeholder: "Example: Antibiotics";
+                        text <=> LocationsState.bin-label;
+                        enabled: root.can-manage;
+                        accepted => { LocationsState.save-bin(); }
+                    }
+                }
+            }
+            if LocationsState.bin-error != "": Text { text: LocationsState.bin-error; color: Theme.text-error; font-size: Theme.font-sm; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Muted { text: "Label code " + LocationsState.bin-scan; horizontal-stretch: 1; }
+                if root.can-manage: Btn { text: "Save"; small: true; clicked => { LocationsState.save-bin(); } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                height: Theme.size-sm;
+                spacing: Theme.s2;
+                PaneTitle { text: "PRODUCTS"; }
+                Badge { text: LocationsState.bin-products.length; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.can-manage: ComboBox {
+                z: 10;
+                label: "Add a product to this bin";
+                placeholder: "Add a product";
+                items: LocationsState.product-items;
+                loading: LocationsState.product-loading;
+                search(t) => { LocationsState.product-search(t); }
+                selected(it) => { self.text = ""; LocationsState.product-picked(it.id); }
+            }
+            if LocationsState.bin-products.length == 0: Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    width: parent.width;
+                    text: "No product is in this bin. Search above, or use Scan assign.";
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            if LocationsState.bin-products.length > 0: ListView {
+                vertical-stretch: 1;
+                for p in LocationsState.bin-products: Rectangle {
+                    height: Theme.row-height + 6px;
+                    HorizontalLayout {
+                        spacing: Theme.s1;
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                icon: "star";
+                                active: p.primary;
+                                label: p.primary ? "Main bin of this product" : "Make this the main bin";
+                                size: Theme.size-sm;
+                                tip-side: "right";
+                                enabled: root.can-manage;
+                                clicked => { if (!p.primary) { LocationsState.product-primary(p.id); } }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: p.name; color: Theme.text-primary; overflow: elide; }
+                            Muted { text: p.sub; }
+                        }
+                        if root.can-manage: VerticalLayout {
+                            alignment: center;
+                            IconBtn { icon: "x"; label: "Remove from this bin"; size: Theme.size-sm; tip-side: "left"; clicked => { LocationsState.product-remove(p.id); } }
+                        }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+            }
+            }
+        }
+    }
+}
+
+component NoteList inherits ListView {
+    in property <[LocNote]> notes;
+    for n in root.notes: Rectangle {
+        height: Theme.row-height;
+        HorizontalLayout {
+            padding-left: Theme.s3;
+            padding-right: Theme.s3;
+            spacing: Theme.s3;
+            Text { width: 132px; text: n.head; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; overflow: elide; }
+            Text { text: n.text; color: n.tone == 2 ? Theme.text-error : n.tone == 3 ? Theme.text-success : Theme.text-secondary; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    }
+}
+
+component UnitDialog inherits Modal {
+    title: LocationsState.form-id == "" ? "Add a unit" : "Edit the unit";
+    note: LocationsState.form-id == "" ? "A unit is a cabinet, a shelf, a fridge or a counter. Each cell is one bin." : "";
+    card-width: 780px;
+    FocusScope {
+        focus-on-click: false;
+        height: lay.preferred-height;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { LocationsState.dialog-close(); return accept; }
+            return reject;
+        }
+        lay := HorizontalLayout {
+            spacing: Theme.s5;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.s2;
+                alignment: start;
+                Muted { text: "Name"; }
+                TextField {
+                    label: "Unit name";
+                    placeholder: "Example: Cabinet 3";
+                    text <=> LocationsState.form-name;
+                    init => { self.focus-input(); self.select-all(); }
+                    edited(t) => { LocationsState.form-changed("name", t); }
+                    accepted => { LocationsState.form-submit(); }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    VerticalLayout {
+                        width: 130px;
+                        spacing: Theme.s1;
+                        Muted { text: "Short code"; }
+                        TextField {
+                            label: "Short code";
+                            placeholder: LocationsState.form-short-auto;
+                            text <=> LocationsState.form-short;
+                            edited(t) => { LocationsState.form-changed("short", t); }
+                            accepted => { LocationsState.form-submit(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        Text { height: Theme.size-lg; text: "Shows on badges and labels. 6 characters maximum."; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; wrap: word-wrap; }
+                    }
+                }
+                Muted { text: "Kind"; }
+                Select {
+                    label: "Kind";
+                    options: ["Cabinet", "Shelf", "Fridge", "Drawers", "Counter", "Other"];
+                    value: LocationsState.form-kind;
+                    selected(v) => { LocationsState.form-changed("kind", v); }
+                }
+                if LocationsState.form-id == "": HorizontalLayout {
+                    height: Theme.size-lg + Theme.s2;
+                    spacing: Theme.s5;
+                    NumStep { label: "Rows"; value: LocationsState.form-rows; maximum: 26; step(d) => { LocationsState.form-changed("rows", d); } }
+                    NumStep { label: "Columns"; value: LocationsState.form-cols; maximum: 30; step(d) => { LocationsState.form-changed("cols", d); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Muted { text: "Pick order in the unit"; }
+                Select {
+                    label: "Pick order";
+                    options: ["Row by row", "Zigzag", "By column"];
+                    value: LocationsState.form-pattern;
+                    selected(v) => { LocationsState.form-changed("pattern", v); }
+                }
+                HorizontalLayout {
+                    height: Theme.size-lg + Theme.s1;
+                    spacing: Theme.s3;
+                    VerticalLayout { alignment: center; Switch { label: "Locked cabinet"; checked: LocationsState.form-locked; toggled(v) => { LocationsState.form-changed("locked", v ? "1" : "0"); } } }
+                    Text { text: "Locked cabinet. The badge shows a lock."; color: Theme.text-primary; vertical-alignment: center; }
+                }
+                if LocationsState.form-error != "": Text { text: LocationsState.form-error; color: Theme.text-error; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                width: 300px;
+                spacing: Theme.s2;
+                Muted { text: "Preview"; }
+                Rectangle {
+                    height: 300px;
+                    border-radius: Theme.radius-element;
+                    background: Theme.muted;
+                    clip: true;
+                    pv := ScrollView {
+                        x: Theme.s2;
+                        y: Theme.s2;
+                        width: parent.width - 2 * Theme.s2;
+                        height: parent.height - 2 * Theme.s2;
+                        content-width: self.visible-width;
+                        content-height: cab.height;
+                        cab := CabinetView {
+                            x: 0;
+                            y: 0;
+                            width: pv.visible-width;
+                            small: true;
+                            unit: LocationsState.form-preview;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Btn { text: "Cancel"; key-hint: "Esc"; clicked => { LocationsState.dialog-close(); } }
+        Btn { text: LocationsState.busy ? "Please wait…" : LocationsState.form-id == "" ? "Add unit" : "Save"; kind: "primary"; key-hint: "Enter"; enabled: !LocationsState.busy; clicked => { LocationsState.form-submit(); } }
+    }
+}
+
+component RackDialog inherits Modal {
+    title: "Create units from rack text";
+    note: "The old rack text of each product becomes a unit and a bin. Example: \"A3\" becomes Rack A, bin A3. Nothing changes until you press Create.";
+    card-width: 640px;
+    FocusScope {
+        focus-on-click: false;
+        height: lay.preferred-height;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { LocationsState.dialog-close(); return accept; }
+            return reject;
+        }
+        lay := VerticalLayout {
+            spacing: Theme.s2;
+            Banner { tone: LocationsState.rack-can-apply ? 1 : 4; text: LocationsState.rack-summary; }
+            if LocationsState.rack-plan.length > 0: Muted { text: "Units"; }
+            if LocationsState.rack-plan.length > 0: Rectangle {
+                height: min(LocationsState.rack-plan.length, 5) * Theme.row-height + 2px;
+                border-radius: Theme.radius-element;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                clip: true;
+                NoteList { notes: LocationsState.rack-plan; }
+            }
+            if LocationsState.rack-skipped.length > 0: Muted { text: "Rack text that the app cannot read. These products stay unmapped."; }
+            if LocationsState.rack-skipped.length > 0: Rectangle {
+                height: min(LocationsState.rack-skipped.length, 4) * Theme.row-height + 2px;
+                border-radius: Theme.radius-element;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                clip: true;
+                NoteList { notes: LocationsState.rack-skipped; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Btn { text: "Cancel"; key-hint: "Esc"; clicked => { LocationsState.dialog-close(); } }
+        Btn { text: LocationsState.busy ? "Please wait…" : "Create units"; kind: "primary"; enabled: LocationsState.rack-can-apply && !LocationsState.busy; clicked => { LocationsState.rack-apply(); } }
+    }
+}
+
+component BinPickerDialog inherits Modal {
+    title: "Select a bin";
+    note: LocationsState.picker-product;
+    card-width: 720px;
+    FocusScope {
+        focus-on-click: false;
+        height: lay.preferred-height;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { LocationsState.dialog-close(); return accept; }
+            return reject;
+        }
+        lay := VerticalLayout {
+            spacing: Theme.s3;
+            Tabs {
+                tabs: LocationsState.picker-tabs;
+                current: LocationsState.picker-unit-id;
+                selected(id) => { LocationsState.picker-tab(id); }
+            }
+            Rectangle {
+                height: 330px;
+                clip: true;
+                ps := ScrollView {
+                    content-width: self.visible-width;
+                    content-height: pc.height + 8px;
+                    pc := CabinetView {
+                        x: 3px;
+                        y: 3px;
+                        width: ps.visible-width - 6px;
+                        mode: "select";
+                        show-title: false;
+                        unit: LocationsState.picker-unit;
+                        cursor <=> LocationsState.picker-cursor;
+                        init => { self.focus-grid(); }
+                        bin-activated(i, extend) => { LocationsState.picker-bin(i); }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s3;
+        Muted { text: "Arrow keys move. Enter selects the bin."; horizontal-stretch: 1; }
+        Btn { text: "Cancel"; key-hint: "Esc"; clicked => { LocationsState.dialog-close(); } }
+    }
+}
+
+export component LocationsScreen inherits Rectangle {
+    private property <bool> manage: LocationsState.can-manage;
+    private property <length> side-left: Theme.compact ? 184px : 208px;
+    private property <length> side-right: Theme.compact ? 236px : 272px;
+
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+
+        HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Heading { text: "Store locations"; }
+                Muted { text: "Where each product is in the shop. The walking order sets the pick route in the checkout."; }
+            }
+            if LocationsState.tab == "designer" && LocationsState.units.length > 0: VerticalLayout {
+                alignment: center;
+                Btn { text: "Print bin labels"; icon: "printer"; clicked => { LocationsState.print-labels(LocationsState.selected-count > 0 ? "selection" : "unit"); } }
+            }
+            if root.manage && LocationsState.tab == "designer": VerticalLayout {
+                alignment: center;
+                Btn { text: "Add unit"; icon: "plus"; kind: "primary"; clicked => { LocationsState.add-unit(); } }
+            }
+        }
+
+        Tabs {
+            tabs: LocationsState.tabs;
+            current: LocationsState.tab;
+            selected(id) => { LocationsState.tab-selected(id); }
+        }
+
+        // ---------- Designer ----------
+        if LocationsState.tab == "designer" && LocationsState.loading: Surface {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: Theme.s5;
+                spacing: Theme.s3;
+                alignment: start;
+                Skeleton { width: 180px; }
+                Skeleton { height: 160px; }
+            }
+        }
+        if LocationsState.tab == "designer" && !LocationsState.loading && LocationsState.units.length == 0: Surface {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                EmptyState {
+                    height: 210px;
+                    icon: "map-pin";
+                    title: "No units yet";
+                    text: root.manage ? "Add the first cabinet or shelf. Then put the products in its bins. " + LocationsState.rack-hint : "A manager can add cabinets and shelves here.";
+                    action: root.manage ? "Add unit" : "";
+                    action-icon: "plus";
+                    action-clicked => { LocationsState.add-unit(); }
+                }
+                if root.manage: HorizontalLayout {
+                    alignment: center;
+                    Btn { text: "Create from rack text"; icon: "file-text"; clicked => { LocationsState.rack-preview(); } }
+                }
+            }
+        }
+        if LocationsState.tab == "designer" && !LocationsState.loading && LocationsState.units.length > 0: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            UnitList { width: root.side-left; can-manage: root.manage; }
+            Surface {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: Theme.s2;
+                                Text { text: LocationsState.unit.name; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+                                VerticalLayout { alignment: center; Tag { text: LocationsState.unit.short; } }
+                                if LocationsState.unit.locked: VerticalLayout { alignment: center; Tag { text: "Locked"; icon: "lock"; tone: 4; } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Muted { text: LocationsState.unit-facts; }
+                        }
+                        if root.manage: VerticalLayout { alignment: center; IconBtn { icon: "pencil"; label: "Edit the unit"; tip-side: "left"; clicked => { LocationsState.edit-unit(); } } }
+                        if root.manage: VerticalLayout { alignment: center; IconBtn { icon: "trash"; label: "Delete the unit"; tip-side: "left"; clicked => { LocationsState.delete-unit(); } } }
+                    }
+                    if root.manage: HorizontalLayout {
+                        height: Theme.size-md;
+                        spacing: Theme.s4;
+                        NumStep { label: "Rows"; value: LocationsState.unit.rows; maximum: 26; step(d) => { LocationsState.resize(d, 0); } }
+                        NumStep { label: "Columns"; value: LocationsState.unit.cols; maximum: 30; step(d) => { LocationsState.resize(0, d); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 80px;
+                        clip: true;
+                        ds := ScrollView {
+                            content-width: self.visible-width;
+                            content-height: dc.height + 8px;
+                            dc := CabinetView {
+                                x: 3px;
+                                y: 3px;
+                                width: ds.visible-width - 6px;
+                                mode: root.manage ? "design" : "select";
+                                show-title: false;
+                                unit: LocationsState.unit;
+                                cursor <=> LocationsState.cursor;
+                                bin-activated(i, extend) => { LocationsState.bin-activated(i, extend); }
+                                bin-opened(i) => {
+                                    LocationsState.bin-activated(i, false);
+                                    inspector.focus-code();
+                                }
+                            }
+                        }
+                    }
+                    if root.manage: HorizontalLayout {
+                        spacing: Theme.s2;
+                        Btn { text: "Merge"; small: true; enabled: LocationsState.can-merge; clicked => { LocationsState.merge(); } }
+                        Btn { text: "Split"; small: true; enabled: LocationsState.can-split; clicked => { LocationsState.split(); } }
+                        Btn { text: "Rename"; small: true; enabled: LocationsState.bin-id != ""; clicked => { inspector.focus-code(); } }
+                        Btn { text: LocationsState.disable-label; small: true; enabled: LocationsState.can-disable; clicked => { LocationsState.toggle-disabled(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Muted {
+                        text: root.manage ? "Arrow keys move. Space selects. Shift and an arrow key selects more. Enter edits the bin." : "Arrow keys move. Space shows the products of the bin.";
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            inspector := BinInspector { width: root.side-right; can-manage: root.manage; }
+        }
+
+        // ---------- Scan assign ----------
+        if LocationsState.tab == "scan": HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            Surface {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s3;
+                    Stepper { steps: ["Scan a bin label", "Scan the products", "Scan the next bin"]; current: LocationsState.scan-bin == "" ? 0 : 1; }
+                    TextField {
+                        large: true;
+                        icon: "scan-barcode";
+                        label: "Bin label or product barcode";
+                        placeholder: LocationsState.scan-bin == "" ? "Scan a bin label. You can also type a label code such as LOC:Cab 1:B2." : "Scan a product, or scan the next bin label";
+                        text <=> LocationsState.scan-input;
+                        enabled: root.manage;
+                        init => { self.focus-input(); }
+                        accepted(t) => { LocationsState.scan-accepted(t); }
+                    }
+                    HorizontalLayout {
+                        height: Theme.size-sm;
+                        PaneTitle { text: "DONE IN THIS SESSION"; horizontal-stretch: 1; }
+                    }
+                    if LocationsState.scan-log.length == 0: Rectangle {
+                        vertical-stretch: 1;
+                        EmptyState {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            icon: "scan-barcode";
+                            title: root.manage ? "Walk to a cabinet and scan" : "You cannot change locations";
+                            text: root.manage ? "Scan the label of a bin, then scan each product that is in it. Print the bin labels in the Designer tab." : "A manager can assign products to bins.";
+                        }
+                    }
+                    if LocationsState.scan-log.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for l[i] in LocationsState.scan-log: Rectangle {
+                            height: Theme.row-height + 6px;
+                            HorizontalLayout {
+                                spacing: Theme.s2;
+                                padding-right: Theme.s1;
+                                VerticalLayout { alignment: center; Icon { name: l.tone == 2 ? "circle-x" : l.tone == 3 ? "circle-check" : "info"; size: 16px; colour: l.tone == 2 ? Theme.error : l.tone == 3 ? Theme.success : Theme.icon-secondary; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: l.text; color: l.tone == 2 ? Theme.text-error : Theme.text-primary; overflow: elide; }
+                                    if l.sub != "": Muted { text: l.sub; }
+                                }
+                                if l.undo: VerticalLayout { alignment: center; Btn { text: "Undo"; icon: "undo-2"; small: true; kind: "ghost"; clicked => { LocationsState.scan-undo(i); } } }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                        }
+                    }
+                }
+            }
+            Surface {
+                width: Theme.compact ? 264px : 300px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    alignment: start;
+                    PaneTitle { text: "CURRENT BIN"; height: Theme.size-sm; }
+                    if LocationsState.scan-bin == "": Text { text: "No bin yet. Scan a bin label first."; color: Theme.text-secondary; wrap: word-wrap; }
+                    if LocationsState.scan-bin != "": Text { text: LocationsState.scan-bin; color: Theme.text-primary; font-size: Theme.font-xl; font-weight: Theme.weight-semibold; overflow: elide; }
+                    if LocationsState.scan-bin != "" && LocationsState.scan-bin-label != "": Muted { text: LocationsState.scan-bin-label; font-size: Theme.font-base; }
+                    if LocationsState.scan-bin != "": CabinetView { small: true; unit: LocationsState.scan-unit; }
+                    if LocationsState.scan-bin != "": HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Stop this bin"; small: true; kind: "ghost"; clicked => { LocationsState.scan-clear(); } }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Muted { text: "New products go in as"; }
+                    Select {
+                        label: "New products go in as";
+                        options: ["Primary", "Overflow"];
+                        value: LocationsState.scan-mode;
+                        selected(v) => { LocationsState.scan-mode-changed(v); }
+                    }
+                    Text {
+                        text: LocationsState.scan-mode == "Primary" ? "This bin becomes the main bin of the product. An old bin stays as an extra bin." : "This bin is an extra bin. The main bin of the product does not change.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // ---------- Import ----------
+        if LocationsState.tab == "import": HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            Surface {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    Text { text: "Import from a CSV file"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+                    Text {
+                        text: "The first row has the column names: sku (or barcode), unit, bin, primary. The unit is the name or the short code. Example row: PARA500, Cab 1, B3, yes";
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        TextField {
+                            icon: "file-up";
+                            label: "Path of the CSV file";
+                            placeholder: "Full path of the CSV file. Example: C:\\Rasidu\\locations.csv";
+                            text <=> LocationsState.import-path;
+                            enabled: root.manage;
+                            init => { self.focus-input(); }
+                            accepted => { LocationsState.import-run(true); }
+                        }
+                        Btn { text: "Check file"; enabled: root.manage && !LocationsState.busy; clicked => { LocationsState.import-run(true); } }
+                        Btn { text: LocationsState.busy ? "Please wait…" : "Import"; kind: "primary"; icon: "upload"; enabled: root.manage && !LocationsState.busy; clicked => { LocationsState.import-run(false); } }
+                    }
+                    if LocationsState.import-summary != "": Banner { tone: LocationsState.import-tone; text: LocationsState.import-summary; }
+                    if LocationsState.import-errors.length > 0: Muted { text: "Rows with a problem"; }
+                    if LocationsState.import-errors.length > 0: Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: Theme.radius-element;
+                        border-width: Theme.border-width;
+                        border-color: Theme.border;
+                        clip: true;
+                        NoteList { notes: LocationsState.import-errors; }
+                    }
+                    if LocationsState.import-errors.length == 0: Rectangle { vertical-stretch: 1; }
+                }
+            }
+            Surface {
+                width: Theme.compact ? 264px : 300px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    alignment: start;
+                    Text { text: "Create units from rack text"; color: Theme.text-primary; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                    Text {
+                        text: "Use the old rack text of the products (\"A3\", \"Rack B 12\") to make the units and to map the products. " + LocationsState.rack-hint;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Preview"; icon: "eye"; enabled: root.manage; clicked => { LocationsState.rack-preview(); } }
+                    }
+                }
+            }
+        }
+
+        // ---------- Unmapped ----------
+        if LocationsState.tab == "unmapped": VerticalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            HorizontalLayout {
+                spacing: Theme.s3;
+                TextField {
+                    max-width: 420px;
+                    icon: "search";
+                    label: "Search products without a location";
+                    placeholder: "Search by name, SKU or barcode";
+                    text <=> LocationsState.unmapped-query;
+                    init => { self.focus-input(); }
+                    edited(t) => { LocationsState.unmapped-search(t); }
+                    accepted => { ut.focus-table(); }
+                }
+                Muted { text: "Products with no bin in this store. Press Enter on a row to assign a bin."; horizontal-stretch: 1; }
+            }
+            ut := Table {
+                vertical-stretch: 1;
+                label: "Products without a location";
+                spec: LocationsState.unmapped-spec;
+                rows: LocationsState.unmapped-rows;
+                loading: LocationsState.unmapped-loading;
+                empty-icon: "circle-check";
+                empty-title: LocationsState.unmapped-query == "" ? "All products have a location" : "No product matches";
+                empty-text: LocationsState.unmapped-query == "" ? "Each active product is in a bin." : "Change the search text.";
+                count-text: LocationsState.unmapped-count;
+                page: LocationsState.unmapped-page;
+                page-count: LocationsState.unmapped-page-count;
+                row-actions: root.manage ? [{ id: "assign", label: "Assign a bin", icon: "map-pin" }] : [];
+                row-activated(i) => { if (root.manage) { LocationsState.unmapped-assign(LocationsState.unmapped-rows[i].id); } }
+                row-action(a, id) => { LocationsState.unmapped-assign(id); }
+                page-changed(p) => { LocationsState.unmapped-page-changed(p); }
+            }
+        }
+    }
+
+    if LocationsState.dialog == "unit": UnitDialog { }
+    if LocationsState.dialog == "rack": RackDialog { }
+    if LocationsState.dialog == "picker": BinPickerDialog { }
+}

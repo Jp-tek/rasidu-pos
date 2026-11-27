@@ -1,0 +1,244 @@
+// Customer display: a second window that faces the customer. It mirrors the bill in large type.
+// It shows no location badges. Keys: F11 changes between a window and the full screen.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export struct DisplayLine { name: string, detail: string, total: string }
+
+export component CustomerDisplay inherits Window {
+    in property <string> store-name;
+    in property <[DisplayLine]> lines;
+    in property <string> item-count;
+    in property <string> total: "0.00";
+    in property <string> savings;
+    in property <[string]> offers;
+    in property <string> customer-name;
+    in property <image> qr;
+    in property <bool> has-qr;
+    in property <string> qr-amount;
+    // After a sale: bill number, total and change. An empty number hides the message.
+    in property <string> thanks-bill;
+    in property <string> thanks-total;
+    in property <string> thanks-change;
+    callback toggle-fullscreen();
+
+    private property <length> row-h: 64px;
+    private property <int> count: root.lines.length;
+    private property <length> side-w: max(320px, min(440px, root.width * 0.36));
+
+    title: "Rasidu: customer display";
+    preferred-width: 1024px;
+    preferred-height: 640px;
+    min-width: 640px;
+    min-height: 420px;
+    background: Theme.body;
+    default-font-size: 18px;
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.F11) { root.toggle-fullscreen(); return accept; }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 72px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                spacing: 16px;
+                VerticalLayout { alignment: center; Icon { name: "store"; size: 28px; colour: Theme.text-accent; } }
+                Text {
+                    text: root.store-name;
+                    color: Theme.text-primary;
+                    font-size: 28px;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    accessible-role: AccessibleRole.text;
+                }
+                if root.customer-name != "": Text {
+                    text: root.customer-name;
+                    color: Theme.text-secondary;
+                    font-size: 22px;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        }
+
+        // Idle and thank-you states
+        if root.count == 0: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                x: 0;
+                width: parent.width;
+                alignment: center;
+                spacing: 12px;
+                HorizontalLayout { alignment: center; Icon { name: root.thanks-bill != "" ? "circle-check" : "shopping-cart"; size: 64px; colour: root.thanks-bill != "" ? Theme.success : Theme.icon-secondary; } }
+                Text {
+                    text: root.thanks-bill != "" ? "Thank you" : "Welcome";
+                    color: Theme.text-primary;
+                    font-size: 56px;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                }
+                if root.thanks-bill != "": Text {
+                    text: "Bill " + root.thanks-bill + "  ·  Total ₹" + root.thanks-total;
+                    color: Theme.text-secondary;
+                    font-size: 26px;
+                    horizontal-alignment: center;
+                }
+                if root.thanks-bill != "" && root.thanks-change != "": Text {
+                    text: "Your change  ₹" + root.thanks-change;
+                    color: Theme.text-success;
+                    font-size: 34px;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                }
+                if root.thanks-bill == "": Text {
+                    text: "Your items show here.";
+                    color: Theme.text-secondary;
+                    font-size: 24px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Bill
+        if root.count > 0: HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 24px;
+            spacing: 24px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-container;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                background: Theme.card;
+                clip: true;
+                accessible-role: AccessibleRole.list;
+                accessible-label: "Items of the bill";
+                // The newest line is always in view.
+                Flickable {
+                    interactive: false;
+                    content-width: self.width;
+                    content-height: root.count * root.row-h;
+                    content-y: min(0px, self.height - root.count * root.row-h);
+                    for l[i] in root.lines: Rectangle {
+                        y: i * root.row-h;
+                        height: root.row-h;
+                        background: i == root.count - 1 ? Theme.accent-muted : transparent;
+                        accessible-role: AccessibleRole.list-item;
+                        accessible-label: l.name + ", " + l.detail + ", " + l.total;
+                        HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: l.name; color: Theme.text-primary; font-size: 24px; font-weight: Theme.weight-medium; overflow: elide; }
+                                Text { text: l.detail; color: Theme.text-secondary; font-size: 17px; overflow: elide; }
+                            }
+                            Text {
+                                text: l.total;
+                                color: Theme.text-primary;
+                                font-size: 26px;
+                                font-weight: Theme.weight-semibold;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: root.side-w;
+                spacing: 16px;
+                Rectangle {
+                    border-radius: Theme.radius-container;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
+                    background: Theme.card;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Total " + root.total + " rupees, " + root.item-count;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 6px;
+                        alignment: start;
+                        Text { text: "TOTAL"; color: Theme.text-secondary; font-size: 18px; font-weight: Theme.weight-semibold; }
+                        Text {
+                            text: "₹" + root.total;
+                            color: Theme.text-primary;
+                            font-size: root.total.character-count > 9 ? 52px : 68px;
+                            font-weight: Theme.weight-bold;
+                            horizontal-alignment: right;
+                        }
+                        Text { text: root.item-count; color: Theme.text-secondary; font-size: 20px; horizontal-alignment: right; }
+                        if root.savings != "": Rectangle {
+                            height: 48px;
+                            border-radius: Theme.radius-element;
+                            background: Theme.success-muted;
+                            Text {
+                                text: "You save ₹" + root.savings;
+                                color: Theme.text-success;
+                                font-size: 22px;
+                                font-weight: Theme.weight-semibold;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        for o in root.offers: Text {
+                            text: o;
+                            color: Theme.text-success;
+                            font-size: 17px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if root.has-qr: Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: Theme.radius-container;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
+                    background: Theme.card;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "UPI QR code. Scan to pay " + root.qr-amount + " rupees";
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: min(240px, root.side-w - 64px);
+                                height: self.width;
+                                border-radius: Theme.radius-element;
+                                background: Theme.qr-background;
+                                Image { source: root.qr; width: parent.width - 16px; height: parent.height - 16px; image-rendering: pixelated; }
+                            }
+                        }
+                        Text {
+                            text: "Scan with a UPI app to pay ₹" + root.qr-amount;
+                            color: Theme.text-primary;
+                            font-size: 20px;
+                            font-weight: Theme.weight-medium;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if !root.has-qr: Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

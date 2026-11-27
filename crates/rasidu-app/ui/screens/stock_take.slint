@@ -1,0 +1,383 @@
+// Stock take: sessions, fast count entry, review of the differences, and post.
+// Controller: src/screens/stock_take.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Select, Switch } from "../components/inputs.slint";
+import { Tabs, TabItem, FilterChip, MenuItem } from "../components/nav.slint";
+import { Banner } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Field, Stat, Dropdown } from "../components/page.slint";
+
+export struct TakeChoice { id: string, title: string, sub: string }
+
+export global StockTakeState {
+    // "list" | "count" | "review"
+    in-out property <string> view: "list";
+    in property <bool> can-adjust;
+    in property <bool> can-cost;
+
+    // Sessions
+    // "open" | "posted" | "cancelled" | "all"
+    in-out property <string> filter: "all";
+    in property <string> n-all;
+    in property <string> n-open;
+    in property <string> n-posted;
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> tag-texts;
+    in property <[int]> tag-tones;
+    in property <bool> loading;
+    callback refresh();
+    callback open(int);
+
+    // New session
+    in-out property <bool> creating;
+    // "All products" | "One category" | "One rack"
+    in-out property <string> scope: "All products";
+    in property <[MenuItem]> categories;
+    in property <string> category-text;
+    in-out property <string> rack;
+    in-out property <string> note;
+    in property <string> create-error;
+    in property <bool> create-busy;
+    callback category-picked(string);
+    callback create();
+
+    // Session header (count and review)
+    in property <string> title;
+    in property <string> sub;
+    in property <string> status;
+    in property <int> status-tone;
+    in property <string> s-lines;
+    in property <string> s-counted;
+    in property <string> s-variances;
+    in property <string> s-recount;
+    in property <string> s-value;
+    in property <int> s-value-tone;
+    in property <[TabItem]> tabs;
+    in-out property <string> tab;
+    in property <TableSpec> l-spec;
+    in property <[TableRow]> l-rows;
+    in property <[string]> l-tag-texts;
+    in property <[int]> l-tag-tones;
+    in property <bool> l-loading;
+    in-out property <int> l-selected: -1;
+    callback tab-changed();
+    callback back();
+    callback cancel-session();
+
+    // Count entry
+    in-out property <string> code;
+    in-out property <string> qty;
+    // true = each scan counts 1 with no quantity step.
+    in-out property <bool> quick;
+    // "Add to count" | "Set count"
+    in-out property <string> mode: "Add to count";
+    // The line that waits for a quantity. Empty = scan first.
+    in property <string> cur-title;
+    in property <string> cur-sub;
+    in property <[TakeChoice]> choices;
+    in property <string> entry-error;
+    in property <string> last-text;
+    // "code" | "qty". The view puts the focus there when `focus-seq` changes.
+    in property <string> focus-target: "code";
+    in property <int> focus-seq;
+    callback code-accepted();
+    callback qty-accepted();
+    callback choice-picked(string);
+    callback row-picked(int);
+    callback finish();
+
+    // Review
+    callback recount();
+    callback back-to-count();
+    callback post();
+}
+
+component SessionStats inherits Surface {
+    height: Theme.compact ? 54px : 62px;
+    accessible-role: groupbox;
+    accessible-label: "Progress of the stock take";
+    HorizontalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        spacing: Theme.compact ? Theme.s5 : Theme.s8;
+        VerticalLayout {
+            alignment: center;
+            Tag { text: StockTakeState.status; tone: StockTakeState.status-tone; }
+        }
+        Stat { label: "Lots in the take"; value: StockTakeState.s-lines; }
+        Stat { label: "Counted"; value: StockTakeState.s-counted; }
+        Stat { label: "With a difference"; value: StockTakeState.s-variances; }
+        Stat { label: "To recount"; value: StockTakeState.s-recount; tone: StockTakeState.s-recount == "0" ? 0 : 4; }
+        Rectangle { horizontal-stretch: 1; }
+        if StockTakeState.can-cost: Stat { label: "Difference at cost"; value: StockTakeState.s-value; tone: StockTakeState.s-value-tone; strong: true; end: true; }
+    }
+}
+
+component SessionsView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        title: "Stock take";
+        subtitle: "Count the stock, check the differences, then post them as stock changes.";
+        if StockTakeState.can-adjust && !StockTakeState.creating: VerticalLayout {
+            alignment: center;
+            Btn { text: "New stock take"; icon: "plus"; kind: "primary"; clicked => { StockTakeState.creating = true; } }
+        }
+    }
+    if StockTakeState.creating: Surface {
+        height: lay.preferred-height;
+        z: 5;
+        accessible-role: groupbox;
+        accessible-label: "New stock take";
+        lay := VerticalLayout {
+            padding: Theme.card-padding;
+            spacing: Theme.s3;
+            Text { text: "New stock take"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    label: "What to count";
+                    horizontal-stretch: 0;
+                    Select {
+                        width: Theme.compact ? 340px : 380px;
+                        label: "What to count";
+                        options: ["All products", "One category", "One rack"];
+                        value: StockTakeState.scope;
+                        selected(v) => { StockTakeState.scope = v; }
+                    }
+                }
+                if StockTakeState.scope == "One category": Field {
+                    label: "Category";
+                    Dropdown { label: "Category"; placeholder: "Select the category"; text: StockTakeState.category-text; items: StockTakeState.categories; picked(id) => { StockTakeState.category-picked(id); } }
+                }
+                if StockTakeState.scope == "One rack": Field {
+                    label: "Rack text starts with";
+                    TextField { label: "Rack text"; placeholder: "Example: A"; text <=> StockTakeState.rack; }
+                }
+                Field {
+                    label: "Note";
+                    horizontal-stretch: 2;
+                    TextField { label: "Note"; placeholder: "Optional. Example: month end"; text <=> StockTakeState.note; accepted => { StockTakeState.create(); } }
+                }
+            }
+            if StockTakeState.create-error != "": Banner { tone: 2; text: StockTakeState.create-error; }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Muted { text: "The start takes a snapshot of the stock. Sales can go on while you count."; horizontal-stretch: 1; }
+                Btn { text: "Cancel"; kind: "ghost"; clicked => { StockTakeState.creating = false; } }
+                Btn { text: StockTakeState.create-busy ? "Starting…" : "Start counting"; icon: "clipboard-check"; kind: "primary"; enabled: !StockTakeState.create-busy; clicked => { StockTakeState.create(); } }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s1-5;
+        alignment: start;
+        FilterChip { text: "All"; count: StockTakeState.n-all; checked: StockTakeState.filter == "all"; toggled => { StockTakeState.filter = "all"; StockTakeState.refresh(); } }
+        FilterChip { text: "Open"; count: StockTakeState.n-open; checked: StockTakeState.filter == "open"; toggled => { StockTakeState.filter = "open"; StockTakeState.refresh(); } }
+        FilterChip { text: "Posted"; count: StockTakeState.n-posted; checked: StockTakeState.filter == "posted"; toggled => { StockTakeState.filter = "posted"; StockTakeState.refresh(); } }
+        FilterChip { text: "Cancelled"; checked: StockTakeState.filter == "cancelled"; toggled => { StockTakeState.filter = "cancelled"; StockTakeState.refresh(); } }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Stock takes";
+        spec: StockTakeState.spec;
+        rows: StockTakeState.rows;
+        tag-column: 5;
+        tag-texts: StockTakeState.tag-texts;
+        tag-tones: StockTakeState.tag-tones;
+        loading: StockTakeState.loading;
+        empty-icon: "clipboard-check";
+        empty-title: StockTakeState.filter == "all" ? "No stock take yet" : "No stock take with this status";
+        empty-text: StockTakeState.filter == "all" ? "A stock take compares the count on the shelf with the stock in the books." : "Select the filter All to see each stock take.";
+        empty-action: StockTakeState.filter == "all" && StockTakeState.can-adjust && !StockTakeState.creating ? "New stock take" : "";
+        empty-action-clicked => { StockTakeState.creating = true; }
+        row-actions: [{ id: "open", label: "Open the stock take", icon: "chevron-right" }];
+        row-activated(i) => { StockTakeState.open(i); }
+        row-action(a, id) => { StockTakeState.open(self.selected); }
+    }
+}
+
+component CountView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    private property <int> seq: StockTakeState.focus-seq;
+    changed seq => {
+        if (StockTakeState.focus-target == "qty") {
+            qty.focus-input();
+            qty.select-all();
+        } else {
+            code.focus-input();
+        }
+    }
+    PageHeader {
+        back: true;
+        title: StockTakeState.title;
+        subtitle: StockTakeState.sub;
+        back-clicked => { StockTakeState.back(); }
+        if StockTakeState.can-adjust: VerticalLayout {
+            alignment: center;
+            Btn { text: "Cancel the take"; kind: "ghost"; clicked => { StockTakeState.cancel-session(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Finish counting"; icon: "check"; kind: "primary"; clicked => { StockTakeState.finish(); } }
+        }
+    }
+    Surface {
+        height: entry.preferred-height;
+        accessible-role: groupbox;
+        accessible-label: "Count entry";
+        entry := VerticalLayout {
+            padding: Theme.card-padding;
+            spacing: Theme.s2;
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    label: "1. Scan or type";
+                    horizontal-stretch: 3;
+                    code := TextField {
+                        large: true;
+                        icon: "scan-barcode";
+                        label: "Barcode, SKU or product name";
+                        placeholder: "Barcode, SKU or product name";
+                        text <=> StockTakeState.code;
+                        has-error: StockTakeState.entry-error != "";
+                        init => { self.focus-input(); }
+                        accepted => { StockTakeState.code-accepted(); }
+                    }
+                }
+                Field {
+                    label: "2. Quantity";
+                    horizontal-stretch: 0;
+                    qty := TextField {
+                        large: true;
+                        width: 130px;
+                        label: "Counted quantity";
+                        placeholder: "1";
+                        align-end: true;
+                        enabled: !StockTakeState.quick;
+                        text <=> StockTakeState.qty;
+                        accepted => { StockTakeState.qty-accepted(); }
+                    }
+                }
+                Field {
+                    label: "The quantity";
+                    horizontal-stretch: 0;
+                    Select {
+                        height: 44px;
+                        width: Theme.compact ? 230px : 250px;
+                        label: "What the quantity does";
+                        options: ["Add to count", "Set count"];
+                        value: StockTakeState.mode;
+                        selected(v) => { StockTakeState.mode = v; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                height: Theme.size-md;
+                if StockTakeState.entry-error != "": Text { text: StockTakeState.entry-error; color: Theme.text-error; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                if StockTakeState.entry-error == "" && StockTakeState.cur-title != "": HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.s2;
+                    Text { text: StockTakeState.cur-title; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+                    Muted { text: StockTakeState.cur-sub; horizontal-stretch: 1; }
+                }
+                if StockTakeState.entry-error == "" && StockTakeState.cur-title == "": Muted {
+                    horizontal-stretch: 1;
+                    text: StockTakeState.last-text != "" ? StockTakeState.last-text : "Scan a product, type the quantity, then press Enter. The focus goes back to the scan field.";
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Switch { label: "Count 1 for each scan"; checked: StockTakeState.quick; toggled(v) => { StockTakeState.quick = v; } }
+                }
+                Text { text: "Count 1 for each scan"; color: Theme.text-primary; vertical-alignment: center; }
+            }
+            if StockTakeState.choices.length > 0: HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                Muted { text: "Select the batch:"; }
+                for c in StockTakeState.choices: Btn {
+                    kind: "outline";
+                    text: c.title + (c.sub != "" ? " · " + c.sub : "");
+                    clicked => { StockTakeState.choice-picked(c.id); }
+                }
+            }
+        }
+    }
+    SessionStats { }
+    Tabs {
+        tabs: StockTakeState.tabs;
+        current: StockTakeState.tab;
+        selected(id) => { StockTakeState.tab = id; StockTakeState.tab-changed(); }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Lots of the stock take";
+        spec: StockTakeState.l-spec;
+        rows: StockTakeState.l-rows;
+        tag-column: 4;
+        tag-texts: StockTakeState.l-tag-texts;
+        tag-tones: StockTakeState.l-tag-tones;
+        loading: StockTakeState.l-loading;
+        empty-icon: "scan-barcode";
+        empty-title: StockTakeState.tab == "counted" ? "Nothing counted yet" : StockTakeState.tab == "recount" ? "No lot waits for a recount" : "All lots are counted";
+        empty-text: StockTakeState.tab == "counted" ? "Scan the first product. Each count shows here, newest first." : "";
+        row-actions: [{ id: "count", label: "Count this lot", icon: "pencil" }];
+        row-activated(i) => { StockTakeState.row-picked(i); }
+        row-action(a, id) => { StockTakeState.row-picked(self.selected); }
+    }
+}
+
+component ReviewView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: StockTakeState.title;
+        subtitle: StockTakeState.sub;
+        back-clicked => { StockTakeState.back(); }
+        if StockTakeState.can-adjust && StockTakeState.status == "Review": VerticalLayout {
+            alignment: center;
+            Btn { text: "Cancel the take"; kind: "ghost"; clicked => { StockTakeState.cancel-session(); } }
+        }
+        if StockTakeState.status == "Review": VerticalLayout {
+            alignment: center;
+            Btn { text: "Back to counting"; icon: "undo-2"; kind: "outline"; clicked => { StockTakeState.back-to-count(); } }
+        }
+        if StockTakeState.can-adjust && StockTakeState.status == "Review": VerticalLayout {
+            alignment: center;
+            Btn { text: "Recount the selected lot"; icon: "repeat"; kind: "outline"; enabled: StockTakeState.l-selected >= 0; clicked => { StockTakeState.recount(); } }
+        }
+        if StockTakeState.can-adjust && StockTakeState.status == "Review": VerticalLayout {
+            alignment: center;
+            Btn { text: "Post stock take"; icon: "check"; kind: "primary"; clicked => { StockTakeState.post(); } }
+        }
+    }
+    SessionStats { }
+    Tabs {
+        tabs: StockTakeState.tabs;
+        current: StockTakeState.tab;
+        selected(id) => { StockTakeState.tab = id; StockTakeState.tab-changed(); }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Lots of the stock take";
+        spec: StockTakeState.l-spec;
+        rows: StockTakeState.l-rows;
+        loading: StockTakeState.l-loading;
+        selected <=> StockTakeState.l-selected;
+        empty-icon: "clipboard-check";
+        empty-title: StockTakeState.tab == "variances" ? "No differences" : StockTakeState.tab == "uncounted" ? "All lots are counted" : StockTakeState.tab == "recount" ? "No lot waits for a recount" : "No lots";
+        empty-text: StockTakeState.tab == "variances" ? "Each counted lot agrees with the books." : "";
+    }
+}
+
+export component StockTakeScreen inherits Rectangle {
+    if StockTakeState.view == "list": SessionsView { }
+    if StockTakeState.view == "count": CountView { }
+    if StockTakeState.view == "review": ReviewView { }
+}

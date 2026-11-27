@@ -1,0 +1,119 @@
+// Checkout state that the new checkout view adds to the `Checkout` global of `state.slint`.
+// The controller is `src/checkout.rs` and its modules in `src/checkout/`.
+import { CabUnit } from "../components/cabinet.slint";
+
+// One row of the live search panel. It is parallel to `Checkout.results`.
+// expiry-tone: 0 none, 2 expired, 4 near expiry.
+export struct SellResult {
+    name: string,
+    sub: string,
+    stock: string,
+    out: bool,
+    mrp: string,
+    price: string,
+    expiry: string,
+    expiry-tone: int,
+    loc: string,
+    loc-locked: bool,
+    loc-muted: bool,
+    loc-more: string,
+}
+
+// One cart line. It is parallel to `Checkout.lines`.
+export struct SellLine {
+    key: string,
+    name: string,
+    qty: string,
+    unit: string,
+    price: string,
+    discount: string,
+    total: string,
+    // "MRP 120.00" or empty.
+    mrp: string,
+    // "Save 12.00" or empty.
+    save: string,
+    batch: string,
+    expiry: string,
+    expiry-tone: int,
+    offers: [string],
+    warning: string,
+    loc: string,
+    loc-locked: bool,
+    loc-muted: bool,
+    loc-more: string,
+}
+
+export struct QuickItem { id: string, name: string, price: string, stock: string, out: bool, loc: string, loc-locked: bool }
+
+// One line of the pick list. `first` = the first line of a stop: it shows the stop number and the place.
+export struct PickRow {
+    key: string,
+    stop: string,
+    place: string,
+    locked: bool,
+    located: bool,
+    first: bool,
+    name: string,
+    qty: string,
+    note: string,
+    ticked: bool,
+}
+
+export global Sell {
+    in property <[SellResult]> results;
+    in property <[SellLine]> lines;
+    // Total saving against the MRP, with the discounts. Empty = no saving.
+    in property <string> savings;
+    in property <[string]> blockers;
+    in property <[string]> offers;
+    // Customer card
+    in property <bool> has-customer;
+    in property <string> customer-name;
+    in property <string> customer-phone;
+    in property <string> customer-khata;
+    in property <bool> customer-owes;
+    in property <string> customer-limit;
+    in property <bool> customer-over-limit;
+    in property <string> customer-points;
+    // Frequent products for the empty bill.
+    in property <[QuickItem]> quick;
+    // Last bill card. An empty number hides it.
+    in property <string> last-no;
+    in property <string> last-total;
+    in property <string> last-info;
+    // Inline line editor
+    in property <bool> editing;
+    in-out property <string> edit-qty;
+    in-out property <string> edit-discount;
+    in property <[string]> edit-units;
+    in property <string> edit-unit;
+    in property <[string]> edit-lots;
+    in property <string> edit-lot;
+    in property <string> edit-error;
+    // Pick panel
+    in-out property <bool> pick-open;
+    in-out property <bool> pick-focused;
+    in-out property <int> pick-focus-tick;
+    in property <[CabUnit]> pick-units;
+    in property <[PickRow]> pick-rows;
+    in property <string> pick-title: "Pick";
+    in property <string> pick-progress;
+    in-out property <int> pick-index;
+    // Customer display window
+    in property <bool> display-open;
+
+    callback quick-add(string);
+    callback edit-apply();
+    callback edit-cancel();
+    callback edit-unit-changed(string);
+    // -1 = the lot before, 1 = the next lot.
+    callback edit-lot-step(int);
+    // Alt+P: open, then give the focus to the panel, then close.
+    callback pick-toggle();
+    // Buttons: open (true) or close (false).
+    callback pick-set(bool);
+    callback pick-tick(int);
+    callback pick-print();
+    callback reprint();
+    callback display-toggle();
+}

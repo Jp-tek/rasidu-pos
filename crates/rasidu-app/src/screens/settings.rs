@@ -9,7 +9,7 @@ use crate::dates;
 use crate::money::*;
 use crate::print_wiring;
 use crate::shell::{self, table_spec, Col};
-use crate::{AppWindow, KeyValueItem, SettingsNav, SettingsState, Theme};
+use crate::{AppWindow, KeyValueItem, SettingsCheck, SettingsNav, SettingsState, Theme};
 
 const LOG_PAGE: u32 = 50;
 
@@ -214,16 +214,23 @@ fn on_section(id: &str) -> bool {
 fn load_section(ui: &AppWindow, id: &str) {
     let st = ui.global::<SettingsState>();
     match id {
-        "shop" | "billing" => bg(
-            |b| b.settings(),
-            |ui, r| match r {
-                Ok(s) => {
-                    with(|st| st.settings = s.clone());
-                    fill_forms(ui, &s);
-                }
-                Err(e) => toast_err(ui, &e),
-            },
-        ),
+        "shop" | "billing" => {
+            st.set_is_owner(with(|s| s.session.as_ref().map(|x| x.user.role == RoleKind::Owner).unwrap_or(false)));
+            bg(
+                |b| (b.settings(), b.books_lock()),
+                |ui, (r, lock)| {
+                    match r {
+                        Ok(s) => {
+                            with(|st| st.settings = s.clone());
+                            fill_forms(ui, &s);
+                        }
+                        Err(e) => toast_err(ui, &e),
+                    }
+                    // A back end without the books lock gives an error. The row then shows "No lock".
+                    show_books_lock(ui, lock.ok().flatten());
+                },
+            );
+        }
         "stores" => {
             st.set_loading(true);
             st.set_stores_spec(table_spec(ui, &[Col::text("Store", 140.0, 2.0), Col::text("State", 50.0, 0.0), Col::text("GSTIN", 140.0, 1.0), Col::text("Bill prefix", 80.0, 0.0), Col::text("Registers", 80.0, 1.0), Col::text("Active", 52.0, 0.0)]));
@@ -270,6 +277,8 @@ fn load_section(ui: &AppWindow, id: &str) {
         }
         "users" => {
             st.set_loading(true);
+            st.set_roles_spec(table_spec(ui, &[Col::text("Function", 220.0, 1.0), Col::text("Owner", 78.0, 0.0), Col::text("Manager", 78.0, 0.0), Col::text("Cashier", 78.0, 0.0), Col::text("Accountant", 92.0, 0.0)]));
+            st.set_roles(model(role_matrix().into_iter().map(|(label, cells)| row("", &[label.to_string(), cells[0].into(), cells[1].into(), cells[2].into(), cells[3].into()], 0)).collect()));
             st.set_users_spec(table_spec(ui, &[Col::text("Name", 140.0, 2.0), Col::text("Username", 120.0, 1.0), Col::text("Role", 96.0, 0.0), Col::text("Stores", 100.0, 2.0), Col::text("PIN", 44.0, 0.0), Col::text("Active", 52.0, 0.0)]));
             bg(
                 |b| b.users().map(|u| (u, b.stores().unwrap_or_default())),
@@ -353,7 +362,7 @@ fn show_registers(ui: &AppWindow, store_id: &str) {
     let st = ui.global::<SettingsState>();
     let rows = with(|s| {
         let store = s.stores.iter().find(|x| x.id == store_id).map(|x| x.name.clone()).unwrap_or_default();
-        s.registers.iter().filter(|r| r.store_id == store_id).map(|r| row(&r.store_id, &[r.name.clone(), store.clone(), yes_no(r.is_active).to_string()], if r.is_active { 0 } else { 1 })).collect::<Vec<_>>()
+        s.registers.iter().filter(|r| r.store_id == store_id).map(|r| row(&r.id, &[r.name.clone(), store.clone(), yes_no(r.is_active).to_string()], if r.is_active { 0 } else { 1 })).collect::<Vec<_>>()
     });
     st.set_registers(model(rows));
 }
@@ -538,6 +547,491 @@ fn save(ui: &AppWindow) {
     );
 }
 
+fn show_books_lock(ui: &AppWindow, lock: Option<String>) {
+    let st = ui.global::<SettingsState>();
+    st.set_books_lock_text(match &lock {
+        Some(d) => format!("Now: locked up to {}", dates::fmt_date(d)).into(),
+        None => "Now: no lock".into(),
+    });
+    st.set_books_lock(lock.unwrap_or_default().into());
+}
+
+/// Text of each permission for the role table, in the order of the table.
+pub const PERM_LABELS: &[(&str, &str)] = &[
+    (perm::SALE_CREATE, "Make bills"),
+    (perm::SALE_RETURN, "Return items"),
+    (perm::SALE_VOID, "Void a bill"),
+    (perm::SALE_EDIT_ANY, "Edit a bill of a different user or a closed shift"),
+    (perm::SALE_DISCOUNT_OVER_LIMIT, "Give a discount above the cashier limit"),
+    (perm::SHIFT_USE, "Open and close a shift"),
+    (perm::SHIFT_APPROVE, "Approve a shift with a cash difference"),
+    (perm::PARTY_EDIT, "Add customers and collect khata"),
+    (perm::CATALOG_VIEW, "See products and prices"),
+    (perm::CATALOG_EDIT, "Change products, prices and offers"),
+    (perm::COST_VIEW, "See cost price and profit"),
+    (perm::STOCK_VIEW, "See stock"),
+    (perm::STOCK_ADJUST, "Adjust stock and do a stock take"),
+    (perm::LOCATION_MANAGE, "Design store locations"),
+    (perm::PURCHASE_VIEW, "See purchases and suppliers"),
+    (perm::PURCHASE_EDIT, "Enter purchases and pay suppliers"),
+    (perm::REPORTS_VIEW, "See reports"),
+    (perm::REPORTS_ALL_STORES, "See reports of all stores"),
+    (perm::ADMIN_MANAGE, "Change settings, users and stores"),
+    (perm::INTEGRATIONS_MANAGE, "Set up sync"),
+];
+
+/// The role table: one row for each permission, with "Yes" or "–" for owner, manager, cashier, accountant.
+/// A permission without a label shows with its code, so that a new permission is not hidden.
+pub fn role_matrix() -> Vec<(String, [&'static str; 4])> {
+    let roles = [RoleKind::Owner, RoleKind::Manager, RoleKind::Cashier, RoleKind::Accountant];
+    let cells = |p: &str| roles.map(|r| if perm::has_permission(r, p) { "Yes" } else { "–" });
+    let mut out: Vec<(String, [&'static str; 4])> = PERM_LABELS.iter().map(|(p, label)| (label.to_string(), cells(p))).collect();
+    for p in perm::permissions(RoleKind::Owner) {
+        if !PERM_LABELS.iter().any(|(known, _)| known == p) {
+            out.push((p.to_string(), cells(p)));
+        }
+    }
+    out
+}
+
+// ---------- Editor drawer: store, register, user, sync connection ----------
+
+/// Index of each field in the error list of the editor.
+pub const E_NAME: usize = 0;
+pub const E_USERNAME: usize = 1;
+pub const E_STATE: usize = 2;
+pub const E_GSTIN: usize = 3;
+pub const E_PASSWORD: usize = 4;
+pub const E_PIN: usize = 5;
+pub const E_STORES: usize = 6;
+pub const E_URL: usize = 7;
+pub const E_SCHEDULE: usize = 8;
+pub const E_CONSENT: usize = 9;
+
+pub type FieldErrors = Vec<(usize, String)>;
+
+pub fn db_kind(name: &str) -> SyncDbKind {
+    match name {
+        "MySQL" => SyncDbKind::MySql,
+        "MongoDB" => SyncDbKind::MongoDb,
+        "SQL Server" => SyncDbKind::SqlServer,
+        _ => SyncDbKind::Postgres,
+    }
+}
+
+/// URL schemes of each database kind.
+fn schemes(kind: SyncDbKind) -> &'static [&'static str] {
+    match kind {
+        SyncDbKind::Postgres => &["postgres", "postgresql"],
+        SyncDbKind::MySql => &["mysql"],
+        SyncDbKind::MongoDb => &["mongodb", "mongodb+srv"],
+        SyncDbKind::SqlServer => &["sqlserver", "mssql"],
+    }
+}
+
+/// The text of the sync form.
+#[derive(Debug, Clone, Default)]
+pub struct SyncText {
+    pub name: String,
+    pub db: String,
+    pub url: String,
+    pub mode: String,
+    pub every: String,
+    pub time: String,
+    pub day: i32,
+    pub consent: bool,
+    pub enabled: bool,
+}
+
+/// Checks the sync form and writes the values to the connection. Each bad field gets its own error.
+pub fn check_sync(t: &SyncText, base: SyncConnection) -> Result<SyncConnection, FieldErrors> {
+    let mut e = FieldErrors::new();
+    let kind = db_kind(&t.db);
+    if t.name.trim().is_empty() {
+        e.push((E_NAME, "Enter a name for the connection.".into()));
+    }
+    let url = t.url.trim();
+    match url.split_once("://") {
+        _ if url.is_empty() => e.push((E_URL, "Enter the connection URL.".into())),
+        Some((scheme, rest)) if schemes(kind).contains(&scheme.to_ascii_lowercase().as_str()) && !rest.is_empty() => {}
+        _ => e.push((E_URL, format!("A {} URL starts with {}://", crate::pages::kind_name(kind), schemes(kind)[0]))),
+    }
+    let schedule = match crate::pages::parse_schedule(&t.mode, &t.every, t.time.trim(), &t.day.to_string()) {
+        Ok(s) => s,
+        Err(text) => {
+            e.push((E_SCHEDULE, text));
+            SyncSchedule::Manual
+        }
+    };
+    if !t.consent {
+        e.push((E_CONSENT, "Tick the consent box. Without consent, Rasidu does not send data.".into()));
+    }
+    if !e.is_empty() {
+        return Err(e);
+    }
+    Ok(SyncConnection { name: t.name.trim().to_string(), kind, url: url.to_string(), schedule, has_consent: true, is_enabled: t.enabled, ..base })
+}
+
+/// The text of the user form.
+#[derive(Debug, Clone, Default)]
+pub struct UserText {
+    pub name: String,
+    pub username: String,
+    pub role: String,
+    pub password: String,
+    pub pin: String,
+    pub store_ids: Vec<Id>,
+    pub active: bool,
+}
+
+/// Checks the user form. `existing` = the user to change; `None` = a new user, who needs a username and a password.
+pub fn check_user(t: &UserText, existing: Option<&User>) -> Result<UserInput, FieldErrors> {
+    let mut e = FieldErrors::new();
+    if t.name.trim().is_empty() {
+        e.push((E_NAME, "Enter the name of the person.".into()));
+    }
+    let username = t.username.trim().to_lowercase();
+    if existing.is_none() && (username.len() < 3 || !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')) {
+        e.push((E_USERNAME, "Enter a username of 3 or more letters and digits, with no spaces. Example: ravi".into()));
+    }
+    if t.password.is_empty() {
+        if existing.is_none() {
+            e.push((E_PASSWORD, "Enter a password of 4 characters or more.".into()));
+        }
+    } else if t.password.chars().count() < 4 {
+        e.push((E_PASSWORD, "The password must have 4 characters or more.".into()));
+    }
+    if !t.pin.is_empty() && (!(4..=6).contains(&t.pin.len()) || !t.pin.chars().all(|c| c.is_ascii_digit())) {
+        e.push((E_PIN, "The PIN has 4 to 6 digits.".into()));
+    }
+    if t.store_ids.is_empty() {
+        e.push((E_STORES, "Select one store or more.".into()));
+    }
+    if !e.is_empty() {
+        return Err(e);
+    }
+    Ok(UserInput {
+        id: existing.map(|u| u.id.clone()),
+        name: t.name.trim().to_string(),
+        username: existing.map(|u| u.username.clone()).unwrap_or(username),
+        role: perm::parse_role(&t.role),
+        store_ids: t.store_ids.clone(),
+        password: (!t.password.is_empty()).then(|| t.password.clone()),
+        pin: (!t.pin.is_empty()).then(|| t.pin.clone()),
+        is_active: t.active,
+    })
+}
+
+/// Checks the store form and writes the values to the store.
+pub fn check_store(mut s: Store) -> Result<Store, FieldErrors> {
+    let mut e = FieldErrors::new();
+    s.name = s.name.trim().to_string();
+    s.state_code = s.state_code.trim().to_string();
+    s.gstin = s.gstin.trim().to_uppercase();
+    if s.name.is_empty() {
+        e.push((E_NAME, "Enter the store name.".into()));
+    }
+    if s.state_code.len() != 2 || !s.state_code.chars().all(|c| c.is_ascii_digit()) {
+        e.push((E_STATE, "Enter the 2-digit GST state code. Example: 36".into()));
+    }
+    if !s.gstin.is_empty() && (s.gstin.len() != 15 || !s.gstin.chars().all(|c| c.is_ascii_alphanumeric())) {
+        e.push((E_GSTIN, "A GSTIN has 15 letters and digits.".into()));
+    } else if !s.gstin.is_empty() && s.state_code.len() == 2 && !s.gstin.starts_with(&s.state_code) {
+        e.push((E_GSTIN, format!("The GSTIN of a store in state {} starts with {}.", s.state_code, s.state_code)));
+    }
+    if e.is_empty() { Ok(s) } else { Err(e) }
+}
+
+thread_local! {
+    /// The record that the editor changes: (kind, record id, store id for a register).
+    static EDITOR: std::cell::RefCell<(String, String, String)> = const { std::cell::RefCell::new((String::new(), String::new(), String::new())) };
+}
+
+fn set_field_errors(ui: &AppWindow, errors: &[(usize, String)]) {
+    let mut list = vec![slint::SharedString::new(); 10];
+    for (i, text) in errors {
+        if let Some(slot) = list.get_mut(*i) {
+            *slot = text.as_str().into();
+        }
+    }
+    ui.global::<SettingsState>().set_x_errors(model(list));
+}
+
+fn open_editor(ui: &AppWindow, action: &str, arg: &str) {
+    let st = ui.global::<SettingsState>();
+    let needs_sync = action.starts_with("sync");
+    if (needs_sync && !can(perm::INTEGRATIONS_MANAGE)) || (!needs_sync && !is_admin()) {
+        return toast(ui, "You do not have the permission to change this.", 2);
+    }
+    st.set_x_name("".into());
+    st.set_x_username("".into());
+    st.set_x_address("".into());
+    st.set_x_state("".into());
+    st.set_x_gstin("".into());
+    st.set_x_licence("".into());
+    st.set_x_phone("".into());
+    st.set_x_prefix("".into());
+    st.set_x_password("".into());
+    st.set_x_pin("".into());
+    st.set_x_url("".into());
+    st.set_x_every("15".into());
+    st.set_x_time("21:00".into());
+    st.set_x_day(1);
+    st.set_x_mode("Manual".into());
+    st.set_x_db("PostgreSQL".into());
+    st.set_x_role("Cashier".into());
+    st.set_x_active(true);
+    st.set_x_consent(false);
+    st.set_x_error("".into());
+    st.set_x_busy(false);
+    st.set_x_test_tone(0);
+    st.set_x_stores(model(vec![]));
+    set_field_errors(ui, &[]);
+    let is_new = action.ends_with("-new");
+    st.set_x_new(is_new);
+    let (kind, mut record, mut store_id) = (action.split('-').next().unwrap_or("").to_string(), arg.to_string(), String::new());
+    match kind.as_str() {
+        "store" => {
+            if is_new {
+                st.set_x_title("Add a store".into());
+                st.set_x_sub("A store has its own stock, bill numbers and registers.".into());
+                st.set_x_state(with(|s| s.store.as_ref().map(|x| x.state_code.clone()).unwrap_or_default()).into());
+                record.clear();
+            } else {
+                let Some(s) = with(|s| s.stores.iter().find(|x| x.id == arg).cloned()) else { return };
+                st.set_x_title("Edit the store".into());
+                st.set_x_sub(s.name.as_str().into());
+                st.set_x_name(s.name.into());
+                st.set_x_address(s.address.into());
+                st.set_x_state(s.state_code.into());
+                st.set_x_gstin(s.gstin.into());
+                st.set_x_licence(s.drug_licence_nos.into());
+                st.set_x_phone(s.phone.into());
+                st.set_x_prefix(s.bill_prefix.into());
+                st.set_x_active(s.is_active);
+            }
+        }
+        "register" => {
+            if is_new {
+                // The argument is the store id.
+                let Some(s) = with(|s| s.stores.iter().find(|x| x.id == arg).cloned()) else { return };
+                st.set_x_title("Add a register".into());
+                st.set_x_sub(format!("Store: {}", s.name).into());
+                store_id = s.id;
+                record.clear();
+            } else {
+                let Some(r) = with(|s| s.registers.iter().find(|x| x.id == arg).cloned()) else { return };
+                st.set_x_title("Edit the register".into());
+                st.set_x_sub(with(|s| s.stores.iter().find(|x| x.id == r.store_id).map(|x| format!("Store: {}", x.name))).unwrap_or_default().into());
+                st.set_x_name(r.name.into());
+                st.set_x_active(r.is_active);
+                store_id = r.store_id;
+            }
+        }
+        "user" => {
+            let user = with(|s| s.users.iter().find(|x| x.id == arg).cloned()).filter(|_| !is_new);
+            if !is_new && user.is_none() {
+                return;
+            }
+            let stores = with(|s| s.stores.clone());
+            let one = stores.len() == 1;
+            st.set_x_stores(model(
+                stores
+                    .iter()
+                    .map(|s| SettingsCheck { id: s.id.as_str().into(), label: s.name.as_str().into(), checked: one || user.as_ref().map(|u| u.store_ids.contains(&s.id)).unwrap_or(false) })
+                    .collect(),
+            ));
+            match user {
+                Some(u) => {
+                    st.set_x_title("Edit the user".into());
+                    st.set_x_sub(format!("{} · {}", u.username, if u.has_pin { "has a PIN" } else { "no PIN" }).into());
+                    st.set_x_name(u.name.into());
+                    st.set_x_username(u.username.into());
+                    st.set_x_role(perm::role_name(u.role).into());
+                    st.set_x_active(u.is_active);
+                }
+                None => {
+                    st.set_x_title("Add a user".into());
+                    st.set_x_sub("The user signs in with the username and the password, or with the PIN.".into());
+                    record.clear();
+                }
+            }
+        }
+        "sync" => {
+            if is_new {
+                st.set_x_title("Add a sync connection".into());
+                st.set_x_sub("Your own database gets a copy of the shop data.".into());
+                record.clear();
+            } else {
+                let Some(c) = with(|s| s.connections.iter().find(|x| x.id == arg).cloned()) else { return };
+                st.set_x_title("Edit the sync connection".into());
+                st.set_x_sub(c.last_sync_at.as_deref().map(|t| format!("Last sync: {}", dates::fmt_short(t))).unwrap_or_else(|| "No sync yet".into()).into());
+                st.set_x_name(c.name.into());
+                st.set_x_db(crate::pages::kind_name(c.kind).into());
+                st.set_x_url(c.url.into());
+                st.set_x_consent(c.has_consent);
+                st.set_x_active(c.is_enabled);
+                match c.schedule {
+                    SyncSchedule::Manual => {}
+                    SyncSchedule::EveryMinutes(n) => {
+                        st.set_x_mode("Minutes".into());
+                        st.set_x_every(n.to_string().into());
+                    }
+                    SyncSchedule::EveryHours(n) => {
+                        st.set_x_mode("Hours".into());
+                        st.set_x_every(n.to_string().into());
+                    }
+                    SyncSchedule::Daily(t) => {
+                        st.set_x_mode("Daily".into());
+                        st.set_x_time(t.into());
+                    }
+                    SyncSchedule::Weekly(d, t) => {
+                        st.set_x_mode("Weekly".into());
+                        st.set_x_day(i32::from(d) + 1);
+                        st.set_x_time(t.into());
+                    }
+                }
+            }
+        }
+        _ => return,
+    }
+    EDITOR.with(|e| *e.borrow_mut() = (kind.clone(), record, store_id));
+    st.set_x_kind(kind.into());
+}
+
+fn close_editor(ui: &AppWindow) {
+    ui.global::<SettingsState>().set_x_kind("".into());
+    EDITOR.with(|e| *e.borrow_mut() = Default::default());
+}
+
+/// Shows the result of an editor save: closes the drawer and loads the list, or shows the error in the drawer.
+fn editor_done<T>(ui: &AppWindow, r: ApiResult<T>, ok_text: &str) {
+    let st = ui.global::<SettingsState>();
+    st.set_x_busy(false);
+    match r {
+        Ok(_) => {
+            close_editor(ui);
+            toast(ui, ok_text, 3);
+            if with(|s| s.page == "settings") {
+                load_section(ui, st.get_section().as_str());
+            }
+        }
+        Err(e) => st.set_x_error(format!("Not saved. {}", err_text(&e)).into()),
+    }
+}
+
+fn save_editor(ui: &AppWindow) {
+    let st = ui.global::<SettingsState>();
+    let (kind, record, store_id) = EDITOR.with(|e| e.borrow().clone());
+    let fail = |errors: FieldErrors| {
+        set_field_errors(ui, &errors);
+        st.set_x_error("Correct the marked fields. Nothing is saved yet.".into());
+    };
+    set_field_errors(ui, &[]);
+    st.set_x_error("".into());
+    let cx = ctx();
+    match kind.as_str() {
+        "store" => {
+            let base = with(|s| s.stores.iter().find(|x| x.id == record).cloned()).unwrap_or_default();
+            let store = Store {
+                name: st.get_x_name().to_string(),
+                address: st.get_x_address().trim().to_string(),
+                state_code: st.get_x_state().to_string(),
+                gstin: st.get_x_gstin().to_string(),
+                drug_licence_nos: st.get_x_licence().trim().to_string(),
+                phone: st.get_x_phone().trim().to_string(),
+                bill_prefix: st.get_x_prefix().trim().to_string(),
+                is_active: st.get_x_active(),
+                ..base
+            };
+            match check_store(store) {
+                Ok(store) => {
+                    st.set_x_busy(true);
+                    bg(
+                        move |b| b.save_store(&cx, store),
+                        |ui, r| {
+                            if let Ok(s) = &r {
+                                // The top bar shows the name of the store of the session.
+                                if with(|st| st.ctx.store_id == s.id) {
+                                    ui.global::<crate::Shell>().set_store_name(s.name.as_str().into());
+                                    with(|st| st.store = Some(s.clone()));
+                                }
+                            }
+                            editor_done(ui, r, "The store is saved.");
+                        },
+                    );
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "register" => {
+            let name = st.get_x_name().trim().to_string();
+            if name.is_empty() {
+                return fail(vec![(E_NAME, "Enter the register name. Example: Counter 2".into())]);
+            }
+            let reg = Register { id: record, store_id, name, is_active: st.get_x_active() };
+            st.set_x_busy(true);
+            bg(move |b| b.save_register(&cx, reg), |ui, r| editor_done(ui, r, "The register is saved."));
+        }
+        "user" => {
+            use slint::Model;
+            let existing = with(|s| s.users.iter().find(|x| x.id == record).cloned());
+            let text = UserText {
+                name: st.get_x_name().to_string(),
+                username: st.get_x_username().to_string(),
+                role: st.get_x_role().to_string(),
+                password: st.get_x_password().to_string(),
+                pin: st.get_x_pin().trim().to_string(),
+                store_ids: st.get_x_stores().iter().filter(|c| c.checked).map(|c| c.id.to_string()).collect(),
+                active: st.get_x_active(),
+            };
+            // The owner of the session must not lock the own account.
+            let own = with(|s| s.session.as_ref().map(|x| x.user.id == record).unwrap_or(false));
+            if own && (!text.active || perm::parse_role(&text.role) != RoleKind::Owner) && existing.as_ref().map(|u| u.role == RoleKind::Owner).unwrap_or(false) {
+                st.set_x_error("You cannot remove the owner role or the active state from your own account. Sign in as a different owner to do that.".into());
+                return;
+            }
+            match check_user(&text, existing.as_ref()) {
+                Ok(input) => {
+                    st.set_x_busy(true);
+                    bg(move |b| b.save_user(&cx, input), |ui, r| editor_done(ui, r, "The user is saved."));
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "sync" => {
+            let Some(g) = globals() else { return };
+            let base = with(|s| s.connections.iter().find(|x| x.id == record).cloned()).unwrap_or_default();
+            let text = SyncText {
+                name: st.get_x_name().to_string(),
+                db: st.get_x_db().to_string(),
+                url: st.get_x_url().to_string(),
+                mode: st.get_x_mode().to_string(),
+                every: st.get_x_every().to_string(),
+                time: st.get_x_time().to_string(),
+                day: st.get_x_day(),
+                consent: st.get_x_consent(),
+                enabled: st.get_x_active(),
+            };
+            match check_sync(&text, base) {
+                Ok(c) => {
+                    let sync = g.sync.clone();
+                    st.set_x_busy(true);
+                    bg_slow(
+                        move || sync.save_connection(c),
+                        |ui, r| {
+                            editor_done(ui, r, "The connection is saved.");
+                            crate::pages::refresh_sync_badge(ui);
+                        },
+                    );
+                }
+                Err(e) => fail(e),
+            }
+        }
+        _ => {}
+    }
+}
+
 fn tax_form(ui: &AppWindow, t: &TaxRate) {
     open_form(
         ui,
@@ -653,19 +1147,121 @@ fn action(ui: &AppWindow, id: &str, arg: &str) {
                 }
             },
         ),
-        // The edit dialogs of these records are shared with the old pages. They read the selected id.
-        "store-new" | "user-new" | "sync-new" | "import-start" => crate::pages::action_clicked(ui, id),
-        "store-edit" | "register-new" | "register-edit" | "user-edit" | "sync-edit" | "sync-now" | "sync-test" => {
-            with(|s| s.selected_id = arg.to_string());
-            crate::pages::action_clicked(ui, id);
+        // The import dialog is shared with the old pages.
+        "import-start" => crate::pages::action_clicked(ui, id),
+        "store-new" | "store-edit" | "register-new" | "register-edit" | "user-new" | "user-edit" | "sync-new" | "sync-edit" => open_editor(ui, id, arg),
+        "x-cancel" => close_editor(ui),
+        "x-save" => save_editor(ui),
+        "x-test" => {
+            let (kind, url) = (db_kind(&st.get_x_db()), st.get_x_url().trim().to_string());
+            if url.is_empty() {
+                st.set_x_test("Enter the connection URL first.".into());
+                st.set_x_test_tone(2);
+                return;
+            }
+            let Some(g) = globals() else { return };
+            let sync = g.sync.clone();
+            st.set_x_test("Testing…".into());
+            st.set_x_test_tone(1);
+            bg_slow(
+                move || sync.test_connection(kind, &url),
+                |ui, r| {
+                    let st = ui.global::<SettingsState>();
+                    match r {
+                        Ok(m) => {
+                            st.set_x_test(format!("The connection works. {m}").into());
+                            st.set_x_test_tone(3);
+                        }
+                        Err(e) => {
+                            st.set_x_test(format!("The connection failed. {}", err_text(&e)).into());
+                            st.set_x_test_tone(2);
+                        }
+                    }
+                },
+            );
+        }
+        "sync-note-clear" => st.set_sync_note_tone(0),
+        "sync-now" | "sync-test" => {
+            let (Some(g), Some(c)) = (globals(), with(|s| s.connections.iter().find(|c| c.id == arg).cloned())) else { return };
+            if id == "sync-now" && !c.has_consent {
+                st.set_sync_note(format!("\"{}\" has no consent. Edit the connection and tick the consent box.", c.name).into());
+                st.set_sync_note_tone(2);
+                return;
+            }
+            let (sync, now) = (g.sync.clone(), id == "sync-now");
+            st.set_sync_note(if now { format!("Sync to \"{}\" runs…", c.name).into() } else { format!("Testing \"{}\"…", c.name).into() });
+            st.set_sync_note_tone(1);
+            bg_slow(
+                move || {
+                    if now {
+                        sync.sync_now(&c.id).map(|r| (r.is_ok, if r.is_ok { format!("Sync to \"{}\" is complete. {} changes sent.", c.name, r.pushed) } else { format!("Sync to \"{}\" failed: {}", c.name, r.message) }))
+                    } else {
+                        sync.test_connection(c.kind, &c.url).map(|m| (true, format!("\"{}\" works. {m}", c.name)))
+                    }
+                },
+                move |ui, r| {
+                    let st = ui.global::<SettingsState>();
+                    let (ok, text) = match r {
+                        Ok(x) => x,
+                        Err(e) => (false, err_text(&e)),
+                    };
+                    if on_section("sync") {
+                        if now {
+                            load_sync(ui);
+                        }
+                        st.set_sync_note(text.into());
+                        st.set_sync_note_tone(if ok { 3 } else { 2 });
+                    }
+                    crate::pages::refresh_sync_badge(ui);
+                },
+            );
         }
         "sync-remove" => {
             let name = with(|s| s.connections.iter().find(|c| c.id == arg).map(|c| c.name.clone())).unwrap_or_default();
             let id_arg = arg.to_string();
-            crate::shell_menu::confirm(ui, "Remove the sync connection", &format!("Rasidu stops the sync to \"{name}\". The data in that database stays."), "Remove", move |ui| {
-                with(|s| s.selected_id = id_arg);
-                crate::pages::action_clicked(ui, "sync-remove");
+            crate::shell_menu::confirm(ui, "Remove the sync connection", &format!("Rasidu stops the sync to \"{name}\". The data in that database stays."), "Remove", move |_ui| {
+                let Some(g) = globals() else { return };
+                let sync = g.sync.clone();
+                bg_slow(
+                    move || sync.remove_connection(&id_arg),
+                    |ui, r| {
+                        match r {
+                            Ok(()) => toast(ui, "The connection is removed.", 3),
+                            Err(e) => toast_err(ui, &e),
+                        }
+                        if on_section("sync") {
+                            load_sync(ui);
+                        }
+                        crate::pages::refresh_sync_badge(ui);
+                    },
+                );
             });
+        }
+        "books-lock" | "books-unlock" => {
+            let date = if id == "books-lock" { Some(st.get_books_lock().to_string()).filter(|d| !d.is_empty()) } else { None };
+            if id == "books-lock" && date.is_none() {
+                return toast(ui, "Enter the lock date first.", 2);
+            }
+            let run = move |_ui: &AppWindow| {
+                let cx = ctx();
+                let keep = date.clone();
+                bg(
+                    move |b| b.set_books_lock(&cx, date),
+                    move |ui, r| match r {
+                        Ok(()) => {
+                            show_books_lock(ui, keep.clone());
+                            toast(ui, if keep.is_some() { "The books are locked." } else { "The books lock is removed." }, 3);
+                        }
+                        Err(e) => toast(ui, &format!("The lock did not change. {}", err_text(&e)), 2),
+                    },
+                );
+            };
+            if id == "books-lock" {
+                let text = format!("Bills on or before {} cannot change after this. You can remove the lock later.", dates::fmt_date(&st.get_books_lock()));
+                crate::shell_menu::confirm(ui, "Lock the books", &text, "Lock", run);
+            } else {
+                run(ui);
+            }
         }
         _ => {}
     }
@@ -724,6 +1320,15 @@ fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
     true
 }
 
+/// Debug steps for screenshots: `settings:user-new`, `settings:sync-new`, `settings:store-new`, `settings:roles`.
+#[cfg(debug_assertions)]
+pub fn dev(ui: &AppWindow, step: &str) {
+    match step {
+        "roles" => ui.global::<SettingsState>().set_users_tab("roles".into()),
+        other => action(ui, other, ""),
+    }
+}
+
 pub fn init(ui: &AppWindow) {
     shell::on_show("settings", show);
     shell::on_form(on_submit);
@@ -744,6 +1349,17 @@ pub fn init(ui: &AppWindow) {
     st.on_action(move |id, arg| {
         if let Some(ui) = weak.upgrade() {
             action(&ui, id.as_str(), arg.as_str());
+        }
+    });
+    let weak = ui.as_weak();
+    st.on_x_store_toggled(move |i, on| {
+        use slint::Model;
+        if let Some(ui) = weak.upgrade() {
+            let m = ui.global::<SettingsState>().get_x_stores();
+            if let Some(mut c) = m.row_data(i.max(0) as usize) {
+                c.checked = on;
+                m.set_row_data(i.max(0) as usize, c);
+            }
         }
     });
     let weak = ui.as_weak();
@@ -770,6 +1386,57 @@ mod tests {
         assert!(ids("zzz", true).is_empty());
         // A user without the admin permission sees only the local sections.
         assert_eq!(ids("", false), vec!["printers", "appearance"]);
+    }
+
+    #[test]
+    fn sync_connection_is_checked_field_by_field() {
+        let good = SyncText { name: "Office".into(), db: "PostgreSQL".into(), url: "postgres://u:p@host:5432/pos".into(), mode: "Minutes".into(), every: "15".into(), time: "21:00".into(), day: 1, consent: true, enabled: true };
+        let c = check_sync(&good, SyncConnection::default()).expect("valid");
+        assert_eq!((c.kind, c.schedule.clone(), c.has_consent, c.is_enabled), (SyncDbKind::Postgres, SyncSchedule::EveryMinutes(15), true, true));
+        let fields = |t: &SyncText| check_sync(t, SyncConnection::default()).err().map(|e| e.into_iter().map(|x| x.0).collect::<Vec<_>>()).unwrap_or_default();
+        // Shorter than 5 minutes, no consent, the URL of a different database, no name.
+        assert_eq!(fields(&SyncText { every: "2".into(), ..good.clone() }), vec![E_SCHEDULE]);
+        assert_eq!(fields(&SyncText { consent: false, ..good.clone() }), vec![E_CONSENT]);
+        assert_eq!(fields(&SyncText { db: "MySQL".into(), ..good.clone() }), vec![E_URL]);
+        assert_eq!(fields(&SyncText { url: "host:5432".into(), ..good.clone() }), vec![E_URL]);
+        assert_eq!(fields(&SyncText { name: " ".into(), url: "".into(), ..good.clone() }), vec![E_NAME, E_URL]);
+        assert_eq!(fields(&SyncText { mode: "Daily".into(), time: "9pm".into(), ..good.clone() }), vec![E_SCHEDULE]);
+        let weekly = check_sync(&SyncText { mode: "Weekly".into(), day: 7, time: "06:30".into(), ..good.clone() }, SyncConnection::default()).expect("weekly");
+        assert_eq!(weekly.schedule, SyncSchedule::Weekly(6, "06:30".into()));
+        let mongo = check_sync(&SyncText { db: "MongoDB".into(), url: "mongodb+srv://u:p@cluster.x.net/pos".into(), mode: "Manual".into(), ..good.clone() }, SyncConnection { id: "c1".into(), ..SyncConnection::default() }).expect("mongo");
+        assert_eq!((mongo.id.as_str(), mongo.kind, mongo.schedule), ("c1", SyncDbKind::MongoDb, SyncSchedule::Manual));
+    }
+
+    #[test]
+    fn user_and_store_forms_are_checked() {
+        let new_user = UserText { name: "Ravi".into(), username: "Ravi".into(), role: "Manager".into(), password: "pass1".into(), pin: "4321".into(), store_ids: vec!["s1".into()], active: true };
+        let input = check_user(&new_user, None).expect("valid");
+        assert_eq!((input.id.clone(), input.username.as_str(), input.role), (None, "ravi", RoleKind::Manager));
+        assert_eq!((input.password.as_deref(), input.pin.as_deref()), (Some("pass1"), Some("4321")));
+        let fields = |t: &UserText, u: Option<&User>| check_user(t, u).err().map(|e| e.into_iter().map(|x| x.0).collect::<Vec<_>>()).unwrap_or_default();
+        assert_eq!(fields(&UserText { name: "".into(), username: "a b".into(), password: "".into(), pin: "12a".into(), store_ids: vec![], ..new_user.clone() }, None), vec![E_NAME, E_USERNAME, E_PASSWORD, E_PIN, E_STORES]);
+        // An edit keeps the username, and empty password and PIN fields keep the old values.
+        let old = User { id: "u1".into(), username: "ravi".into(), ..User::default() };
+        let edit = check_user(&UserText { username: "other".into(), password: "".into(), pin: "".into(), ..new_user.clone() }, Some(&old)).expect("edit");
+        assert_eq!((edit.id.as_deref(), edit.username.as_str(), edit.password, edit.pin), (Some("u1"), "ravi", None, None));
+
+        let store = Store { name: " Branch ".into(), state_code: "36".into(), gstin: "36abcde1234f1z5".into(), ..Store::default() };
+        let ok = check_store(store.clone()).expect("store");
+        assert_eq!((ok.name.as_str(), ok.gstin.as_str()), ("Branch", "36ABCDE1234F1Z5"));
+        let bad = check_store(Store { name: "".into(), state_code: "TS".into(), gstin: "123".into(), ..store.clone() }).expect_err("errors");
+        assert_eq!(bad.iter().map(|x| x.0).collect::<Vec<_>>(), vec![E_NAME, E_STATE, E_GSTIN]);
+        assert!(check_store(Store { gstin: "29ABCDE1234F1Z5".into(), ..store }).is_err(), "the GSTIN must start with the state code");
+    }
+
+    #[test]
+    fn role_table_has_each_permission() {
+        let m = role_matrix();
+        assert_eq!(m.len(), perm::permissions(RoleKind::Owner).len());
+        assert!(m.iter().all(|(_, cells)| cells[0] == "Yes"));
+        let row = |label: &str| m.iter().find(|(l, _)| l == label).map(|(_, c)| *c);
+        assert_eq!(row("Void a bill"), Some(["Yes", "Yes", "–", "–"]));
+        assert_eq!(row("See cost price and profit"), Some(["Yes", "Yes", "–", "Yes"]));
+        assert_eq!(row("Change settings, users and stores"), Some(["Yes", "–", "–", "–"]));
     }
 
     #[test]

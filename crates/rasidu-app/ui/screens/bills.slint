@@ -1,0 +1,922 @@
+// Bills: list with filters, detail drawer with history, returns list, new return flow, and bill edit mode.
+// Controller: src/screens/bills.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, IconBtn, Muted, Surface, Tag, FocusRing } from "../components/base.slint";
+import { TextField, Select, Check } from "../components/inputs.slint";
+import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
+import { DateField } from "../components/form.slint";
+import { Tabs, TabItem, FilterChip, MenuList, MenuItem, SplitButton, Drawer } from "../components/nav.slint";
+import { Banner, EmptyState, Skeleton } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+// One line of a bill in the detail drawer.
+export struct BillLine { name: string, sub: string, qty: string, price: string, total: string }
+// One event of the bill history. tone: 0 neutral, 1 info, 2 error, 3 success, 4 warning.
+export struct BillEvent { icon: string, title: string, text: string, time: string, tone: int }
+// One line of the return form. `qty` is the text that the user typed.
+export struct ReturnRow { key: string, name: string, sub: string, sold: string, qty: string, damage: bool, error: string }
+// One line of the edit form.
+export struct EditRow { key: string, name: string, sub: string, qty: string, discount: string, total: string, is-new: bool, error: string }
+
+export global BillsState {
+    // "list", "return" or "edit".
+    in-out property <string> view: "list";
+
+    // ----- List -----
+    in-out property <string> tab: "bills";
+    in property <[TabItem]> tabs;
+    in-out property <string> query;
+    in-out property <string> from;
+    in-out property <string> to;
+    in property <string> preset;
+    in property <string> status: "all";
+    in property <[TabItem]> statuses;
+    in property <[MenuItem]> cashiers;
+    in property <string> cashier-label: "All cashiers";
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> totals;
+    in property <int> sort-column: 1;
+    in property <bool> sort-ascending: false;
+    in property <bool> loading: true;
+    in property <int> page;
+    in property <int> page-count;
+    in property <string> count-text;
+    in property <string> error;
+    in property <bool> filtered;
+    in property <TableSpec> returns-spec;
+    in property <[TableRow]> returns;
+    in property <[string]> returns-totals;
+    in property <bool> can-sell;
+    callback search(string);
+    callback dates-changed();
+    callback set-preset(string);
+    callback set-status(string);
+    callback set-cashier(string);
+    callback set-tab(string);
+    callback sort(int);
+    callback page-changed(int);
+    callback open(string);
+    callback open-return(string);
+    callback clear-filters();
+    callback new-bill();
+
+    // ----- Detail drawer -----
+    in property <bool> detail-open;
+    in property <bool> d-loading;
+    in property <string> d-title;
+    in property <string> d-sub;
+    in property <string> d-status;
+    in property <int> d-version: 1;
+    in property <bool> d-returned;
+    in property <string> d-type;
+    in property <string> d-total;
+    in property <string> d-items;
+    in property <string> d-note;
+    // 3 = a saved edit, 2 = a print failure.
+    in property <int> d-note-tone: 3;
+    in property <[BillLine]> d-lines;
+    in property <[KeyValueItem]> d-sums;
+    in property <[KeyValueItem]> d-tenders;
+    in property <[KeyValueItem]> d-customer;
+    in property <[KeyValueItem]> d-rx;
+    in property <[BillEvent]> d-events;
+    in property <bool> can-return;
+    in property <bool> can-void;
+    in property <bool> can-edit;
+    // "print", "print-thermal", "print-a4", "return", "exchange", "edit", "void", "close".
+    callback detail-action(string);
+
+    // ----- Return flow -----
+    in property <string> r-title;
+    in property <string> r-sub;
+    in property <[ReturnRow]> r-rows;
+    in property <[string]> r-modes;
+    in property <string> r-mode: "Cash";
+    in-out property <string> r-reason;
+    in property <string> r-estimate;
+    in property <string> r-count;
+    in property <string> r-error;
+    in property <bool> r-busy;
+    in property <bool> r-exchange;
+    in property <bool> r-done;
+    in property <string> r-done-text;
+    in property <[KeyValueItem]> r-result;
+    callback return-qty(int, string);
+    callback return-damage(int, bool);
+    callback return-all();
+    callback return-mode(string);
+    callback return-save();
+    // "back", "print", "new-bill".
+    callback return-action(string);
+
+    // ----- Edit mode -----
+    in property <string> e-title;
+    in property <string> e-banner;
+    in property <[EditRow]> e-rows;
+    in property <[string]> e-blockers;
+    in property <[string]> e-warnings;
+    in property <[KeyValueItem]> e-sums;
+    in property <string> e-original;
+    in property <string> e-new;
+    in property <string> e-delta;
+    // 0 = no difference, 1 = collect from the customer, -1 = refund.
+    in property <int> e-delta-kind;
+    in property <[KeyValueItem]> e-settle;
+    in property <[string]> e-modes;
+    in property <string> e-mode: "Cash";
+    in-out property <string> e-reference;
+    in-out property <string> e-reason;
+    in property <bool> e-requires-reason;
+    in property <string> e-reason-error;
+    in property <bool> e-ack-needed;
+    in property <bool> e-ack;
+    in property <bool> e-busy;
+    in property <bool> e-loading;
+    in property <bool> e-can-save;
+    in property <string> e-error;
+    callback edit-qty(int, string);
+    callback edit-discount(int, string);
+    callback edit-remove(int);
+    callback edit-add();
+    callback edit-mode(string);
+    callback edit-ack(bool);
+    // The reason or the reference changed.
+    callback edit-changed();
+    callback edit-save();
+    callback edit-cancel();
+}
+
+// Label on the left, amount on the right.
+component SumRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> strong;
+    spacing: Theme.s2;
+    Text {
+        text: root.label;
+        color: root.strong ? Theme.text-primary : Theme.text-secondary;
+        font-weight: root.strong ? Theme.weight-semibold : Theme.weight-normal;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text-primary;
+        font-weight: root.strong ? Theme.weight-semibold : Theme.weight-normal;
+        font-size: root.strong ? Theme.font-lg : Theme.font-base;
+        horizontal-alignment: right;
+    }
+}
+
+// Small title of a block in the drawer or in a side panel.
+component BlockTitle inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-sm;
+    font-weight: Theme.weight-semibold;
+    height: 20px;
+    vertical-alignment: center;
+}
+
+// Column titles of a line grid. The widths match the rows below it.
+component GridHead inherits Rectangle {
+    in property <[string]> titles;
+    in property <[length]> widths;
+    in property <length> tail: 0px;
+    height: Theme.compact ? 26px : 30px;
+    background: Theme.muted;
+    border-radius: Theme.radius-inner;
+    HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3 + root.tail;
+        spacing: Theme.s2;
+        Text {
+            text: root.titles[0];
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 80px;
+            overflow: elide;
+        }
+        for t[i] in root.titles: Text {
+            visible: i > 0;
+            width: i > 0 ? root.widths[i] : 0px;
+            text: t;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+}
+
+// A scroll area for a column of blocks.
+component Scroll inherits Flickable {
+    content-width: self.width;
+    content-height: lay.preferred-height;
+    lay := VerticalLayout {
+        width: parent.width;
+        spacing: Theme.gap;
+        alignment: start;
+        @children
+    }
+}
+
+component BillsList inherits VerticalLayout {
+    spacing: Theme.gap;
+    init => { search.focus-input(); }
+    public function focus-search() { search.focus-input(); }
+
+    HorizontalLayout {
+        height: Theme.size-lg + 4px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: "Bills";
+                color: Theme.text-primary;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+            }
+            Muted { text: "Find a bill, print it again, return items, or correct it."; overflow: elide; }
+        }
+        if BillsState.can-sell: VerticalLayout {
+            alignment: center;
+            Btn { text: "New bill"; icon: "shopping-cart"; kind: "primary"; key-hint: "F12"; clicked => { BillsState.new-bill(); } }
+        }
+    }
+
+    Tabs {
+        tabs: BillsState.tabs;
+        current: BillsState.tab;
+        selected(id) => { BillsState.set-tab(id); }
+    }
+
+    // Filter bar: search, dates, cashier.
+    HorizontalLayout {
+        spacing: Theme.s2;
+        search := TextField {
+            horizontal-stretch: 1;
+            min-width: 180px;
+            icon: "search";
+            text <=> BillsState.query;
+            placeholder: BillsState.tab == "bills" ? "Bill number, customer name or phone" : "Credit note or bill number";
+            label: "Search bills";
+            edited(t) => { BillsState.search(t); }
+            accepted(t) => { BillsState.search(t); }
+        }
+        DateField {
+            width: Theme.compact ? 168px : 188px;
+            label: "From date";
+            value <=> BillsState.from;
+            changed => { BillsState.dates-changed(); }
+        }
+        DateField {
+            width: Theme.compact ? 168px : 188px;
+            label: "To date";
+            value <=> BillsState.to;
+            changed => { BillsState.dates-changed(); }
+        }
+        if BillsState.tab == "bills": Rectangle {
+            width: cb.preferred-width;
+            horizontal-stretch: 0;
+            cb := Btn {
+                width: parent.width;
+                text: BillsState.cashier-label;
+                icon: "user";
+                accessible-label: "Cashier filter: " + BillsState.cashier-label;
+                clicked => { cash-menu.show(); }
+            }
+            cash-menu := PopupWindow {
+                x: parent.width - 220px;
+                y: parent.height + 4px;
+                width: 220px;
+                height: cash-list.wanted-height;
+                cash-list := MenuList {
+                    heading: "Cashier";
+                    items: BillsState.cashiers;
+                    picked(id) => {
+                        cash-menu.close();
+                        BillsState.set-cashier(id);
+                    }
+                }
+            }
+        }
+    }
+
+    // Status chips and date presets.
+    HorizontalLayout {
+        spacing: Theme.s1-5;
+        if BillsState.tab == "bills": HorizontalLayout {
+            spacing: Theme.s1-5;
+            for s in BillsState.statuses: FilterChip {
+                text: s.label;
+                count: s.count;
+                checked: BillsState.status == s.id;
+                toggled => { BillsState.set-status(s.id); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        for p in [{ id: "today", label: "Today" }, { id: "yesterday", label: "Yesterday" }, { id: "week", label: "7 days" }, { id: "month", label: "This month" }, { id: "all", label: "All dates" }]: FilterChip {
+            text: p.label;
+            checked: BillsState.preset == p.id;
+            toggled => { BillsState.set-preset(p.id); }
+        }
+    }
+
+    if BillsState.error != "": Banner { tone: 2; text: BillsState.error; action: "Try again"; action-clicked => { BillsState.search(BillsState.query); } }
+
+    if BillsState.tab == "bills": Table {
+        vertical-stretch: 1;
+        label: "Bills";
+        spec: BillsState.spec;
+        rows: BillsState.rows;
+        totals: BillsState.totals;
+        sort-column: BillsState.sort-column;
+        sort-ascending: BillsState.sort-ascending;
+        loading: BillsState.loading;
+        page: BillsState.page;
+        page-count: BillsState.page-count;
+        count-text: BillsState.count-text;
+        empty-icon: "receipt-text";
+        empty-title: BillsState.filtered ? "No bill matches these filters" : "No bills yet";
+        empty-text: BillsState.filtered ? "Change the dates, the status or the search text." : "Each completed sale shows here. You can print it again, return items, or correct it.";
+        empty-action: BillsState.filtered ? "Clear the filters" : BillsState.can-sell ? "New bill" : "";
+        empty-action-clicked => {
+            if (BillsState.filtered) { BillsState.clear-filters(); } else { BillsState.new-bill(); }
+        }
+        row-actions: [{ id: "open", label: "Open the bill", icon: "eye" }];
+        sort(c) => { BillsState.sort(c); }
+        page-changed(p) => { BillsState.page-changed(p); }
+        row-activated(i) => { BillsState.open(BillsState.rows[i].id); }
+        row-action(a, id) => { BillsState.open(id); }
+    }
+
+    if BillsState.tab == "returns": Table {
+        vertical-stretch: 1;
+        label: "Returns";
+        spec: BillsState.returns-spec;
+        rows: BillsState.returns;
+        totals: BillsState.returns-totals;
+        loading: BillsState.loading;
+        count-text: BillsState.count-text;
+        empty-icon: "undo-2";
+        empty-title: BillsState.filtered ? "No return matches these filters" : "No returns yet";
+        empty-text: "To return items, open the bill and select Return. Each return makes a credit note.";
+        empty-action: "Show the bills";
+        empty-action-clicked => { BillsState.set-tab("bills"); }
+        row-actions: [{ id: "open", label: "Open the bill of this return", icon: "eye" }];
+        row-activated(i) => { BillsState.open-return(BillsState.returns[i].id); }
+        row-action(a, id) => { BillsState.open-return(id); }
+    }
+}
+
+component ReturnView inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        height: Theme.size-lg + 4px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            IconBtn { icon: "chevron-left"; label: "Back to the bills"; clicked => { BillsState.return-action("back"); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: BillsState.r-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+            Muted { text: BillsState.r-sub; overflow: elide; }
+        }
+    }
+
+    // Result of a saved return.
+    if BillsState.r-done: Scroll {
+        vertical-stretch: 1;
+        Banner { tone: 3; text: BillsState.r-done-text; }
+        Surface {
+            min-height: res.min-height;
+            accessible-role: groupbox;
+            accessible-label: "Refund";
+            res := VerticalLayout {
+                padding: Theme.card-padding;
+                spacing: Theme.s2;
+                Text { text: "Give the refund in this way"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+                for kv[i] in BillsState.r-result: SumRow { label: kv.label; value: kv.value; strong: i == 1; }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Btn { text: "Back to the bills"; kind: "primary"; clicked => { BillsState.return-action("back"); } }
+            Btn { text: "Print the credit note"; icon: "printer"; clicked => { BillsState.return-action("print"); } }
+            if BillsState.r-exchange && BillsState.can-sell: Btn { text: "Start the new bill"; icon: "shopping-cart"; clicked => { BillsState.return-action("new-bill"); } }
+        }
+    }
+
+    if !BillsState.r-done: HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.gap;
+
+        // Lines of the bill.
+        Surface {
+            horizontal-stretch: 1;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: "Items to return";
+            VerticalLayout {
+                padding: Theme.s2;
+                spacing: Theme.s1;
+                HorizontalLayout {
+                    padding-left: Theme.s2;
+                    height: Theme.size-lg;
+                    spacing: Theme.s2;
+                    Text { text: "Items to return"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; Btn { text: "Return all items"; small: true; kind: "ghost"; clicked => { BillsState.return-all(); } } }
+                }
+                GridHead { titles: ["Item", "Sold", "Return qty", "Damaged"]; widths: [0px, 76px, 96px, 84px]; }
+                Scroll {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        for r[i] in BillsState.r-rows: Rectangle {
+                            min-height: rl.min-height;
+                            rl := VerticalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3;
+                                padding-top: Theme.s1;
+                                padding-bottom: Theme.s1;
+                                HorizontalLayout {
+                                    spacing: Theme.s2;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        min-width: 80px;
+                                        Text { text: r.name; color: Theme.text-primary; overflow: elide; }
+                                        if r.sub != "": Muted { text: r.sub; overflow: elide; }
+                                    }
+                                    Text { width: 76px; text: r.sold; color: Theme.text-secondary; horizontal-alignment: right; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 96px;
+                                        TextField {
+                                            text: r.qty;
+                                            placeholder: "0";
+                                            align-end: true;
+                                            has-error: r.error != "";
+                                            label: "Quantity to return of " + r.name + ". Sold: " + r.sold;
+                                            edited(t) => { BillsState.return-qty(i, t); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        width: 84px;
+                                        alignment: end;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Check {
+                                                checked: r.damage;
+                                                accessible-label: "Put " + r.name + " in damaged stock";
+                                                toggled(v) => { BillsState.return-damage(i, v); }
+                                            }
+                                        }
+                                    }
+                                }
+                                if r.error != "": Text { text: r.error; color: Theme.error; font-size: Theme.font-sm; horizontal-alignment: right; wrap: word-wrap; }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Refund panel.
+        Surface {
+            width: Theme.compact ? 296px : 340px;
+            accessible-role: groupbox;
+            accessible-label: "Refund";
+            VerticalLayout {
+                padding: Theme.card-padding;
+                spacing: Theme.s2;
+                alignment: start;
+                Text { text: BillsState.r-exchange ? "Exchange" : "Refund"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+                if BillsState.r-exchange: Muted { text: "The return makes a credit note. The new bill uses the credit note as a payment."; wrap: word-wrap; }
+                if !BillsState.r-exchange: BlockTitle { text: "Refund by"; }
+                if !BillsState.r-exchange: Select {
+                    label: "Refund mode";
+                    options: BillsState.r-modes;
+                    value: BillsState.r-mode;
+                    selected(v) => { BillsState.return-mode(v); }
+                }
+                if !BillsState.r-exchange: Muted { text: "Value that the customer paid with khata, a voucher or points goes back to that payment first."; wrap: word-wrap; }
+                BlockTitle { text: "Reason"; }
+                TextField { text <=> BillsState.r-reason; label: "Reason for the return"; placeholder: "Example: wrong item"; }
+                Rectangle { height: 1px; background: Theme.border; }
+                SumRow { label: BillsState.r-count; value: ""; }
+                SumRow { label: "Estimated refund"; value: BillsState.r-estimate; strong: true; }
+                if BillsState.r-error != "": Banner { tone: 2; text: BillsState.r-error; }
+                Btn {
+                    text: BillsState.r-busy ? "Saving…" : BillsState.r-exchange ? "Save the return and continue" : "Save the return";
+                    icon: "undo-2";
+                    kind: "primary";
+                    large: true;
+                    enabled: !BillsState.r-busy;
+                    clicked => { BillsState.return-save(); }
+                }
+                Muted { text: "\"Damaged\" keeps the item out of the stock for sale."; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+component EditView inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        height: Theme.size-lg + 4px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: BillsState.e-title;
+                color: Theme.text-primary;
+                font-size: Theme.font-xl;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+            Muted { text: "Edit mode"; }
+        }
+        VerticalLayout { alignment: center; Btn { text: "Cancel the edit"; kind: "ghost"; enabled: !BillsState.e-busy; clicked => { BillsState.edit-cancel(); } } }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: BillsState.e-busy ? "Saving…" : "Save the changes";
+                icon: "save";
+                kind: "primary";
+                enabled: BillsState.e-can-save && !BillsState.e-busy && !BillsState.e-loading;
+                clicked => { BillsState.edit-save(); }
+            }
+        }
+    }
+
+    Banner { tone: 4; text: BillsState.e-banner; }
+    for b in BillsState.e-blockers: Banner { tone: 2; text: b; }
+    if BillsState.e-error != "": Banner { tone: 2; text: BillsState.e-error; }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.gap;
+
+        Surface {
+            horizontal-stretch: 1;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: "Lines of the bill";
+            VerticalLayout {
+                padding: Theme.s2;
+                spacing: Theme.s1;
+                HorizontalLayout {
+                    padding-left: Theme.s2;
+                    height: Theme.size-lg;
+                    spacing: Theme.s2;
+                    Text { text: "Lines"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; Btn { text: "Add a product"; icon: "plus"; small: true; enabled: !BillsState.e-busy; clicked => { BillsState.edit-add(); } } }
+                }
+                GridHead { titles: ["Item", "Qty", "Discount", "Total (₹)"]; widths: [0px, 84px, 92px, 96px]; tail: Theme.size-md + Theme.s2; }
+                if BillsState.e-rows.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    // The x and y values keep the empty state out of the layout, so that its width does not make a binding loop.
+                    EmptyState {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        icon: "receipt-text";
+                        title: "The bill has no lines";
+                        text: "A bill needs one line or more. To cancel the bill, use Void.";
+                        action: "Add a product";
+                        action-icon: "plus";
+                        action-clicked => { BillsState.edit-add(); }
+                    }
+                }
+                if BillsState.e-rows.length > 0: Scroll {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        for r[i] in BillsState.e-rows: Rectangle {
+                            min-height: el.min-height;
+                            el := VerticalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3;
+                                padding-top: Theme.s1;
+                                padding-bottom: Theme.s1;
+                                HorizontalLayout {
+                                    spacing: Theme.s2;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        min-width: 80px;
+                                        HorizontalLayout {
+                                            spacing: Theme.s1-5;
+                                            Text { text: r.name; color: Theme.text-primary; overflow: elide; vertical-alignment: center; }
+                                            if r.is-new: VerticalLayout { alignment: center; Tag { text: "New"; tone: 1; } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                        if r.sub != "": Muted { text: r.sub; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 84px;
+                                        TextField {
+                                            text: r.qty;
+                                            align-end: true;
+                                            has-error: r.error != "";
+                                            enabled: !BillsState.e-busy;
+                                            label: "Quantity of " + r.name;
+                                            edited(t) => { BillsState.edit-qty(i, t); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        width: 92px;
+                                        TextField {
+                                            text: r.discount;
+                                            placeholder: "0";
+                                            align-end: true;
+                                            enabled: !BillsState.e-busy;
+                                            label: "Discount of " + r.name + ". A percent (5%) or an amount (10)";
+                                            edited(t) => { BillsState.edit-discount(i, t); }
+                                        }
+                                    }
+                                    Text { width: 96px; text: r.total; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconBtn { icon: "trash"; label: "Remove " + r.name; tip-side: "left"; enabled: !BillsState.e-busy; clicked => { BillsState.edit-remove(i); } }
+                                    }
+                                }
+                                if r.error != "": Text { text: r.error; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface {
+            width: Theme.compact ? 300px : 348px;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: "Difference and payment";
+            Scroll {
+                x: Theme.card-padding;
+                y: Theme.card-padding;
+                width: parent.width - 2 * Theme.card-padding;
+                height: parent.height - 2 * Theme.card-padding;
+                VerticalLayout {
+                    spacing: Theme.s2;
+                    Text { text: "Difference"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+                    SumRow { label: "Bill total before"; value: BillsState.e-original; }
+                    SumRow { label: "Bill total now"; value: BillsState.e-new; }
+                    Rectangle {
+                        height: Theme.compact ? 52px : 60px;
+                        border-radius: Theme.radius-element;
+                        background: BillsState.e-delta-kind > 0 ? Theme.warning-muted : BillsState.e-delta-kind < 0 ? Theme.info-muted : Theme.muted;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: (BillsState.e-delta-kind > 0 ? "Collect from the customer " : BillsState.e-delta-kind < 0 ? "Refund to the customer " : "No difference ") + BillsState.e-delta;
+                        HorizontalLayout {
+                            padding-left: Theme.s3;
+                            padding-right: Theme.s3;
+                            spacing: Theme.s2;
+                            Text {
+                                text: BillsState.e-loading ? "Calculating…" : BillsState.e-delta-kind > 0 ? "Collect from the customer" : BillsState.e-delta-kind < 0 ? "Refund to the customer" : "No difference to pay";
+                                color: BillsState.e-delta-kind > 0 ? Theme.text-warning : BillsState.e-delta-kind < 0 ? Theme.text-info : Theme.text-secondary;
+                                font-weight: Theme.weight-medium;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: BillsState.e-delta;
+                                color: BillsState.e-delta-kind > 0 ? Theme.text-warning : BillsState.e-delta-kind < 0 ? Theme.text-info : Theme.text-secondary;
+                                font-size: Theme.font-xl;
+                                font-weight: Theme.weight-semibold;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                    if BillsState.e-delta-kind > 0: BlockTitle { text: "Collect by"; }
+                    if BillsState.e-delta-kind > 0: Select {
+                        label: "Payment mode for the difference";
+                        options: BillsState.e-modes;
+                        value: BillsState.e-mode;
+                        selected(v) => { BillsState.edit-mode(v); }
+                    }
+                    if BillsState.e-delta-kind > 0 && (BillsState.e-mode == "UPI" || BillsState.e-mode == "Card"): TextField {
+                        text <=> BillsState.e-reference;
+                        label: "Payment reference";
+                        placeholder: "Reference number (optional)";
+                        edited => { BillsState.edit-changed(); }
+                    }
+                    if BillsState.e-delta-kind < 0: BlockTitle { text: "Refund goes to"; }
+                    if BillsState.e-delta-kind < 0: VerticalLayout {
+                        spacing: Theme.s1;
+                        for s in BillsState.e-settle: SumRow { label: s.label; value: s.value; }
+                    }
+                    if BillsState.e-delta-kind < 0: Muted { text: "A UPI or card payment gets its refund in cash."; wrap: word-wrap; }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+                    BlockTitle { text: BillsState.e-requires-reason ? "Reason (necessary)" : "Reason (optional)"; }
+                    TextField {
+                        text <=> BillsState.e-reason;
+                        label: "Reason for the edit";
+                        placeholder: "Example: wrong quantity";
+                        has-error: BillsState.e-reason-error != "";
+                        enabled: !BillsState.e-busy;
+                        edited => { BillsState.edit-changed(); }
+                    }
+                    if BillsState.e-reason-error != "": Text { text: BillsState.e-reason-error; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; }
+                    if BillsState.e-ack-needed: Check {
+                        text: "I know that this bill is from an earlier GST month";
+                        checked: BillsState.e-ack;
+                        toggled(v) => { BillsState.edit-ack(v); }
+                    }
+                    for w in BillsState.e-warnings: Banner { tone: 4; text: w; }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    for s in BillsState.e-sums: SumRow { label: s.label; value: s.value; }
+                }
+            }
+        }
+    }
+}
+
+export component BillsScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        if BillsState.view == "list": BillsList { }
+        if BillsState.view == "return": ReturnView { }
+        if BillsState.view == "edit": EditView { }
+    }
+
+    Drawer {
+        open: BillsState.detail-open && BillsState.view == "list";
+        title: BillsState.d-title;
+        subtitle: BillsState.d-sub;
+        panel-width: Theme.compact ? 440px : 500px;
+        close => { BillsState.detail-action("close"); }
+
+        if BillsState.d-loading: VerticalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            Skeleton { height: 28px; }
+            Skeleton { height: 120px; }
+            Skeleton { height: 80px; }
+        }
+        if !BillsState.d-loading: HorizontalLayout {
+            spacing: Theme.s1-5;
+            alignment: start;
+            Tag {
+                text: BillsState.d-status == "VOIDED" ? "Voided" : "Posted";
+                icon: BillsState.d-status == "VOIDED" ? "circle-x" : "circle-check";
+                tone: BillsState.d-status == "VOIDED" ? 2 : 3;
+            }
+            if BillsState.d-version > 1: Tag { text: "Revised (v" + BillsState.d-version + ")"; icon: "pencil"; tone: 1; }
+            if BillsState.d-returned: Tag { text: "Has a return"; icon: "undo-2"; tone: 4; }
+            Tag { text: BillsState.d-type; }
+        }
+        if !BillsState.d-loading: HorizontalLayout {
+            spacing: Theme.s1-5;
+            SplitButton {
+                text: "Print";
+                icon: "printer";
+                items: [{ id: "print-thermal", label: "Thermal receipt", icon: "receipt-text" }, { id: "print-a4", label: "A4 invoice", icon: "file-text" }];
+                clicked => { BillsState.detail-action("print"); }
+                picked(id) => { BillsState.detail-action(id); }
+            }
+            if BillsState.can-edit: Btn { text: "Edit"; icon: "pencil"; clicked => { BillsState.detail-action("edit"); } }
+            if BillsState.can-return: Btn { text: "Return"; icon: "undo-2"; clicked => { BillsState.detail-action("return"); } }
+            if BillsState.can-return: Btn { text: "Exchange"; icon: "repeat"; clicked => { BillsState.detail-action("exchange"); } }
+            Rectangle { horizontal-stretch: 1; }
+            if BillsState.can-void: IconBtn { icon: "trash"; label: "Void the bill"; tip-side: "left"; clicked => { BillsState.detail-action("void"); } }
+        }
+        if !BillsState.d-loading && BillsState.d-note != "": Banner { tone: BillsState.d-note-tone; text: BillsState.d-note; action: BillsState.d-note-tone == 2 ? "Retry" : "Print"; action-clicked => { BillsState.detail-action("print"); } }
+
+        if !BillsState.d-loading: Scroll {
+            vertical-stretch: 1;
+            // Lines.
+            VerticalLayout {
+                spacing: Theme.s1;
+                GridHead { titles: ["Item", "Qty", "Price", "Total (₹)"]; widths: [0px, 64px, 76px, 84px]; }
+                for l in BillsState.d-lines: Rectangle {
+                    min-height: dl.min-height;
+                    dl := HorizontalLayout {
+                        padding-left: Theme.s3;
+                        padding-right: Theme.s3;
+                        padding-top: Theme.s1;
+                        padding-bottom: Theme.s1;
+                        spacing: Theme.s2;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 80px;
+                            Text { text: l.name; color: Theme.text-primary; overflow: elide; }
+                            if l.sub != "": Muted { text: l.sub; wrap: word-wrap; }
+                        }
+                        Text { width: 64px; text: l.qty; color: Theme.text-primary; horizontal-alignment: right; }
+                        Text { width: 76px; text: l.price; color: Theme.text-secondary; horizontal-alignment: right; }
+                        Text { width: 84px; text: l.total; color: Theme.text-primary; horizontal-alignment: right; }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+            }
+            // Tax split and total.
+            VerticalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s1;
+                for s in BillsState.d-sums: SumRow { label: s.label; value: s.value; }
+                SumRow { label: "Total · " + BillsState.d-items; value: BillsState.d-total; strong: true; }
+            }
+            VerticalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s1;
+                BlockTitle { text: "Paid by (net)"; }
+                for s in BillsState.d-tenders: SumRow { label: s.label; value: s.value; }
+                if BillsState.d-tenders.length == 0: Muted { text: "No payment on this bill."; }
+            }
+            VerticalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s1;
+                BlockTitle { text: "Customer"; }
+                KeyValueList { items: BillsState.d-customer; label-width: 120px; }
+            }
+            if BillsState.d-rx.length > 0: VerticalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s1;
+                BlockTitle { text: "Prescription"; }
+                KeyValueList { items: BillsState.d-rx; label-width: 120px; }
+            }
+            // History as a timeline.
+            VerticalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s1;
+                BlockTitle { text: "History"; }
+                for ev[i] in BillsState.d-events: HorizontalLayout {
+                    spacing: Theme.s2;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: ev.title + ". " + ev.text + ". " + ev.time;
+                    // Dot and line of the timeline.
+                    Rectangle {
+                        width: 24px;
+                        Rectangle {
+                            x: 11px;
+                            y: 24px;
+                            width: 2px;
+                            height: parent.height - 24px;
+                            background: Theme.border-emphasized;
+                            visible: i < BillsState.d-events.length - 1;
+                        }
+                        Rectangle {
+                            y: 0px;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 12px;
+                            background: ev.tone == 2 ? Theme.error-muted : ev.tone == 3 ? Theme.success-muted : ev.tone == 4 ? Theme.warning-muted : ev.tone == 1 ? Theme.info-muted : Theme.neutral;
+                            Icon {
+                                x: 5px;
+                                y: 5px;
+                                name: ev.icon;
+                                size: 14px;
+                                colour: ev.tone == 2 ? Theme.text-error : ev.tone == 3 ? Theme.text-success : ev.tone == 4 ? Theme.text-warning : ev.tone == 1 ? Theme.text-info : Theme.icon-secondary;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        padding-bottom: Theme.s3;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            Text { text: ev.title; color: Theme.text-primary; font-weight: Theme.weight-medium; horizontal-stretch: 1; overflow: elide; }
+                            Muted { text: ev.time; horizontal-alignment: right; }
+                        }
+                        if ev.text != "": Text { text: ev.text; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                    }
+                }
+            }
+        }
+    }
+}

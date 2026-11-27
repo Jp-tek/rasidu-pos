@@ -1,0 +1,88 @@
+// Reorder: products at or below the reorder level, grouped by supplier. The user changes the
+// quantities and makes one draft purchase order for each supplier.
+// Controller: src/screens/reorder.rs.
+import { Theme } from "../theme.slint";
+import { Btn, Surface } from "../components/base.slint";
+import { Banner } from "../components/feedback.slint";
+import { PageHeader, Stat } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
+
+export global ReorderState {
+    in property <bool> can-edit;
+    in property <bool> loading;
+    in property <GridSpec> spec;
+    in property <[GridRow]> rows;
+    in-out property <int> focus-row;
+    in-out property <int> focus-col;
+    in-out property <int> focus-seq;
+    in property <string> n-selected;
+    in property <string> n-orders;
+    in property <string> total;
+    in property <string> error;
+    in property <bool> saving;
+    callback refresh();
+    callback cell-edited(int, int, string);
+    callback cell-accepted(int, int);
+    callback toggled(int, bool);
+    callback header-action(int);
+    callback create();
+    callback open-products();
+}
+
+export component ReorderScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            title: "Reorder";
+            subtitle: "Products at or below the reorder level. The quantity covers 30 days of sales or two times the level.";
+            VerticalLayout {
+                alignment: center;
+                Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { ReorderState.refresh(); } }
+            }
+            if ReorderState.can-edit: VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: ReorderState.saving ? "Saving…" : "Create purchase orders";
+                    icon: "clipboard-list";
+                    kind: "primary";
+                    enabled: !ReorderState.saving && ReorderState.n-selected != "0";
+                    clicked => { ReorderState.create(); }
+                }
+            }
+        }
+        if ReorderState.error != "": Banner { tone: 2; text: ReorderState.error; }
+        EditGrid {
+            vertical-stretch: 1;
+            label: "Reorder suggestions";
+            spec: ReorderState.spec;
+            rows: ReorderState.rows;
+            checkable: true;
+            hint: "Change the quantity or the rate when you want. Clear the check box of a product that you do not want to order.";
+            focus-row <=> ReorderState.focus-row;
+            focus-col <=> ReorderState.focus-col;
+            focus-seq <=> ReorderState.focus-seq;
+            empty-icon: "repeat";
+            empty-title: ReorderState.loading ? "Loading…" : "Nothing to reorder";
+            empty-text: ReorderState.loading ? "" : "No product is at or below its reorder level. Set a reorder level on a product to get a suggestion here.";
+            empty-action: ReorderState.loading ? "" : "Open the products";
+            empty-action-clicked => { ReorderState.open-products(); }
+            edited(r, c, t) => { ReorderState.cell-edited(r, c, t); }
+            accepted(r, c) => { ReorderState.cell-accepted(r, c); }
+            toggled(r, v) => { ReorderState.toggled(r, v); }
+            header-action(r) => { ReorderState.header-action(r); }
+        }
+        Surface {
+            height: Theme.compact ? 50px : 58px;
+            HorizontalLayout {
+                padding-left: Theme.card-padding;
+                padding-right: Theme.card-padding;
+                spacing: Theme.s6;
+                Stat { label: "Products selected"; value: ReorderState.n-selected; }
+                Stat { label: "Orders to make"; value: ReorderState.n-orders; }
+                Rectangle { horizontal-stretch: 1; }
+                Stat { label: "Total, without tax"; value: ReorderState.total; strong: true; end: true; }
+            }
+        }
+    }
+}

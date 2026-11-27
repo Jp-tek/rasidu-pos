@@ -1,0 +1,309 @@
+// Cabinet components: CabinetView (front view of a storage unit with its bins) and LocationBadge.
+// Owner: the locations screen. Other screens import these components and do not change them.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+// One bin (a drawer or a merged block) of a unit.
+// tone: 0 none, 1 to pick, 2 picked, 3 other bin of the product, 4 match.
+// up, down, left, right: index of the neighbour bin for the arrow keys. -1 = no neighbour.
+export struct CabBin {
+    id: string,
+    code: string,
+    label: string,
+    row: int,
+    col: int,
+    row-span: int,
+    col-span: int,
+    count: int,
+    disabled: bool,
+    selected: bool,
+    stop: string,
+    tone: int,
+    up: int,
+    down: int,
+    left: int,
+    right: int,
+}
+
+export struct CabUnit {
+    id: string,
+    name: string,
+    short: string,
+    rows: int,
+    cols: int,
+    locked: bool,
+    bins: [CabBin],
+}
+
+// Where a product is. Text example: "Cab 1 · B3". Old rack text: "Rack: D1" with `muted`.
+// An empty text shows nothing and takes no width.
+export component LocationBadge inherits Rectangle {
+    in property <string> text;
+    // The unit is a locked cabinet.
+    in property <bool> locked;
+    // Old free rack text, not a mapped bin.
+    in property <bool> muted;
+    // Number of other bins. Example: "+1".
+    in property <string> more;
+    private property <color> fg: root.muted ? Theme.text-secondary : Theme.text-primary;
+    visible: root.text != "";
+    height: 20px;
+    width: root.text == "" ? 0px : lay.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-inner;
+    border-width: root.muted ? Theme.border-width : 0px;
+    border-color: Theme.border-emphasized;
+    background: root.muted ? transparent : Theme.neutral;
+    accessible-role: AccessibleRole.text;
+    accessible-label: (root.muted ? "Rack text " : "Location ") + root.text + (root.locked ? ", locked cabinet" : "") + (root.more != "" ? ", and " + root.more + " more" : "");
+    lay := HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 6px;
+        spacing: 3px;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.locked ? "lock" : "map-pin"; size: 11px; colour: root.locked ? Theme.text-warning : Theme.icon-secondary; }
+        }
+        Text {
+            width: min(self.preferred-width, 132px);
+            text: root.text;
+            color: root.fg;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.more != "": Text {
+            text: root.more;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Front view of a unit. Each bin is a drawer face with a pull handle.
+// mode: "display" (read only), "select" (pick one bin), "design" (select many bins, edit).
+// The owner keeps the selection: `bin-activated(index, extend)` asks for a change.
+//   extend = false: select only this bin. extend = true: add or remove this bin.
+// Keys: arrows move, Shift+arrow extends, Space selects, Enter opens the bin (`bin-opened`).
+export component CabinetView inherits Rectangle {
+    in property <CabUnit> unit;
+    // Small size for the pick panel and for previews.
+    in property <bool> small: false;
+    in property <string> mode: "display";
+    in property <bool> show-title: true;
+    in property <bool> show-counts: true;
+    in-out property <int> cursor: 0;
+    out property <bool> has-focus: fs.has-focus;
+    callback bin-activated(int, bool);
+    callback bin-opened(int);
+    public function focus-grid() { fs.focus(); }
+
+    private property <bool> active: root.mode != "display";
+    private property <length> gap: root.small ? 2px : 4px;
+    private property <length> pad: root.small ? 4px : 6px;
+    private property <length> cell-h: root.small ? 26px : (Theme.compact ? 44px : 54px);
+    private property <length> max-cell: root.small ? 52px : 108px;
+    private property <length> title-h: root.show-title ? (root.small ? 20px : 28px) : 0px;
+    private property <int> cols: max(1, root.unit.cols);
+    private property <int> rows: max(1, root.unit.rows);
+    private property <length> grid-w: min(root.width, root.cols * root.max-cell + (root.cols - 1) * root.gap + 2 * root.pad);
+    private property <length> cell-w: (root.grid-w - 2 * root.pad - (root.cols - 1) * root.gap) / root.cols;
+    private property <bool> show-codes: root.cell-w >= 24px;
+
+    function move(to: int, extend: bool) {
+        if (to >= 0 && to < root.unit.bins.length) {
+            root.cursor = to;
+            if (extend && root.mode == "design") { root.bin-activated(to, true); }
+        }
+    }
+
+    height: root.title-h + root.rows * root.cell-h + (root.rows - 1) * root.gap + 2 * root.pad;
+    min-width: root.cols * (root.small ? 20px : 30px) + 2 * root.pad;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.unit.name + ", " + root.rows + " rows by " + root.cols + " columns" + (root.unit.locked ? ", locked" : "");
+
+    if root.show-title: HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.grid-w;
+        height: root.title-h;
+        spacing: Theme.s1-5;
+        padding-bottom: root.small ? 2px : 4px;
+        Text {
+            text: root.unit.name;
+            color: root.small ? Theme.text-secondary : Theme.text-primary;
+            font-size: root.small ? Theme.font-sm : Theme.font-base;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.unit.locked: VerticalLayout {
+            alignment: center;
+            Icon { name: "lock"; size: root.small ? 11px : 13px; colour: Theme.text-warning; }
+        }
+        if root.unit.locked && !root.small: Text {
+            text: "Locked";
+            color: Theme.text-warning;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+
+    // Frame and back wall.
+    Rectangle {
+        x: 0;
+        y: root.title-h;
+        width: root.grid-w;
+        height: root.height - root.title-h;
+        border-radius: root.small ? 5px : Theme.radius-element;
+        border-width: root.small ? 1px : 2px;
+        border-color: Theme.border-emphasized;
+        background: Theme.neutral;
+    }
+
+    fs := FocusScope {
+        x: 0;
+        y: root.title-h;
+        width: root.grid-w;
+        height: root.height - root.title-h;
+        enabled: root.active;
+        key-pressed(e) => {
+            if (root.unit.bins.length == 0) { return reject; }
+            if (e.text == Key.UpArrow) { root.move(root.unit.bins[root.cursor].up, e.modifiers.shift); return accept; }
+            if (e.text == Key.DownArrow) { root.move(root.unit.bins[root.cursor].down, e.modifiers.shift); return accept; }
+            if (e.text == Key.LeftArrow) { root.move(root.unit.bins[root.cursor].left, e.modifiers.shift); return accept; }
+            if (e.text == Key.RightArrow) { root.move(root.unit.bins[root.cursor].right, e.modifiers.shift); return accept; }
+            if (e.text == " ") { root.bin-activated(root.cursor, root.mode == "design"); return accept; }
+            if (e.text == Key.Return) {
+                if (root.mode == "design") { root.bin-opened(root.cursor); } else { root.bin-activated(root.cursor, false); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    for b[i] in root.unit.bins: cell := Rectangle {
+        private property <bool> picked: b.tone == 2;
+        private property <bool> strong: b.selected || b.tone == 1;
+        x: root.pad + b.col * (root.cell-w + root.gap);
+        y: root.title-h + root.pad + b.row * (root.cell-h + root.gap);
+        width: max(1, b.col-span) * root.cell-w + (max(1, b.col-span) - 1) * root.gap;
+        height: max(1, b.row-span) * root.cell-h + (max(1, b.row-span) - 1) * root.gap;
+        border-radius: root.small ? 3px : Theme.radius-inner;
+        background: b.disabled ? transparent : Theme.card;
+        accessible-role: AccessibleRole.list-item;
+        accessible-label: "Bin " + b.code + (b.label != "" ? ", " + b.label : "") + (b.disabled ? ", not in use" : ", " + b.count + " products") + (b.stop != "" ? ", stop " + b.stop : "") + (self.picked ? ", picked" : "");
+        accessible-item-selected: b.selected;
+        accessible-action-default => { root.bin-activated(i, false); }
+        // State tint, border and focus.
+        Rectangle {
+            border-radius: parent.border-radius;
+            border-width: cell.strong ? 2px : 1px;
+            border-color: cell.strong ? Theme.accent : b.tone == 3 ? Theme.warning : cell.picked ? Theme.success : b.disabled ? Theme.border : Theme.border-emphasized;
+            background: b.disabled ? Theme.muted : cell.picked ? Theme.success-muted : cell.strong ? Theme.accent-muted : b.tone == 4 ? Theme.info-muted : b.tone == 3 ? Theme.warning-muted : ta.has-hover && root.active ? Theme.overlay-hover : transparent;
+        }
+        // Pull handle.
+        if !b.disabled: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.small ? 3px : 5px;
+            width: min(parent.width * 0.3, 28px);
+            height: root.small ? 2px : 3px;
+            border-radius: 1.5px;
+            background: Theme.track;
+        }
+        if b.disabled: Icon { name: "x"; size: root.small ? 10px : 14px; colour: Theme.text-disabled; }
+        if !b.disabled && root.show-codes: Text {
+            x: root.small ? 4px : 6px;
+            y: root.small ? 7px : parent.height - self.height - 4px;
+            height: root.small ? parent.height - 9px : self.preferred-height;
+            width: parent.width - (root.small ? 6px : 10px);
+            text: b.code;
+            color: Theme.text-primary;
+            font-size: root.small ? Theme.font-xs : Theme.font-sm;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !b.disabled && !root.small && b.label != "" && root.cell-w >= 56px: Text {
+            x: 6px;
+            y: 11px;
+            width: parent.width - 12px;
+            text: b.label;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        // Number of products.
+        if !b.disabled && !root.small && root.show-counts && b.count > 0 && root.cell-w >= 44px: Rectangle {
+            x: parent.width - self.width - 4px;
+            y: parent.height - self.height - 4px;
+            width: max(16px, ct.preferred-width + 8px);
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.neutral;
+            ct := Text {
+                text: b.count;
+                color: Theme.text-secondary;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        // Pick stop number, or a check mark for a picked stop.
+        if b.stop != "": Rectangle {
+            x: parent.width - self.width - (root.small ? 2px : 4px);
+            y: root.small ? (parent.height - self.height) / 2 : 4px;
+            width: max(self.height, st.preferred-width + 8px);
+            height: root.small ? 16px : 18px;
+            border-radius: self.height / 2;
+            background: cell.picked ? Theme.success : Theme.accent;
+            st := Text {
+                visible: !cell.picked;
+                text: b.stop;
+                color: Theme.on-accent;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-bold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if cell.picked: Icon { name: "check"; size: 10px; colour: Theme.on-success; }
+        }
+        if b.tone == 3 && b.stop == "": Text {
+            x: parent.width - self.width - 5px;
+            y: 2px;
+            text: "+";
+            color: Theme.text-warning;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-bold;
+        }
+        // Keyboard position.
+        if fs.has-focus && root.cursor == i: Rectangle {
+            x: -2px;
+            y: -2px;
+            width: parent.width + 4px;
+            height: parent.height + 4px;
+            border-radius: parent.border-radius + 2px;
+            border-width: Theme.focus-width;
+            border-color: Theme.accent;
+        }
+        ta := TouchArea {
+            enabled: root.active;
+            mouse-cursor: root.active ? MouseCursor.pointer : MouseCursor.default;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.cursor = i;
+                    fs.focus();
+                    root.bin-activated(i, e.modifiers.shift || e.modifiers.control || e.modifiers.meta);
+                }
+            }
+            double-clicked => { root.bin-opened(i); }
+        }
+    }
+}

@@ -261,3 +261,23 @@ PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH" cargo xwin che
 ```
 
 UI text is plain, short English. Code comments and documents use Simplified Technical English.
+
+## 13. Navigation arguments
+
+`shell::navigate_with(ui, screen, value)` gives one text value to the target screen. The target reads it with `shell::take_param()` in its show function. A target ignores a value that it does not know. A value that is not in this table is a search text.
+
+| Screen | Value | Result |
+|---|---|---|
+| `bills` | `today` | The bills of today. |
+| `bills` | `returns` | The Returns tab. |
+| `bills` | `id:<sale id>` | Opens the detail of that bill. |
+| `bills` | other text | Search text (bill number, customer name, or phone). |
+| `customers` | `dues` | The Ageing tab (customers with a khata balance). |
+| `customers` | `id:<customer id>` | Opens the detail page of that customer. |
+| `customers` | other text | Search text. |
+| `inventory` | `low` | Products at or below the reorder level. |
+| `inventory` | `expiring` | Lots near the expiry date. |
+| `reports` | a report key, for example `sales_by_day` | Opens that report. |
+| `shift` | `close` | Starts the close flow. |
+| `shift` | `history` | The list of past shifts. |
+| `settings` | a section id, for example `printers`, `sync`, `users` | Opens that section. |

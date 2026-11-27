@@ -363,7 +363,7 @@ fn load_rows(ui: &AppWindow) {
                                 ("Sales (₹)", 1.0, true),
                             ],
                             rows,
-                            "No sales yet today. Press F1 to start a bill.",
+                            "No sales yet today. Press F12 to start a bill.",
                         );
                     }
                     Err(e) => page_error(ui, &e),

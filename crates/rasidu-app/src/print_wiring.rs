@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rasidu_api::{OrgSettings, PaymentMode, Sale, Shift, Store};
+use rasidu_api::{OrgSettings, PaymentMode, Sale, SaleReturn, Shift, Store};
 use rasidu_devices::{
     PaperWidth, PrinterTarget, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax, ZModeRow,
     ZReport,
@@ -201,6 +201,22 @@ fn output(
     }
 }
 
+/// The receipt title of an edited bill: "TAX INVOICE - Revised (v2)". Version 1 has no mark.
+pub fn revised_title(title: &str, version: u32) -> String {
+    if version > 1 {
+        format!("{title} - Revised (v{version})")
+    } else {
+        title.to_string()
+    }
+}
+
+/// Fills the printer document from a sale. A bill with `version` above 1 shows "Revised (vN)" in the title.
+pub fn receipt_doc_versioned(sale: &Sale, settings: &OrgSettings, store: Option<&Store>, version: u32) -> ReceiptDoc {
+    let mut doc = receipt_doc(sale, settings, store);
+    doc.title = revised_title(&doc.title, version);
+    doc
+}
+
 /// Prints a sale receipt. Returns a short message for the user.
 /// A cash payment also opens the cash drawer.
 pub fn print_sale(
@@ -210,7 +226,21 @@ pub fn print_sale(
     settings: &OrgSettings,
     store: Option<&Store>,
 ) -> Result<String, String> {
-    let doc = receipt_doc(sale, settings, store);
+    print_sale_versioned(data_dir, prefs, sale, settings, store, 1, false)
+}
+
+/// Prints a sale receipt of a given bill version (`Backend::sale_version`).
+/// `reprint` = true does not open the cash drawer.
+pub fn print_sale_versioned(
+    data_dir: &Path,
+    prefs: &Prefs,
+    sale: &Sale,
+    settings: &OrgSettings,
+    store: Option<&Store>,
+    version: u32,
+    reprint: bool,
+) -> Result<String, String> {
+    let doc = receipt_doc_versioned(sale, settings, store, version);
     if prefs.paper == "A4" {
         return rasidu_devices::open_html_for_print(&rasidu_devices::render_invoice_html(&doc))
             .map(|_| "Invoice opened for print.".to_string())
@@ -218,7 +248,7 @@ pub fn print_sale(
     }
     let width = paper(prefs);
     let mut bytes = rasidu_devices::render_receipt_escpos(&doc, width);
-    if sale.payments.iter().any(|p| p.mode == PaymentMode::Cash) {
+    if !reprint && sale.payments.iter().any(|p| p.mode == PaymentMode::Cash) {
         bytes.extend(rasidu_devices::drawer_kick_bytes());
     }
     output(
@@ -230,16 +260,62 @@ pub fn print_sale(
     )
 }
 
-/// Prints the Z-report of a closed shift.
-pub fn print_z(
+/// Fills the printer document of a credit note from a sale return.
+pub fn credit_note_doc(ret: &SaleReturn, settings: &OrgSettings, store: Option<&Store>) -> ReceiptDoc {
+    // The return has the same line shape as a sale. Use the sale document for the store and tax parts.
+    let as_sale = Sale {
+        bill_no: ret.credit_note_no.clone(),
+        at: ret.at.clone(),
+        preview: rasidu_api::CartPreview {
+            lines: ret.lines.clone(),
+            taxable_total: ret.lines.iter().map(|l| l.taxable).sum(),
+            subtotal: ret.lines.iter().map(|l| l.total.saturating_add(l.discount)).sum(),
+            discount_total: ret.lines.iter().map(|l| l.discount).sum(),
+            grand_total: ret.total,
+            ..rasidu_api::CartPreview::default()
+        },
+        payments: if ret.refunds.is_empty() {
+            vec![rasidu_api::PaymentInput { mode: ret.refund_mode, amount: ret.total, reference: String::new() }]
+        } else {
+            ret.refunds.clone()
+        },
+        ..Sale::default()
+    };
+    let mut doc = receipt_doc(&as_sale, settings, store);
+    doc.title = "CREDIT NOTE".into();
+    doc.original_bill_no = ret.sale_bill_no.clone();
+    doc.savings = 0;
+    doc
+}
+
+/// Prints the credit note of a sale return. It does not open the cash drawer.
+pub fn print_credit_note(
     data_dir: &Path,
     prefs: &Prefs,
-    shift: &Shift,
-    store_name: &str,
-    footer: &str,
+    ret: &SaleReturn,
+    settings: &OrgSettings,
+    store: Option<&Store>,
 ) -> Result<String, String> {
+    let doc = credit_note_doc(ret, settings, store);
+    if prefs.paper == "A4" {
+        return rasidu_devices::open_html_for_print(&rasidu_devices::render_invoice_html(&doc))
+            .map(|_| "Credit note opened for print.".to_string())
+            .map_err(|e| e.to_string());
+    }
+    let width = paper(prefs);
+    output(
+        data_dir,
+        prefs,
+        &ret.credit_note_no,
+        &rasidu_devices::render_receipt_escpos(&doc, width),
+        &rasidu_devices::render_receipt_text(&doc, width),
+    )
+}
+
+/// Fills the Z-report document from a shift. The shift can be open (a preview) or closed.
+pub fn z_doc(shift: &Shift, store_name: &str, footer: &str) -> ZReport {
     let find = |m: PaymentMode| shift.totals.iter().find(|t| t.mode == m);
-    let z = ZReport {
+    ZReport {
         store_name: store_name.to_string(),
         register_name: shift.register_name.clone(),
         shift_no: shift
@@ -282,7 +358,23 @@ pub fn print_z(
         variance: shift.variance,
         footer_text: footer.to_string(),
         ..ZReport::default()
-    };
+    }
+}
+
+/// The Z-report as plain text lines, for the preview on the screen.
+pub fn z_text(prefs: &Prefs, shift: &Shift, store_name: &str, footer: &str) -> String {
+    rasidu_devices::render_zreport_text(&z_doc(shift, store_name, footer), paper(prefs))
+}
+
+/// Prints the Z-report of a closed shift.
+pub fn print_z(
+    data_dir: &Path,
+    prefs: &Prefs,
+    shift: &Shift,
+    store_name: &str,
+    footer: &str,
+) -> Result<String, String> {
+    let z = z_doc(shift, store_name, footer);
     let width = paper(prefs);
     output(
         data_dir,

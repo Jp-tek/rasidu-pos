@@ -1,0 +1,241 @@
+// Pick panel of the checkout: the walking route for the lines of the bill.
+// Keys when the panel has the focus: Up and Down move, Space ticks a line, Esc goes back to the scan box.
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, IconBtn, Muted, KeyChip } from "../components/base.slint";
+import { CabinetView } from "../components/cabinet.slint";
+import { Sell, PickRow } from "state.slint";
+
+export component PickPanel inherits Rectangle {
+    // The panel is a sheet over the cart: it has a shadow.
+    in property <bool> floating;
+    callback leave();
+    private property <length> row-h: Theme.compact ? 34px : 40px;
+    private property <int> count: Sell.pick-rows.length;
+
+    function show-row(i: int) {
+        if (i * root.row-h < -list.content-y) {
+            list.content-y = -i * root.row-h;
+        } else if ((i + 1) * root.row-h > -list.content-y + list.height) {
+            list.content-y = list.height - (i + 1) * root.row-h;
+        }
+    }
+
+    background: Theme.card;
+    border-radius: Theme.radius-container;
+    border-width: Theme.border-width;
+    border-color: root.floating ? Theme.border-emphasized : Theme.border;
+    drop-shadow-blur: root.floating ? Theme.shadow-high-blur : 0px;
+    drop-shadow-offset-x: root.floating ? -2px : 0px;
+    drop-shadow-color: root.floating ? Theme.shadow-color : transparent;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "Pick route. " + Sell.pick-title + ". " + Sell.pick-progress;
+
+    // Stops clicks on the cart below a floating panel.
+    TouchArea { }
+
+    fs := FocusScope {
+        property <int> tick: Sell.pick-focus-tick;
+        changed tick => { self.focus(); }
+        changed has-focus => { Sell.pick-focused = self.has-focus; }
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                Sell.pick-index = min(Sell.pick-index + 1, root.count - 1);
+                root.show-row(Sell.pick-index);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                Sell.pick-index = max(Sell.pick-index - 1, 0);
+                root.show-row(Sell.pick-index);
+                return accept;
+            }
+            if (e.text == " " || e.text == Key.Return) {
+                if (root.count > 0) { Sell.pick-tick(Sell.pick-index); }
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.leave();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.size-lg + 6px;
+            padding-left: Theme.s3;
+            padding-right: Theme.s1-5;
+            spacing: Theme.s2;
+            VerticalLayout { alignment: center; Icon { name: "map-pin"; size: 16px; colour: Theme.text-accent; } }
+            Text {
+                text: Sell.pick-title;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout { alignment: center; KeyChip { text: "Alt+P"; } }
+            VerticalLayout { alignment: center; IconBtn { icon: "x"; label: "Close the pick panel"; size: Theme.size-sm; tip-side: "left"; clicked => { Sell.pick-set(false); } } }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+
+        if root.count == 0: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                x: 0;
+                width: parent.width;
+                alignment: center;
+                padding: Theme.s4;
+                spacing: Theme.s2;
+                HorizontalLayout { alignment: center; Icon { name: "map-pin"; size: 22px; } }
+                Text { text: "No items to pick"; color: Theme.text-primary; font-weight: Theme.weight-semibold; horizontal-alignment: center; }
+                Text { text: "Add items to the bill. The route shows the cabinets in walking order."; color: Theme.text-secondary; horizontal-alignment: center; wrap: word-wrap; }
+            }
+        }
+
+        // Cabinets with numbered stops.
+        if root.count > 0 && Sell.pick-units.length > 0: Rectangle {
+            height: min(cabs.preferred-height, root.height * 0.42) + Theme.s2;
+            clip: true;
+            cs := ScrollView {
+                content-width: self.visible-width;
+                content-height: cabs.preferred-height;
+                cabs := VerticalLayout {
+                    x: Theme.s3;
+                    y: Theme.s1;
+                    width: cs.visible-width - 2 * Theme.s3;
+                    spacing: Theme.s2;
+                    padding-bottom: Theme.s1;
+                    for u in Sell.pick-units: CabinetView { small: true; unit: u; }
+                }
+            }
+        }
+        if root.count > 0 && Sell.pick-units.length > 0: Rectangle { height: 1px; background: Theme.border; }
+
+        // Tick list.
+        Rectangle {
+            visible: root.count > 0;
+            vertical-stretch: root.count > 0 ? 1 : 0;
+            clip: true;
+            Rectangle {
+                visible: fs.has-focus;
+                border-width: Theme.focus-width;
+                border-color: Theme.accent;
+                z: 2;
+            }
+            list := Flickable {
+                content-width: self.width;
+                content-height: root.count * root.row-h;
+                for r[i] in Sell.pick-rows: Rectangle {
+                    y: i * root.row-h;
+                    height: root.row-h;
+                    background: i == Sell.pick-index && fs.has-focus ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                    accessible-role: AccessibleRole.checkbox;
+                    accessible-label: (r.located ? "Stop " + r.stop + ", " + r.place : "No location") + ", " + r.name + ", " + r.qty + (r.note != "" ? ", " + r.note : "");
+                    accessible-checkable: true;
+                    accessible-checked: r.ticked;
+                    accessible-action-default => { Sell.pick-tick(i); }
+                    rta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Sell.pick-index = i;
+                            fs.focus();
+                            Sell.pick-tick(i);
+                        }
+                    }
+                    if r.first && i > 0: Rectangle { y: 0; height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        padding-left: Theme.s3;
+                        padding-right: Theme.s3;
+                        spacing: Theme.s2;
+                        // Tick box
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: Theme.radius-inner;
+                                border-width: r.ticked ? 0px : 1.5px;
+                                border-color: Theme.border-emphasized;
+                                background: r.ticked ? Theme.success : Theme.surface;
+                                if r.ticked: Icon { name: "check"; size: 12px; colour: Theme.on-success; }
+                            }
+                        }
+                        // Stop number
+                        VerticalLayout {
+                            alignment: center;
+                            width: 18px;
+                            if r.first && r.located: Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 9px;
+                                background: r.ticked ? Theme.neutral : Theme.accent;
+                                Text {
+                                    text: r.stop;
+                                    color: r.ticked ? Theme.text-secondary : Theme.on-accent;
+                                    font-size: Theme.font-xs;
+                                    font-weight: Theme.weight-bold;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if r.first && !r.located: Icon { name: "circle-help"; size: 16px; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: r.name;
+                                color: r.ticked ? Theme.text-secondary : Theme.text-primary;
+                                font-weight: Theme.weight-medium;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.s1;
+                                if r.locked: VerticalLayout { alignment: center; Icon { name: "lock"; size: 10px; colour: Theme.text-warning; } }
+                                Text {
+                                    text: r.note != "" ? r.place + " · " + r.note : r.place;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                        Text {
+                            text: r.qty;
+                            color: r.ticked ? Theme.text-secondary : Theme.text-primary;
+                            font-weight: Theme.weight-semibold;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            height: Theme.size-lg + Theme.s3;
+            padding-left: Theme.s3;
+            padding-right: Theme.s2;
+            spacing: Theme.s2;
+            Text {
+                text: Sell.pick-progress;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn { text: "Print"; icon: "printer"; small: true; enabled: root.count > 0; clicked => { Sell.pick-print(); } }
+            }
+        }
+    }
+}

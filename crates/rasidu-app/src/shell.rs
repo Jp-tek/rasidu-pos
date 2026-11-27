@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(kind("sell"), "sell");
         assert_eq!(kind("home"), "built");
         assert_eq!(kind("settings"), "built");
-        assert_eq!(kind("locations"), "placeholder");
+        assert_eq!(kind("locations"), "built");
         assert_eq!(kind("stock_take"), "placeholder");
         for id in LEGACY {
             let expected = if crate::screens::BUILT.contains(id) { "built" } else { "legacy" };

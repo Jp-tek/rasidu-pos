@@ -1,0 +1,910 @@
+// Products: filtered list, detail drawer, full editor in sections, and the categories and brands lists.
+// Controller: src/screens/products.rs.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, IconBtn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Switch } from "../components/inputs.slint";
+import { KeyValueList, KeyValueItem } from "../components/card.slint";
+import { Tabs, TabItem, FilterChip, SplitButton, Drawer, Pagination, MenuItem } from "../components/nav.slint";
+import { Banner, EmptyState, Skeleton } from "../components/feedback.slint";
+import { LocationBadge } from "../components/cabinet.slint";
+import { PageHeader, Field, Dropdown } from "../components/page.slint";
+import { ProductPicker } from "../components/product_picker.slint";
+
+export struct ProductTag { text: string, tone: int }
+export struct ProductRow {
+    id: string,
+    name: string,
+    sub: string,
+    loc: string,
+    loc-more: string,
+    loc-locked: bool,
+    // Old rack text, when the product has no bin.
+    rack: string,
+    stock: string,
+    // 0 normal, 2 out of stock, 4 low.
+    stock-tone: int,
+    mrp: string,
+    price: string,
+    margin: string,
+    inactive: bool,
+    tags: [ProductTag],
+}
+export struct ProductLot { batch: string, expiry: string, note: string, tone: int, qty: string, cost: string }
+export struct ProductMove { at: string, reason: string, qty: string, tone: int, ref-no: string }
+export struct ConvRow { unit: string, qty: string }
+// depth: 0 = top category. A brand row has depth 0.
+export struct NameRow { id: string, name: string, depth: int, count: string }
+
+export global ProductsState {
+    // "list" | "edit"
+    in-out property <string> view: "list";
+    // "products" | "groups"
+    in-out property <string> tab: "products";
+    in property <[TabItem]> tabs;
+    in property <bool> can-edit;
+    in property <bool> can-cost;
+    in property <bool> can-import;
+
+    // List
+    in-out property <string> query;
+    in property <[MenuItem]> category-menu;
+    in property <[MenuItem]> brand-menu;
+    in property <string> category-text;
+    in property <string> brand-text;
+    // "all" | "in" | "low" | "out" | "expiring" | "expired"
+    in-out property <string> stock: "all";
+    in property <string> n-all;
+    in property <string> n-in;
+    in property <string> n-low;
+    in property <string> n-out;
+    in property <string> n-expiring;
+    in property <string> n-expired;
+    in-out property <bool> inactive;
+    in property <[ProductRow]> rows;
+    in property <bool> loading;
+    in property <string> error;
+    in property <string> count-text;
+    in property <int> page;
+    in property <int> page-count;
+    in-out property <int> selected: -1;
+    callback search();
+    callback category-picked(string);
+    callback brand-picked(string);
+    callback page-changed(int);
+    callback open(int);
+    callback new-product();
+    callback import(string);
+    callback clear-filters();
+
+    // Detail drawer
+    in-out property <bool> d-open;
+    in property <bool> d-loading;
+    in property <string> d-title;
+    in property <string> d-sub;
+    in property <[ProductTag]> d-tags;
+    in property <[KeyValueItem]> d-kv;
+    in property <[ProductLot]> d-lots;
+    in property <[ProductTag]> d-locs;
+    in property <string> d-rack;
+    in property <[ProductMove]> d-moves;
+    callback d-edit();
+    callback d-labels();
+    callback d-stock();
+
+    // Editor
+    in property <string> e-title;
+    in property <bool> e-new;
+    in property <bool> e-pharmacy;
+    in-out property <string> e-name;
+    in-out property <string> e-sku;
+    in property <string> e-category;
+    in property <string> e-brand;
+    in-out property <bool> e-active: true;
+    in property <[string]> e-barcodes;
+    in-out property <string> e-mrp;
+    in-out property <string> e-price;
+    in property <string> e-tax;
+    in property <[MenuItem]> e-tax-menu;
+    in property <[MenuItem]> e-category-menu;
+    in property <[MenuItem]> e-brand-menu;
+    in-out property <string> e-hsn;
+    in-out property <string> e-unit;
+    in-out property <bool> e-weighed;
+    in-out property <string> e-plu;
+    in property <[ConvRow]> e-conv;
+    in-out property <string> e-schedule;
+    in-out property <string> e-generic;
+    in-out property <string> e-maker;
+    in-out property <string> e-reorder;
+    in-out property <string> e-rack;
+    in property <string> e-variant-of;
+    in property <string> err-name;
+    in property <string> err-mrp;
+    in property <string> err-price;
+    in property <string> err-barcodes;
+    in property <string> err-unit;
+    in property <string> err-conv;
+    in property <string> err-reorder;
+    in property <string> e-error;
+    in property <string> e-margin;
+    in property <bool> e-saving;
+    in-out property <bool> e-dirty;
+    callback e-category-picked(string);
+    callback e-brand-picked(string);
+    callback e-tax-picked(string);
+    callback e-barcode-edited(int, string);
+    callback e-barcode-add();
+    callback e-barcode-remove(int);
+    callback e-conv-edited(int, int, string);
+    callback e-conv-add();
+    callback e-conv-remove(int);
+    callback e-variant-picked(string, string);
+    callback e-variant-clear();
+    callback e-changed();
+    callback e-save();
+    callback e-cancel();
+
+    // Categories and brands
+    in property <[NameRow]> categories;
+    in property <[NameRow]> brands;
+    in property <bool> g-loading;
+    // (kind: "category" | "brand", action: "add" | "add-child" | "rename" | "delete", id)
+    callback group-action(string, string, string);
+}
+
+// One column position set for the header and the rows of the product list.
+component ProductColumns {
+    in property <length> w;
+    in property <bool> cost;
+    out property <length> side: Theme.card-padding;
+    out property <length> w-tags: Theme.compact ? 150px : 170px;
+    out property <length> w-margin: cost ? 64px : 0px;
+    out property <length> w-money: 84px;
+    out property <length> w-stock: 96px;
+    out property <length> w-loc: Theme.compact ? 118px : 140px;
+    out property <length> gap: Theme.s3;
+    out property <length> x-tags: w - side - w-tags;
+    out property <length> x-margin: x-tags - gap - w-margin;
+    out property <length> x-price: x-margin - (cost ? gap : 0px) - w-money;
+    out property <length> x-mrp: x-price - gap - w-money;
+    out property <length> x-stock: x-mrp - gap - w-stock;
+    out property <length> x-loc: x-stock - gap - w-loc;
+    out property <length> w-name: x-loc - gap - side;
+}
+
+component HeadText inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-sm;
+    font-weight: Theme.weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component NumText inherits Text {
+    color: Theme.text-primary;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+component ProductList inherits Rectangle {
+    private property <length> row-h: Theme.compact ? 40px : 48px;
+    callback focus-list();
+    background: Theme.card;
+    border-radius: Theme.radius-container;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    clip: true;
+    min-height: 160px;
+    accessible-role: table;
+    accessible-label: "Products, " + ProductsState.rows.length + " rows";
+    cols := ProductColumns { w: root.width - 14px; cost: ProductsState.can-cost; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                ProductsState.selected = min(ProductsState.selected + 1, ProductsState.rows.length - 1);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                ProductsState.selected = max(ProductsState.selected - 1, 0);
+                return accept;
+            }
+            if (e.text == Key.Return && ProductsState.selected >= 0) {
+                ProductsState.open(ProductsState.selected);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: Theme.size-lg;
+        background: Theme.muted;
+        HeadText { x: cols.side; width: cols.w-name; text: "Product"; }
+        HeadText { x: cols.x-loc; width: cols.w-loc; text: "Location"; }
+        HeadText { x: cols.x-stock; width: cols.w-stock; text: "Stock"; horizontal-alignment: right; }
+        HeadText { x: cols.x-mrp; width: cols.w-money; text: "MRP"; horizontal-alignment: right; }
+        HeadText { x: cols.x-price; width: cols.w-money; text: "Price"; horizontal-alignment: right; }
+        if ProductsState.can-cost: HeadText { x: cols.x-margin; width: cols.w-margin; text: "Margin"; horizontal-alignment: right; }
+        HeadText { x: cols.x-tags; width: cols.w-tags; text: "Status"; }
+    }
+    Rectangle {
+        y: Theme.size-lg;
+        height: root.height - 2 * Theme.size-lg - 2px;
+        if !ProductsState.loading && ProductsState.rows.length > 0: ListView {
+            for r[i] in ProductsState.rows: Rectangle {
+                height: root.row-h;
+                background: i == ProductsState.selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: r.name + ", stock " + r.stock + ", price " + r.price;
+                accessible-item-selected: i == ProductsState.selected;
+                accessible-action-default => { ProductsState.open(i); }
+                rta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ProductsState.selected = i;
+                        fs.focus();
+                        ProductsState.open(i);
+                    }
+                }
+                VerticalLayout {
+                    x: cols.side;
+                    width: cols.w-name;
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: r.name;
+                        color: r.inactive ? Theme.text-secondary : Theme.text-primary;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                    }
+                    Muted { text: r.sub; }
+                }
+                HorizontalLayout {
+                    x: cols.x-loc;
+                    width: cols.w-loc;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        LocationBadge {
+                            text: r.loc != "" ? r.loc : r.rack;
+                            muted: r.loc == "";
+                            locked: r.loc-locked;
+                            more: r.loc-more;
+                        }
+                    }
+                    if r.loc == "" && r.rack == "": Muted { text: "Not mapped"; color: Theme.text-disabled; }
+                }
+                NumText {
+                    x: cols.x-stock;
+                    width: cols.w-stock;
+                    text: r.stock;
+                    color: r.stock-tone == 2 ? Theme.text-error : r.stock-tone == 4 ? Theme.text-warning : Theme.text-primary;
+                    font-weight: r.stock-tone != 0 ? Theme.weight-semibold : Theme.weight-normal;
+                }
+                NumText { x: cols.x-mrp; width: cols.w-money; text: r.mrp; color: Theme.text-secondary; }
+                NumText { x: cols.x-price; width: cols.w-money; text: r.price; }
+                if ProductsState.can-cost: NumText { x: cols.x-margin; width: cols.w-margin; text: r.margin; color: Theme.text-secondary; }
+                HorizontalLayout {
+                    x: cols.x-tags;
+                    width: cols.w-tags;
+                    alignment: start;
+                    spacing: Theme.s1;
+                    for t in r.tags: VerticalLayout {
+                        alignment: center;
+                        Tag { text: t.text; tone: t.tone; }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                Rectangle {
+                    visible: fs.has-focus && i == ProductsState.selected;
+                    border-width: Theme.focus-width;
+                    border-color: Theme.accent;
+                    border-radius: Theme.radius-inner;
+                }
+            }
+        }
+        if ProductsState.loading: VerticalLayout {
+            alignment: start;
+            for n in 6: Rectangle {
+                height: root.row-h;
+                Skeleton { x: cols.side; width: parent.width * (n == 1 || n == 4 ? 40% : 58%); }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            }
+        }
+        if !ProductsState.loading && ProductsState.rows.length == 0: EmptyState {
+            icon: ProductsState.error != "" ? "circle-alert" : "package";
+            title: ProductsState.error != "" ? "The list did not load" : ProductsState.n-all == "0" && ProductsState.query == "" ? "No products yet" : "No product matches";
+            text: ProductsState.error != "" ? ProductsState.error : ProductsState.n-all == "0" && ProductsState.query == "" ? "Add the first product, or bring in a list from a CSV file." : "Change the search text or clear the filters.";
+            action: ProductsState.error != "" ? "" : ProductsState.n-all == "0" && ProductsState.query == "" ? (ProductsState.can-edit ? "New product" : "") : "Clear the filters";
+            action-clicked => {
+                if (ProductsState.n-all == "0" && ProductsState.query == "") { ProductsState.new-product(); } else { ProductsState.clear-filters(); }
+            }
+        }
+    }
+    Rectangle {
+        y: root.height - Theme.size-lg - 2px;
+        height: Theme.size-lg + 2px;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: cols.side;
+            padding-right: cols.side - 4px;
+            Muted { text: ProductsState.count-text; horizontal-stretch: 1; }
+            if ProductsState.page-count > 1: Pagination {
+                page: ProductsState.page;
+                page-count: ProductsState.page-count;
+                changed(p) => { ProductsState.page-changed(p); }
+            }
+        }
+    }
+}
+
+component ListPane inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        z: 5;
+        spacing: Theme.s2;
+        TextField {
+            icon: "search";
+            placeholder: "Name, SKU, barcode or generic name";
+            label: "Search products";
+            text <=> ProductsState.query;
+            init => { self.focus-input(); }
+            edited => { ProductsState.search(); }
+        }
+        Dropdown {
+            horizontal-stretch: 0;
+            width: Theme.compact ? 160px : 190px;
+            label: "Category";
+            placeholder: "All categories";
+            text: ProductsState.category-text;
+            items: ProductsState.category-menu;
+            picked(id) => { ProductsState.category-picked(id); }
+        }
+        Dropdown {
+            horizontal-stretch: 0;
+            width: Theme.compact ? 140px : 170px;
+            label: "Brand";
+            placeholder: "All brands";
+            text: ProductsState.brand-text;
+            items: ProductsState.brand-menu;
+            picked(id) => { ProductsState.brand-picked(id); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s1-5;
+        alignment: start;
+        FilterChip { text: "All"; count: ProductsState.n-all; checked: ProductsState.stock == "all"; toggled => { ProductsState.stock = "all"; ProductsState.search(); } }
+        FilterChip { text: "In stock"; count: ProductsState.n-in; checked: ProductsState.stock == "in"; toggled => { ProductsState.stock = "in"; ProductsState.search(); } }
+        FilterChip { text: "Low"; count: ProductsState.n-low; checked: ProductsState.stock == "low"; toggled => { ProductsState.stock = "low"; ProductsState.search(); } }
+        FilterChip { text: "Out"; count: ProductsState.n-out; checked: ProductsState.stock == "out"; toggled => { ProductsState.stock = "out"; ProductsState.search(); } }
+        FilterChip { text: "Expiring"; count: ProductsState.n-expiring; checked: ProductsState.stock == "expiring"; toggled => { ProductsState.stock = "expiring"; ProductsState.search(); } }
+        FilterChip { text: "Expired"; count: ProductsState.n-expired; checked: ProductsState.stock == "expired"; toggled => { ProductsState.stock = "expired"; ProductsState.search(); } }
+        Rectangle { width: Theme.s2; }
+        FilterChip { text: "Show inactive"; checked: ProductsState.inactive; toggled(v) => { ProductsState.inactive = v; ProductsState.search(); } }
+    }
+    ProductList { vertical-stretch: 1; }
+}
+
+// A list of names with row actions: the category tree or the brand list.
+component NameList inherits Surface {
+    in property <string> title;
+    in property <string> kind;
+    in property <string> add-label;
+    in property <[NameRow]> rows;
+    in property <string> empty-title;
+    in property <string> empty-text;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.size-lg + 12px;
+            padding-left: Theme.card-padding;
+            padding-right: Theme.s2;
+            spacing: Theme.s2;
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if ProductsState.can-edit: VerticalLayout {
+                alignment: center;
+                Btn { text: root.add-label; icon: "plus"; kind: "outline"; clicked => { ProductsState.group-action(root.kind, "add", ""); } }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        if root.rows.length > 0: ListView {
+            vertical-stretch: 1;
+            for r in root.rows: Rectangle {
+                height: Theme.row-height;
+                background: nta.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: r.name + ", " + r.count;
+                nta := TouchArea { }
+                HorizontalLayout {
+                    padding-left: Theme.card-padding + r.depth * 22px;
+                    padding-right: Theme.s2;
+                    spacing: Theme.s2;
+                    if r.depth > 0: VerticalLayout {
+                        alignment: center;
+                        Icon { name: "chevron-right"; size: 12px; colour: Theme.text-disabled; }
+                    }
+                    Text {
+                        text: r.name;
+                        color: Theme.text-primary;
+                        font-weight: r.depth == 0 ? Theme.weight-medium : Theme.weight-normal;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Muted { text: r.count; horizontal-alignment: right; }
+                    if ProductsState.can-edit && root.kind == "category": VerticalLayout {
+                        alignment: center;
+                        IconBtn { icon: "plus"; label: "Add a category below " + r.name; size: Theme.size-sm; tip-side: "left"; clicked => { ProductsState.group-action(root.kind, "add-child", r.id); } }
+                    }
+                    if ProductsState.can-edit: VerticalLayout {
+                        alignment: center;
+                        IconBtn { icon: "pencil"; label: "Rename " + r.name; size: Theme.size-sm; tip-side: "left"; clicked => { ProductsState.group-action(root.kind, "rename", r.id); } }
+                    }
+                    if ProductsState.can-edit: VerticalLayout {
+                        alignment: center;
+                        IconBtn { icon: "trash"; label: "Delete " + r.name; size: Theme.size-sm; tip-side: "left"; clicked => { ProductsState.group-action(root.kind, "delete", r.id); } }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            }
+        }
+        if root.rows.length == 0: Rectangle {
+            vertical-stretch: 1;
+            EmptyState {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                icon: "tag";
+                title: ProductsState.g-loading ? "Loading…" : root.empty-title;
+                text: ProductsState.g-loading ? "" : root.empty-text;
+                action: ProductsState.can-edit && !ProductsState.g-loading ? root.add-label : "";
+                action-icon: "plus";
+                action-clicked => { ProductsState.group-action(root.kind, "add", ""); }
+            }
+        }
+    }
+}
+
+component GroupsPane inherits HorizontalLayout {
+    spacing: Theme.gap;
+    NameList {
+        horizontal-stretch: 3;
+        title: "Categories";
+        kind: "category";
+        add-label: "Add category";
+        rows: ProductsState.categories;
+        empty-title: "No categories yet";
+        empty-text: "Categories group the products for filters, offers and reports.";
+    }
+    NameList {
+        horizontal-stretch: 2;
+        title: "Brands";
+        kind: "brand";
+        add-label: "Add brand";
+        rows: ProductsState.brands;
+        empty-title: "No brands yet";
+        empty-text: "Brands help to filter the products and to make offers.";
+    }
+}
+
+component SectionCard inherits Surface {
+    in property <string> title;
+    in property <string> note;
+    min-height: lay.min-height;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    lay := VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: Theme.s3;
+        HorizontalLayout {
+            spacing: Theme.s3;
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            Muted { text: root.note; horizontal-stretch: 1; }
+        }
+        @children
+    }
+}
+
+component SwitchField inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled(bool);
+    spacing: Theme.s2;
+    height: Theme.size-lg;
+    VerticalLayout {
+        alignment: center;
+        Switch { label: root.label; checked: root.checked; toggled(v) => { root.toggled(v); } }
+    }
+    Text { text: root.label; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+}
+
+component EditorView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: ProductsState.e-title;
+        subtitle: ProductsState.e-dirty ? "Changes are not saved yet." : "Change the fields, then save.";
+        back-clicked => { ProductsState.e-cancel(); }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Cancel"; kind: "ghost"; clicked => { ProductsState.e-cancel(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: ProductsState.e-saving ? "Saving…" : "Save product";
+                icon: "save";
+                kind: "primary";
+                key-hint: "Ctrl S";
+                enabled: !ProductsState.e-saving;
+                clicked => { ProductsState.e-save(); }
+            }
+        }
+    }
+    if ProductsState.e-error != "": Banner { tone: 2; text: ProductsState.e-error; }
+    FocusScope {
+        focus-on-click: false;
+        vertical-stretch: 1;
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "s" || e.text == "S")) {
+                ProductsState.e-save();
+                return accept;
+            }
+            return reject;
+        }
+        Flickable {
+            content-width: self.width;
+            content-height: form.preferred-height;
+            form := VerticalLayout {
+                width: parent.width;
+                spacing: Theme.gap;
+                alignment: start;
+                SectionCard {
+                    title: "Basics";
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Name";
+                            error: ProductsState.err-name;
+                            horizontal-stretch: 3;
+                            TextField {
+                                label: "Name";
+                                placeholder: "Example: Paracetamol 500 mg";
+                                text <=> ProductsState.e-name;
+                                has-error: ProductsState.err-name != "";
+                                init => { if (ProductsState.e-new) { self.focus-input(); } }
+                                edited => { ProductsState.e-changed(); }
+                            }
+                        }
+                        Field {
+                            label: "SKU";
+                            horizontal-stretch: 1;
+                            TextField { label: "SKU"; placeholder: "Empty = made at the save"; text <=> ProductsState.e-sku; edited => { ProductsState.e-changed(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Category";
+                            Dropdown { label: "Category"; placeholder: "No category"; text: ProductsState.e-category; items: ProductsState.e-category-menu; picked(id) => { ProductsState.e-category-picked(id); } }
+                        }
+                        Field {
+                            label: "Brand";
+                            Dropdown { label: "Brand"; placeholder: "No brand"; text: ProductsState.e-brand; items: ProductsState.e-brand-menu; picked(id) => { ProductsState.e-brand-picked(id); } }
+                        }
+                        Field {
+                            label: "Status";
+                            SwitchField {
+                                label: ProductsState.e-active ? "Active: shows in checkout" : "Inactive: hidden in checkout";
+                                checked: ProductsState.e-active;
+                                toggled(v) => { ProductsState.e-active = v; ProductsState.e-changed(); }
+                            }
+                        }
+                    }
+                }
+                SectionCard {
+                    title: "Barcodes";
+                    note: ProductsState.err-barcodes != "" ? "" : "Scan each barcode of the pack. One product can have many.";
+                    if ProductsState.err-barcodes != "": Banner { tone: 2; text: ProductsState.err-barcodes; }
+                    for code[i] in ProductsState.e-barcodes: HorizontalLayout {
+                        spacing: Theme.s2;
+                        TextField {
+                            icon: "scan-barcode";
+                            label: "Barcode " + (i + 1);
+                            placeholder: "Scan or type the barcode";
+                            max-width: 420px;
+                            init => { self.text = code; }
+                            edited(t) => { ProductsState.e-barcode-edited(i, t); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn { icon: "trash"; label: "Remove barcode " + (i + 1); tip-side: "right"; clicked => { ProductsState.e-barcode-remove(i); } }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Add barcode"; icon: "plus"; kind: "outline"; clicked => { ProductsState.e-barcode-add(); } }
+                    }
+                }
+                SectionCard {
+                    title: "Pricing and tax";
+                    note: ProductsState.e-margin;
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "MRP";
+                            error: ProductsState.err-mrp;
+                            TextField { label: "MRP"; placeholder: "0.00"; align-end: true; text <=> ProductsState.e-mrp; has-error: ProductsState.err-mrp != ""; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Selling price, with tax";
+                            error: ProductsState.err-price;
+                            TextField { label: "Selling price"; placeholder: "0.00"; align-end: true; text <=> ProductsState.e-price; has-error: ProductsState.err-price != ""; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Tax rate";
+                            Dropdown { label: "Tax rate"; placeholder: "No tax"; text: ProductsState.e-tax; items: ProductsState.e-tax-menu; picked(id) => { ProductsState.e-tax-picked(id); } }
+                        }
+                        Field {
+                            label: "HSN code";
+                            TextField { label: "HSN code"; placeholder: "Example: 3004"; text <=> ProductsState.e-hsn; edited => { ProductsState.e-changed(); } }
+                        }
+                    }
+                }
+                SectionCard {
+                    title: "Units";
+                    note: "Stock is counted in the base unit. A pack unit sells many base units at one time.";
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Base unit";
+                            error: ProductsState.err-unit;
+                            TextField { label: "Base unit"; placeholder: "Example: tab, pc, kg"; text <=> ProductsState.e-unit; has-error: ProductsState.err-unit != ""; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Sold by weight";
+                            SwitchField {
+                                label: ProductsState.e-weighed ? "Yes, weighed at the counter" : "No";
+                                checked: ProductsState.e-weighed;
+                                toggled(v) => { ProductsState.e-weighed = v; ProductsState.e-changed(); }
+                            }
+                        }
+                        Field {
+                            label: "PLU for scale barcodes";
+                            TextField { label: "PLU"; placeholder: "Optional"; enabled: ProductsState.e-weighed; text <=> ProductsState.e-plu; edited => { ProductsState.e-changed(); } }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if ProductsState.err-conv != "": Banner { tone: 2; text: ProductsState.err-conv; }
+                    for c[i] in ProductsState.e-conv: HorizontalLayout {
+                        spacing: Theme.s2;
+                        Text { text: "1"; color: Theme.text-secondary; vertical-alignment: center; }
+                        TextField {
+                            label: "Pack unit " + (i + 1);
+                            placeholder: "Pack unit. Example: strip";
+                            max-width: 220px;
+                            init => { self.text = c.unit; }
+                            edited(t) => { ProductsState.e-conv-edited(i, 0, t); }
+                        }
+                        Text { text: "="; color: Theme.text-secondary; vertical-alignment: center; }
+                        TextField {
+                            label: "Base units in pack " + (i + 1);
+                            placeholder: "10";
+                            align-end: true;
+                            max-width: 110px;
+                            init => { self.text = c.qty; }
+                            edited(t) => { ProductsState.e-conv-edited(i, 1, t); }
+                        }
+                        Text { text: ProductsState.e-unit; color: Theme.text-secondary; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn { icon: "trash"; label: "Remove pack unit " + (i + 1); tip-side: "right"; clicked => { ProductsState.e-conv-remove(i); } }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Add pack unit"; icon: "plus"; kind: "outline"; clicked => { ProductsState.e-conv-add(); } }
+                    }
+                }
+                if ProductsState.e-pharmacy: SectionCard {
+                    title: "Pharmacy";
+                    note: "A schedule H, H1 or X product needs a prescription at the checkout.";
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Schedule";
+                            horizontal-stretch: 1;
+                            TextField { label: "Schedule"; placeholder: "H, H1, X or empty"; text <=> ProductsState.e-schedule; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Generic name";
+                            horizontal-stretch: 2;
+                            TextField { label: "Generic name"; placeholder: "Example: Paracetamol"; text <=> ProductsState.e-generic; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Manufacturer";
+                            horizontal-stretch: 2;
+                            TextField { label: "Manufacturer"; text <=> ProductsState.e-maker; edited => { ProductsState.e-changed(); } }
+                        }
+                    }
+                }
+                SectionCard {
+                    z: 3;
+                    title: "Stock and variants";
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Reorder level";
+                            error: ProductsState.err-reorder;
+                            horizontal-stretch: 1;
+                            TextField { label: "Reorder level"; placeholder: "0 = no reorder alert"; align-end: true; text <=> ProductsState.e-reorder; has-error: ProductsState.err-reorder != ""; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: "Rack text (old)";
+                            horizontal-stretch: 1;
+                            TextField { label: "Rack text"; placeholder: "Use Locations for bins"; text <=> ProductsState.e-rack; edited => { ProductsState.e-changed(); } }
+                        }
+                        Field {
+                            label: ProductsState.e-variant-of != "" ? "Variant of: " + ProductsState.e-variant-of : "Variant of (optional)";
+                            horizontal-stretch: 2;
+                            HorizontalLayout {
+                                spacing: Theme.s1;
+                                ProductPicker {
+                                    label: "Parent product";
+                                    placeholder: "Search the parent product";
+                                    picked(id, name) => { ProductsState.e-variant-picked(id, name); }
+                                }
+                                if ProductsState.e-variant-of != "": Btn { text: "Clear"; kind: "outline"; clicked => { ProductsState.e-variant-clear(); } }
+                            }
+                        }
+                    }
+                }
+                // Room for the list of the parent picker.
+                Rectangle { height: 200px; }
+            }
+        }
+    }
+}
+
+component DetailBody inherits VerticalLayout {
+    spacing: Theme.s3;
+    Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.s3;
+            alignment: start;
+            if ProductsState.d-tags.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: Theme.s1;
+                for t in ProductsState.d-tags: Tag { text: t.text; tone: t.tone; }
+            }
+            KeyValueList { items: ProductsState.d-kv; label-width: 110px; }
+            Rectangle { height: 1px; background: Theme.border; }
+            Text { text: "Locations"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+            if ProductsState.d-locs.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: Theme.s1-5;
+                for l in ProductsState.d-locs: LocationBadge { text: l.text; locked: l.tone == 4; }
+            }
+            if ProductsState.d-locs.length == 0: Muted {
+                text: ProductsState.d-rack != "" ? "No bin. Rack text: " + ProductsState.d-rack : "No bin yet. Map the product in Locations.";
+                wrap: word-wrap;
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            Text { text: "Lots"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+            if ProductsState.d-lots.length == 0: Muted { text: ProductsState.d-loading ? "Loading…" : "No lot. A purchase makes the first lot."; }
+            for l in ProductsState.d-lots: HorizontalLayout {
+                height: 26px;
+                spacing: Theme.s2;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "Batch " + l.batch + ", expiry " + l.expiry + " " + l.note + ", quantity " + l.qty;
+                Text { text: l.batch == "" ? "No batch" : l.batch; color: l.batch == "" ? Theme.text-disabled : Theme.text-primary; vertical-alignment: center; width: 84px; overflow: elide; }
+                Text { text: l.expiry == "" ? "No expiry" : l.expiry; color: Theme.text-secondary; vertical-alignment: center; width: 86px; }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    if l.note != "": VerticalLayout {
+                        alignment: center;
+                        Tag { text: l.note; tone: l.tone; }
+                    }
+                }
+                if ProductsState.can-cost: Text { text: l.cost; color: Theme.text-secondary; vertical-alignment: center; horizontal-alignment: right; }
+                Text { text: l.qty; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; min-width: 56px; }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            Text { text: "Recent movements"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+            if ProductsState.d-moves.length == 0: Muted { text: ProductsState.d-loading ? "Loading…" : "No movement yet."; }
+            for m in ProductsState.d-moves: HorizontalLayout {
+                height: 24px;
+                spacing: Theme.s2;
+                accessible-role: AccessibleRole.text;
+                accessible-label: m.at + ", " + m.reason + ", " + m.qty;
+                Muted { text: m.at; width: 112px; }
+                Text { text: m.reason; color: Theme.text-primary; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                Muted { text: m.ref-no; horizontal-alignment: right; max-width: 110px; }
+                Text {
+                    text: m.qty;
+                    color: m.tone == 2 ? Theme.text-error : m.tone == 3 ? Theme.text-success : Theme.text-primary;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    min-width: 48px;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        if ProductsState.can-edit: Btn { text: "Edit"; icon: "pencil"; kind: "primary"; clicked => { ProductsState.d-edit(); } }
+        Btn { text: "Print labels"; icon: "tag"; kind: "outline"; clicked => { ProductsState.d-labels(); } }
+        Btn { text: "Stock and lots"; icon: "boxes"; kind: "outline"; clicked => { ProductsState.d-stock(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+export component ProductsScreen inherits Rectangle {
+    if ProductsState.view == "list": VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            title: "Products";
+            subtitle: "The catalogue of the shop: prices, tax, units, and where each product is.";
+            if ProductsState.can-edit && ProductsState.can-import: VerticalLayout {
+                alignment: center;
+                SplitButton {
+                    text: "New product";
+                    icon: "plus";
+                    kind: "primary";
+                    menu-width: 290px;
+                    items: [
+                        { id: "products", label: "Import products from CSV", icon: "file-up" },
+                        { id: "opening_stock", label: "Import opening stock from CSV", icon: "file-up" },
+                    ];
+                    clicked => { ProductsState.new-product(); }
+                    picked(id) => { ProductsState.import(id); }
+                }
+            }
+            if ProductsState.can-edit && !ProductsState.can-import: VerticalLayout {
+                alignment: center;
+                Btn { text: "New product"; icon: "plus"; kind: "primary"; clicked => { ProductsState.new-product(); } }
+            }
+        }
+        Tabs {
+            tabs: ProductsState.tabs;
+            current: ProductsState.tab;
+            selected(id) => { ProductsState.tab = id; ProductsState.search(); }
+        }
+        if ProductsState.tab == "products": ListPane { vertical-stretch: 1; }
+        if ProductsState.tab == "groups": GroupsPane { vertical-stretch: 1; }
+    }
+    if ProductsState.view == "edit": EditorView { }
+    Drawer {
+        open: ProductsState.d-open && ProductsState.view == "list";
+        title: ProductsState.d-title;
+        subtitle: ProductsState.d-sub;
+        close => { ProductsState.d-open = false; }
+        DetailBody { }
+    }
+}
