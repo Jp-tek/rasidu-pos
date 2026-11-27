@@ -35,7 +35,11 @@ const COUNTED_MODES: [PaymentMode; 3] = [PaymentMode::Cash, PaymentMode::Upi, Pa
 /// Finds the open shift for the register of the `Ctx`. Without a register, finds the open shift of the user.
 pub(crate) fn open_shift_id(conn: &Connection, ctx: &Ctx) -> ApiResult<Option<String>> {
     match &ctx.register_id {
-        Some(reg) => opt(conn.query_row("SELECT id FROM shift WHERE register_id=?1 AND closed_at IS NULL LIMIT 1", [reg], |r| r.get(0))),
+        Some(reg) => opt(conn.query_row(
+            "SELECT id FROM shift WHERE register_id=?1 AND closed_at IS NULL LIMIT 1",
+            [reg],
+            |r| r.get(0),
+        )),
         None => opt(conn.query_row(
             "SELECT id FROM shift WHERE store_id=?1 AND user_id=?2 AND closed_at IS NULL LIMIT 1",
             params![ctx.store_id, ctx.user_id],
@@ -81,8 +85,29 @@ fn load_shift(conn: &Connection, id: &str) -> ApiResult<Shift> {
         .map_err(internal)?;
     shift.sales_total = sales_total;
     shift.bill_count = bill_count;
-    shift.returns_total =
-        conn.query_row("SELECT COALESCE(SUM(total),0) FROM sale_return WHERE shift_id=?1", [id], |r| r.get(0)).map_err(internal)?;
+    let (discount_total, tax_total): (i64, i64) = conn
+        .query_row("SELECT COALESCE(SUM(discount_total),0), COALESCE(SUM(tax_total),0) FROM sale WHERE shift_id=?1 AND status='POSTED'", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(internal)?;
+    shift.discount_total = discount_total;
+    shift.tax_total = tax_total;
+    let (returns_total, return_count): (i64, u32) = conn
+        .query_row(
+            "SELECT COALESCE(SUM(total),0), COUNT(*) FROM sale_return WHERE shift_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(internal)?;
+    shift.returns_total = returns_total;
+    shift.return_count = return_count;
+    shift.mode_counts = query_all(
+        conn,
+        "SELECT p.mode, COUNT(DISTINCT p.sale_id) FROM payment p JOIN sale s ON s.id=p.sale_id
+         WHERE p.shift_id=?1 AND p.kind='SALE' AND s.status='POSTED' GROUP BY p.mode ORDER BY p.mode",
+        [id],
+        |r| Ok(ModeCount { mode: parse_mode(&r.get::<_, String>(0)?), count: r.get(1)? }),
+    )?;
     if shift.closed_at.is_some() {
         shift.totals = serde_json::from_str(&totals_json).unwrap_or_default();
     } else {
@@ -93,15 +118,30 @@ fn load_shift(conn: &Connection, id: &str) -> ApiResult<Shift> {
 
 /// Expected amount for each payment mode. Cash includes the opening cash and the cash movements.
 fn expected_totals(conn: &Connection, shift: &Shift) -> ApiResult<Vec<ModeTotal>> {
-    let sums: Vec<(String, i64)> =
-        query_all(conn, "SELECT mode, COALESCE(SUM(amount),0) FROM payment WHERE shift_id=?1 GROUP BY mode", [&shift.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let mut totals: Vec<ModeTotal> = COUNTED_MODES.iter().map(|m| ModeTotal { mode: *m, expected: 0, counted: 0 }).collect();
+    let sums: Vec<(String, i64)> = query_all(
+        conn,
+        "SELECT mode, COALESCE(SUM(amount),0) FROM payment WHERE shift_id=?1 GROUP BY mode",
+        [&shift.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut totals: Vec<ModeTotal> = COUNTED_MODES
+        .iter()
+        .map(|m| ModeTotal {
+            mode: *m,
+            expected: 0,
+            counted: 0,
+        })
+        .collect();
     totals[0].expected = shift.opening_cash + shift.cash_in - shift.cash_out;
     for (name, amount) in sums {
         let mode = parse_mode(&name);
         match totals.iter_mut().find(|t| t.mode == mode) {
             Some(t) => t.expected += amount,
-            None => totals.push(ModeTotal { mode, expected: amount, counted: 0 }),
+            None => totals.push(ModeTotal {
+                mode,
+                expected: amount,
+                counted: 0,
+            }),
         }
     }
     Ok(totals)
@@ -109,7 +149,9 @@ fn expected_totals(conn: &Connection, shift: &Shift) -> ApiResult<Vec<ModeTotal>
 
 pub(crate) fn open_shift(db: &Db, ctx: &Ctx, opening_cash: Micros) -> ApiResult<Shift> {
     if opening_cash < 0 {
-        return Err(ApiError::Validation("The opening cash cannot be negative.".into()));
+        return Err(ApiError::Validation(
+            "The opening cash cannot be negative.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::SHIFT_USE)?;
@@ -142,7 +184,13 @@ pub(crate) fn current_shift(db: &Db, ctx: &Ctx) -> ApiResult<Option<Shift>> {
     })
 }
 
-pub(crate) fn cash_movement(db: &Db, ctx: &Ctx, amount: Micros, is_in: bool, reason: &str) -> ApiResult<Shift> {
+pub(crate) fn cash_movement(
+    db: &Db,
+    ctx: &Ctx,
+    amount: Micros,
+    is_in: bool,
+    reason: &str,
+) -> ApiResult<Shift> {
     if amount <= 0 {
         return Err(ApiError::Validation("Enter an amount above zero.".into()));
     }
@@ -164,28 +212,62 @@ pub(crate) fn cash_movement(db: &Db, ctx: &Ctx, amount: Micros, is_in: bool, rea
     })
 }
 
-pub(crate) fn close_shift(db: &Db, ctx: &Ctx, counted: Vec<ModeTotal>, approver_id: Option<Id>) -> ApiResult<Shift> {
+/// Compares the counted amounts with the expected amounts of the open shift. Does not write.
+/// The result has the counted values, the variance, and `needs_approval`.
+fn evaluate_close(conn: &Connection, ctx: &Ctx, counted: &[ModeTotal]) -> ApiResult<Shift> {
+    let role = require_perm(conn, ctx, perm::SHIFT_USE)?;
+    let shift_id = open_shift_id(conn, ctx)?
+        .ok_or_else(|| ApiError::Validation("There is no open shift.".into()))?;
+    let mut shift = load_shift(conn, &shift_id)?;
+    let owner: String = conn
+        .query_row("SELECT user_id FROM shift WHERE id=?1", [&shift_id], |r| {
+            r.get(0)
+        })
+        .map_err(internal)?;
+    let can_approve = perm::has_permission(role, perm::SHIFT_APPROVE);
+    if owner != ctx.user_id && !can_approve {
+        return Err(ApiError::PermissionDenied(
+            "Only the cashier of the shift or a manager can close it.".into(),
+        ));
+    }
+    if counted.iter().any(|c| c.counted < 0) {
+        return Err(ApiError::Validation(
+            "A counted amount cannot be negative.".into(),
+        ));
+    }
+    let mut variance: Micros = 0;
+    for t in shift.totals.iter_mut() {
+        if COUNTED_MODES.contains(&t.mode) {
+            t.counted = counted
+                .iter()
+                .filter(|c| c.mode == t.mode)
+                .map(|c| c.counted)
+                .sum();
+            variance += t.counted - t.expected;
+        } else {
+            t.counted = t.expected;
+        }
+    }
+    shift.variance = variance;
+    shift.needs_approval =
+        variance.abs() > db::org_settings(conn)?.shift_variance_threshold_micros && !can_approve;
+    Ok(shift)
+}
+
+pub(crate) fn shift_close_preview(db: &Db, ctx: &Ctx, counted: Vec<ModeTotal>) -> ApiResult<Shift> {
+    db.with_conn(|c| evaluate_close(c, ctx, &counted))
+}
+
+pub(crate) fn close_shift(
+    db: &Db,
+    ctx: &Ctx,
+    counted: Vec<ModeTotal>,
+    approver_id: Option<Id>,
+) -> ApiResult<Shift> {
     db.with_tx(|tx| {
-        let role = require_perm(tx, ctx, perm::SHIFT_USE)?;
-        let shift_id = open_shift_id(tx, ctx)?.ok_or_else(|| ApiError::Validation("There is no open shift.".into()))?;
-        let shift = load_shift(tx, &shift_id)?;
-        let owner: String = tx.query_row("SELECT user_id FROM shift WHERE id=?1", [&shift_id], |r| r.get(0)).map_err(internal)?;
-        let can_approve = perm::has_permission(role, perm::SHIFT_APPROVE);
-        if owner != ctx.user_id && !can_approve {
-            return Err(ApiError::PermissionDenied("Only the cashier of the shift or a manager can close it.".into()));
-        }
-        let mut totals = shift.totals.clone();
-        let mut variance: Micros = 0;
-        for t in totals.iter_mut() {
-            if COUNTED_MODES.contains(&t.mode) {
-                t.counted = counted.iter().filter(|c| c.mode == t.mode).map(|c| c.counted).sum();
-                variance += t.counted - t.expected;
-            } else {
-                t.counted = t.expected;
-            }
-        }
-        let settings = db::org_settings(tx)?;
-        if variance.abs() > settings.shift_variance_threshold_micros && !can_approve {
+        let preview = evaluate_close(tx, ctx, &counted)?;
+        let (shift_id, totals, variance) = (preview.id.clone(), preview.totals, preview.variance);
+        if preview.needs_approval {
             let approved = match &approver_id {
                 Some(a) => perm::has_permission(db::role_of(tx, a)?, perm::SHIFT_APPROVE),
                 None => false,

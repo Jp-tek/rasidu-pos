@@ -19,28 +19,40 @@ fn err(e: postgres::Error) -> RemoteError {
 
 impl PgAdapter {
     pub fn connect(url: &str, device_id: &str) -> RemoteResult<PgAdapter> {
-        let config: postgres::Config = url.parse().map_err(|e: postgres::Error| RemoteError::Permanent(format!("URL: {e}")))?;
+        let config: postgres::Config = url
+            .parse()
+            .map_err(|e: postgres::Error| RemoteError::Permanent(format!("URL: {e}")))?;
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| RemoteError::Permanent(e.to_string()))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| RemoteError::Permanent(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
         let client = config
             .connect(tokio_postgres_rustls::MakeRustlsConnect::new(tls))
             .map_err(|e| RemoteError::Transient(e.to_string()))?;
-        Ok(PgAdapter { client: Mutex::new(client), device_id: device_id.to_string() })
+        Ok(PgAdapter {
+            client: Mutex::new(client),
+            device_id: device_id.to_string(),
+        })
     }
 
     fn client(&self) -> RemoteResult<std::sync::MutexGuard<'_, postgres::Client>> {
-        self.client.lock().map_err(|_| RemoteError::Permanent("lock poisoned".into()))
+        self.client
+            .lock()
+            .map_err(|_| RemoteError::Permanent("lock poisoned".into()))
     }
 }
 
 impl RemoteAdapter for PgAdapter {
     fn test(&self) -> RemoteResult<String> {
-        let row = self.client()?.query_one("SELECT version()", &[]).map_err(err)?;
+        let row = self
+            .client()?
+            .query_one("SELECT version()", &[])
+            .map_err(err)?;
         row.try_get::<_, String>(0).map_err(err)
     }
 
@@ -71,7 +83,8 @@ impl RemoteAdapter for PgAdapter {
                      source_seq = EXCLUDED.source_seq WHERE {t}.source_seq <= EXCLUDED.source_seq"
                 ),
             };
-            tx.execute(&sql, &[&c.row_id, &c.payload, &c.at, &c.seq]).map_err(err)?;
+            tx.execute(&sql, &[&c.row_id, &c.payload, &c.at, &c.seq])
+                .map_err(err)?;
         }
         let now = crate::now_rfc3339();
         tx.execute(

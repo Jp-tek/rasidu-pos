@@ -53,10 +53,11 @@ export component DataTable inherits Rectangle {
             background: Theme.muted;
             HorizontalLayout {
                 x: 0; y: 0; width: parent.width; height: parent.height;
+                spacing: 12px;
                 padding-left: Theme.s3;
                 padding-right: Theme.s3 + 14px;
                 for c in root.columns: Text {
-                    width: root.inner * c.weight / root.total-weight;
+                    width: max(0px, root.inner * c.weight / root.total-weight - 12px);
                     text: c.title;
                     color: Theme.text-secondary;
                     font-size: Theme.font-sm;
@@ -81,10 +82,11 @@ export component DataTable inherits Rectangle {
                 }
                 HorizontalLayout {
                     x: 0; y: 0; width: parent.width; height: parent.height;
+                    spacing: 12px;
                     padding-left: Theme.s3;
                     padding-right: Theme.s3;
                     for cell[j] in r.cells: Text {
-                        width: root.inner * root.columns[j].weight / root.total-weight;
+                        width: max(0px, root.inner * root.columns[j].weight / root.total-weight - 12px);
                         text: cell;
                         color: r.tone == 1 ? Theme.text-secondary : r.tone == 2 ? Theme.error : r.tone == 3 ? Theme.success : Theme.text-primary;
                         horizontal-alignment: root.columns[j].right ? right : left;
@@ -118,10 +120,11 @@ export component DataTable inherits Rectangle {
             background: Theme.muted;
             HorizontalLayout {
                 x: 0; y: 0; width: parent.width; height: parent.height;
+                spacing: 12px;
                 padding-left: Theme.s3;
                 padding-right: Theme.s3 + 14px;
                 for t[j] in root.totals: Text {
-                    width: root.inner * root.columns[j].weight / root.total-weight;
+                    width: max(0px, root.inner * root.columns[j].weight / root.total-weight - 12px);
                     text: t;
                     color: Theme.text-primary;
                     font-weight: Theme.weight-semibold;

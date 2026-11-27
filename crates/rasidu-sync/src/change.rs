@@ -64,7 +64,14 @@ mod tests {
     use serde_json::json;
 
     fn ch(seq: i64, e: &str, id: &str, op: Op) -> Change {
-        Change { seq, entity: e.into(), row_id: id.into(), op, payload: json!({"seq": seq}), at: "t".into() }
+        Change {
+            seq,
+            entity: e.into(),
+            row_id: id.into(),
+            op,
+            payload: json!({"seq": seq}),
+            at: "t".into(),
+        }
     }
 
     #[test]

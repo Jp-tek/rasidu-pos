@@ -17,11 +17,17 @@ pub fn parse_input(input: &str) -> ParsedInput {
     if let Some((left, right)) = text.split_once('*') {
         if let Some(qty) = parse_decimal(left, 1000) {
             if qty > 0 && !right.trim().is_empty() {
-                return ParsedInput { qty: Some(qty), code: right.trim().to_string() };
+                return ParsedInput {
+                    qty: Some(qty),
+                    code: right.trim().to_string(),
+                };
             }
         }
     }
-    ParsedInput { qty: None, code: text.to_string() }
+    ParsedInput {
+        qty: None,
+        code: text.to_string(),
+    }
 }
 
 /// Check digit for the first 12 digits of an EAN-13 code.
@@ -72,7 +78,11 @@ pub fn decode_scale_barcode(code: &str) -> Option<ScaleBarcode> {
     }
     let plu = code[2..7].to_string();
     let value: i64 = code[7..12].parse().ok()?;
-    let value = if prefix <= 24 { ScaleValue::Weight(value) } else { ScaleValue::Price(value * 10_000) };
+    let value = if prefix <= 24 {
+        ScaleValue::Weight(value)
+    } else {
+        ScaleValue::Price(value * 10_000)
+    };
     Some(ScaleBarcode { plu, value })
 }
 
@@ -91,11 +101,41 @@ mod tests {
 
     #[test]
     fn input_parse() {
-        assert_eq!(parse_input("3*8901234"), ParsedInput { qty: Some(3000), code: "8901234".into() });
-        assert_eq!(parse_input(" 1.5 * rice "), ParsedInput { qty: Some(1500), code: "rice".into() });
-        assert_eq!(parse_input("8901234"), ParsedInput { qty: None, code: "8901234".into() });
-        assert_eq!(parse_input("a*b"), ParsedInput { qty: None, code: "a*b".into() });
-        assert_eq!(parse_input("0*123"), ParsedInput { qty: None, code: "0*123".into() });
+        assert_eq!(
+            parse_input("3*8901234"),
+            ParsedInput {
+                qty: Some(3000),
+                code: "8901234".into()
+            }
+        );
+        assert_eq!(
+            parse_input(" 1.5 * rice "),
+            ParsedInput {
+                qty: Some(1500),
+                code: "rice".into()
+            }
+        );
+        assert_eq!(
+            parse_input("8901234"),
+            ParsedInput {
+                qty: None,
+                code: "8901234".into()
+            }
+        );
+        assert_eq!(
+            parse_input("a*b"),
+            ParsedInput {
+                qty: None,
+                code: "a*b".into()
+            }
+        );
+        assert_eq!(
+            parse_input("0*123"),
+            ParsedInput {
+                qty: None,
+                code: "0*123".into()
+            }
+        );
     }
 
     #[test]
@@ -110,7 +150,13 @@ mod tests {
     #[test]
     fn scale_codes() {
         let w = decode_scale_barcode(&with_check("210012301250")).unwrap();
-        assert_eq!(w, ScaleBarcode { plu: "00123".into(), value: ScaleValue::Weight(1250) });
+        assert_eq!(
+            w,
+            ScaleBarcode {
+                plu: "00123".into(),
+                value: ScaleValue::Weight(1250)
+            }
+        );
         let p = decode_scale_barcode(&with_check("280012304550")).unwrap();
         assert_eq!(p.value, ScaleValue::Price(45_500_000));
         assert!(decode_scale_barcode("4006381333931").is_none());

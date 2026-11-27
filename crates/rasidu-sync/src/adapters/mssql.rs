@@ -20,7 +20,9 @@ pub struct MssqlAdapter {
 
 fn err(e: tiberius::error::Error) -> RemoteError {
     match e {
-        tiberius::error::Error::Io { .. } | tiberius::error::Error::Tls(_) => RemoteError::Transient(e.to_string()),
+        tiberius::error::Error::Io { .. } | tiberius::error::Error::Tls(_) => {
+            RemoteError::Transient(e.to_string())
+        }
         tiberius::error::Error::Server(_) => RemoteError::Permanent(e.to_string()),
         other => RemoteError::classify(other.to_string()),
     }
@@ -29,9 +31,11 @@ fn err(e: tiberius::error::Error) -> RemoteError {
 fn config(url: &str) -> RemoteResult<Config> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("sqlserver://") || lower.starts_with("mssql://")) {
-        return Config::from_ado_string(url).map_err(|e| RemoteError::Permanent(format!("URL: {e}")));
+        return Config::from_ado_string(url)
+            .map_err(|e| RemoteError::Permanent(format!("URL: {e}")));
     }
-    let p = crate::url::parse(url).ok_or_else(|| RemoteError::Permanent("URL: not valid".into()))?;
+    let p =
+        crate::url::parse(url).ok_or_else(|| RemoteError::Permanent("URL: not valid".into()))?;
     let mut c = Config::new();
     c.host(&p.host);
     c.port(p.port.unwrap_or(1433));
@@ -61,15 +65,22 @@ impl MssqlAdapter {
         let cfg = config(url)?;
         let rt = runtime()?;
         let client = rt.block_on(async {
-            let tcp = TcpStream::connect(cfg.get_addr()).await.map_err(|e| RemoteError::Transient(e.to_string()))?;
+            let tcp = TcpStream::connect(cfg.get_addr())
+                .await
+                .map_err(|e| RemoteError::Transient(e.to_string()))?;
             let _ = tcp.set_nodelay(true);
             Client::connect(cfg, tcp.compat_write()).await.map_err(err)
         })?;
-        Ok(MssqlAdapter { client: Mutex::new(client), device_id: device_id.to_string() })
+        Ok(MssqlAdapter {
+            client: Mutex::new(client),
+            device_id: device_id.to_string(),
+        })
     }
 
     fn client(&self) -> RemoteResult<std::sync::MutexGuard<'_, Conn>> {
-        self.client.lock().map_err(|_| RemoteError::Permanent("lock poisoned".into()))
+        self.client
+            .lock()
+            .map_err(|_| RemoteError::Permanent("lock poisoned".into()))
     }
 }
 
@@ -89,7 +100,13 @@ async fn write_all(client: &mut Conn, changes: &[Change], device_id: &str) -> Re
             ),
         };
         let data = c.payload.to_string();
-        client.execute(sql, &[&c.row_id.as_str(), &data.as_str(), &c.at.as_str(), &c.seq]).await.map_err(err)?;
+        client
+            .execute(
+                sql,
+                &[&c.row_id.as_str(), &data.as_str(), &c.at.as_str(), &c.seq],
+            )
+            .await
+            .map_err(err)?;
     }
     let now = crate::now_rfc3339();
     client
@@ -111,8 +128,16 @@ impl RemoteAdapter for MssqlAdapter {
         let rt = runtime()?;
         let mut client = self.client()?;
         rt.block_on(async {
-            let row = client.simple_query("SELECT @@VERSION").await.map_err(err)?.into_row().await.map_err(err)?;
-            Ok(row.and_then(|r| r.get::<&str, _>(0).map(str::to_string)).unwrap_or_default())
+            let row = client
+                .simple_query("SELECT @@VERSION")
+                .await
+                .map_err(err)?
+                .into_row()
+                .await
+                .map_err(err)?;
+            Ok(row
+                .and_then(|r| r.get::<&str, _>(0).map(str::to_string))
+                .unwrap_or_default())
         })
     }
 
@@ -126,7 +151,16 @@ impl RemoteAdapter for MssqlAdapter {
              IF OBJECT_ID(N'{META_TABLE}', N'U') IS NULL CREATE TABLE {META_TABLE} (device_id NVARCHAR(191) NOT NULL PRIMARY KEY, \
              last_seq BIGINT NOT NULL, updated_at NVARCHAR(64) NOT NULL);"
         );
-        rt.block_on(async { client.simple_query(sql).await.map_err(err)?.into_results().await.map_err(err).map(|_| ()) })
+        rt.block_on(async {
+            client
+                .simple_query(sql)
+                .await
+                .map_err(err)?
+                .into_results()
+                .await
+                .map_err(err)
+                .map(|_| ())
+        })
     }
 
     fn apply_batch(&self, changes: &[Change]) -> RemoteResult<()> {
@@ -134,14 +168,29 @@ impl RemoteAdapter for MssqlAdapter {
         let mut client = self.client()?;
         let device_id = self.device_id.clone();
         rt.block_on(async {
-            client.simple_query("BEGIN TRANSACTION").await.map_err(err)?.into_results().await.map_err(err)?;
+            client
+                .simple_query("BEGIN TRANSACTION")
+                .await
+                .map_err(err)?
+                .into_results()
+                .await
+                .map_err(err)?;
             match write_all(&mut client, changes, &device_id).await {
                 Ok(()) => {
-                    client.simple_query("COMMIT TRANSACTION").await.map_err(err)?.into_results().await.map_err(err)?;
+                    client
+                        .simple_query("COMMIT TRANSACTION")
+                        .await
+                        .map_err(err)?
+                        .into_results()
+                        .await
+                        .map_err(err)?;
                     Ok(())
                 }
                 Err(e) => {
-                    if let Ok(s) = client.simple_query("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await {
+                    if let Ok(s) = client
+                        .simple_query("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
+                        .await
+                    {
                         let _ = s.into_results().await;
                     }
                     Err(e)

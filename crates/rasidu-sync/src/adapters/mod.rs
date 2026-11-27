@@ -32,8 +32,18 @@ impl RemoteError {
         let text = text.into();
         let lower = text.to_ascii_lowercase();
         const NET: [&str; 12] = [
-            "connection", "timed out", "timeout", "broken pipe", "reset", "refused", "network",
-            "unreachable", "dns", "eof", "i/o", "server selection",
+            "connection",
+            "timed out",
+            "timeout",
+            "broken pipe",
+            "reset",
+            "refused",
+            "network",
+            "unreachable",
+            "dns",
+            "eof",
+            "i/o",
+            "server selection",
         ];
         if NET.iter().any(|w| lower.contains(w)) {
             RemoteError::Transient(text)
@@ -67,7 +77,8 @@ pub fn max_seq(changes: &[Change]) -> i64 {
 
 /// Returns the table name or a permanent error.
 pub fn table(entity: &str) -> RemoteResult<String> {
-    crate::change::table_name(entity).ok_or_else(|| RemoteError::Permanent(format!("entity name \"{entity}\" is not valid")))
+    crate::change::table_name(entity)
+        .ok_or_else(|| RemoteError::Permanent(format!("entity name \"{entity}\" is not valid")))
 }
 
 /// Installs the `ring` crypto provider for rustls one time.
@@ -81,7 +92,8 @@ pub fn tls_init() {
 /// The private async runtime of this crate (2 worker threads).
 #[cfg(any(feature = "mongodb", feature = "sqlserver"))]
 pub fn runtime() -> RemoteResult<&'static tokio::runtime::Runtime> {
-    static RT: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> = std::sync::OnceLock::new();
+    static RT: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
     let rt = RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -90,7 +102,8 @@ pub fn runtime() -> RemoteResult<&'static tokio::runtime::Runtime> {
             .build()
             .map_err(|e| e.to_string())
     });
-    rt.as_ref().map_err(|e| RemoteError::Permanent(format!("async runtime: {e}")))
+    rt.as_ref()
+        .map_err(|e| RemoteError::Permanent(format!("async runtime: {e}")))
 }
 
 #[allow(dead_code)]
@@ -99,7 +112,11 @@ fn not_built(name: &str) -> ApiError {
 }
 
 /// Opens an adapter for `kind`. The function connects to the database.
-pub fn connect(kind: SyncDbKind, url: &str, device_id: &str) -> Result<Box<dyn RemoteAdapter>, (ApiError, bool)> {
+pub fn connect(
+    kind: SyncDbKind,
+    url: &str,
+    device_id: &str,
+) -> Result<Box<dyn RemoteAdapter>, (ApiError, bool)> {
     tls_init();
     let _ = (url, device_id);
     let to_err = |e: RemoteError| {
@@ -108,19 +125,31 @@ pub fn connect(kind: SyncDbKind, url: &str, device_id: &str) -> Result<Box<dyn R
     };
     match kind {
         #[cfg(feature = "postgres")]
-        SyncDbKind::Postgres => postgres::PgAdapter::connect(url, device_id).map(|a| Box::new(a) as Box<dyn RemoteAdapter>).map_err(to_err),
+        SyncDbKind::Postgres => postgres::PgAdapter::connect(url, device_id)
+            .map(|a| Box::new(a) as Box<dyn RemoteAdapter>)
+            .map_err(to_err),
         #[cfg(feature = "mysql")]
-        SyncDbKind::MySql => mysql::MyAdapter::connect(url, device_id).map(|a| Box::new(a) as Box<dyn RemoteAdapter>).map_err(to_err),
+        SyncDbKind::MySql => mysql::MyAdapter::connect(url, device_id)
+            .map(|a| Box::new(a) as Box<dyn RemoteAdapter>)
+            .map_err(to_err),
         #[cfg(feature = "mongodb")]
-        SyncDbKind::MongoDb => mongo::MongoAdapter::connect(url, device_id).map(|a| Box::new(a) as Box<dyn RemoteAdapter>).map_err(to_err),
+        SyncDbKind::MongoDb => mongo::MongoAdapter::connect(url, device_id)
+            .map(|a| Box::new(a) as Box<dyn RemoteAdapter>)
+            .map_err(to_err),
         #[cfg(feature = "sqlserver")]
-        SyncDbKind::SqlServer => mssql::MssqlAdapter::connect(url, device_id).map(|a| Box::new(a) as Box<dyn RemoteAdapter>).map_err(to_err),
+        SyncDbKind::SqlServer => mssql::MssqlAdapter::connect(url, device_id)
+            .map(|a| Box::new(a) as Box<dyn RemoteAdapter>)
+            .map_err(to_err),
         #[allow(unreachable_patterns)]
         other => Err((not_built(&format!("{other:?}")), false)),
     }
 }
 
 /// Opens an adapter and returns an `ApiResult`.
-pub fn connect_api(kind: SyncDbKind, url: &str, device_id: &str) -> ApiResult<Box<dyn RemoteAdapter>> {
+pub fn connect_api(
+    kind: SyncDbKind,
+    url: &str,
+    device_id: &str,
+) -> ApiResult<Box<dyn RemoteAdapter>> {
     connect(kind, url, device_id).map_err(|(e, _)| e)
 }

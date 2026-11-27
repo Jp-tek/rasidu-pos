@@ -36,11 +36,14 @@ export component Modal inherits Rectangle {
     }
 }
 
-// tone: 0 neutral, 2 error, 3 success.
+// tone: 0 neutral, 2 error, 3 success. An optional action shows as a button.
 export component Toast inherits Rectangle {
     in property <string> text;
     in property <int> tone;
-    width: min(t.preferred-width + 2 * Theme.s4, 640px);
+    in property <string> action;
+    callback action-clicked();
+    private property <length> action-width: action == "" ? 0px : at.preferred-width + 2 * Theme.s3 + Theme.s3;
+    width: min(t.preferred-width + 2 * Theme.s4 + action-width, 760px);
     height: 44px;
     border-radius: Theme.radius-element;
     background: tone == 2 ? Theme.error : tone == 3 ? Theme.success : Theme.inverted;
@@ -49,12 +52,32 @@ export component Toast inherits Rectangle {
     drop-shadow-color: #00000040;
     t := Text {
         x: Theme.s4;
-        width: parent.width - 2 * Theme.s4;
+        width: parent.width - 2 * Theme.s4 - root.action-width;
         text: root.text;
         color: root.tone == 2 ? Theme.on-error : root.tone == 3 ? #FFFFFF : Theme.text-on-inverted;
         font-weight: Theme.weight-medium;
         vertical-alignment: center;
         horizontal-alignment: center;
         overflow: elide;
+    }
+    if root.action != "": Rectangle {
+        x: parent.width - self.width - Theme.s1-5;
+        y: Theme.s1-5;
+        width: at.preferred-width + 2 * Theme.s3;
+        height: parent.height - 2 * Theme.s1-5;
+        border-radius: Theme.radius-element - 2px;
+        background: ata.has-hover ? #FFFFFF55 : #FFFFFF33;
+        ata := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.action-clicked(); }
+        }
+    }
+    at := Text {
+        visible: root.action != "";
+        x: parent.width - self.preferred-width - Theme.s3 - Theme.s1-5;
+        text: root.action;
+        color: t.color;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
     }
 }

@@ -32,8 +32,9 @@ pub const BATCH_SIZE: i64 = 500;
 pub const TICK: Duration = Duration::from_secs(30);
 
 /// Makes an adapter for a connection: (kind, url, device id).
-pub type AdapterFactory =
-    Box<dyn Fn(SyncDbKind, &str, &str) -> Result<Box<dyn RemoteAdapter>, RemoteError> + Send + Sync>;
+pub type AdapterFactory = Box<
+    dyn Fn(SyncDbKind, &str, &str) -> Result<Box<dyn RemoteAdapter>, RemoteError> + Send + Sync,
+>;
 
 /// Options for `SyncEngine::open_with`. Tests use them to replace the keychain,
 /// the drivers, and the retry delays.
@@ -54,10 +55,18 @@ impl Default for EngineOptions {
                         ApiError::Validation(m) => m,
                         other => other.to_string(),
                     };
-                    if transient { RemoteError::Transient(m) } else { RemoteError::Permanent(m) }
+                    if transient {
+                        RemoteError::Transient(m)
+                    } else {
+                        RemoteError::Permanent(m)
+                    }
                 })
             }),
-            retry_delays: vec![Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)],
+            retry_delays: vec![
+                Duration::from_secs(2),
+                Duration::from_secs(10),
+                Duration::from_secs(30),
+            ],
         }
     }
 }
@@ -72,7 +81,9 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 }
 
 fn parse_time(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 fn kind_text(k: SyncDbKind) -> &'static str {
@@ -159,20 +170,35 @@ impl SyncEngine {
     }
 
     /// Opens the engine with custom options.
-    pub fn open_with(data_db: &Path, sync_db: &Path, options: EngineOptions) -> ApiResult<SyncEngine> {
+    pub fn open_with(
+        data_db: &Path,
+        sync_db: &Path,
+        options: EngineOptions,
+    ) -> ApiResult<SyncEngine> {
         let state = Connection::open(sync_db).map_err(internal)?;
-        state.pragma_update(None, "journal_mode", "WAL").map_err(internal)?;
-        state.busy_timeout(Duration::from_secs(5)).map_err(internal)?;
+        state
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(internal)?;
+        state
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(internal)?;
         state.execute_batch(STATE_SCHEMA).map_err(internal)?;
         let device_id: Option<String> = state
-            .query_row("SELECT value FROM meta WHERE key = 'device_id'", [], |r| r.get(0))
+            .query_row("SELECT value FROM meta WHERE key = 'device_id'", [], |r| {
+                r.get(0)
+            })
             .optional()
             .map_err(internal)?;
         let device_id = match device_id {
             Some(d) => d,
             None => {
                 let d = uuid::Uuid::new_v4().to_string();
-                state.execute("INSERT INTO meta(key, value) VALUES ('device_id', ?1)", params![d]).map_err(internal)?;
+                state
+                    .execute(
+                        "INSERT INTO meta(key, value) VALUES ('device_id', ?1)",
+                        params![d],
+                    )
+                    .map_err(internal)?;
                 d
             }
         };
@@ -200,13 +226,17 @@ impl SyncEngine {
 
     /// Starts the background scheduler thread. A second call does nothing.
     pub fn start_scheduler(&self) {
-        let Ok(mut slot) = self.thread.lock() else { return };
+        let Ok(mut slot) = self.thread.lock() else {
+            return;
+        };
         if slot.is_some() {
             return;
         }
         self.inner.stop.store(false, Ordering::SeqCst);
         let inner = Arc::clone(&self.inner);
-        let handle = std::thread::Builder::new().name("rasidu-sync".into()).spawn(move || inner.scheduler_loop());
+        let handle = std::thread::Builder::new()
+            .name("rasidu-sync".into())
+            .spawn(move || inner.scheduler_loop());
         if let Ok(h) = handle {
             *slot = Some(h);
         }
@@ -239,14 +269,20 @@ impl Drop for SyncEngine {
 
 impl Inner {
     fn state(&self) -> ApiResult<std::sync::MutexGuard<'_, Connection>> {
-        self.state.lock().map_err(|_| ApiError::Internal("sync state lock poisoned".into()))
+        self.state
+            .lock()
+            .map_err(|_| ApiError::Internal("sync state lock poisoned".into()))
     }
 
     fn scheduler_loop(&self) {
         while !self.stop.load(Ordering::SeqCst) {
             self.run_due(Utc::now());
-            let Ok(guard) = self.wake.0.lock() else { return };
-            let res = self.wake.1.wait_timeout_while(guard, TICK, |woken| !*woken && !self.stop.load(Ordering::SeqCst));
+            let Ok(guard) = self.wake.0.lock() else {
+                return;
+            };
+            let res = self.wake.1.wait_timeout_while(guard, TICK, |woken| {
+                !*woken && !self.stop.load(Ordering::SeqCst)
+            });
             if let Ok((mut g, _)) = res {
                 *g = false;
             }
@@ -316,19 +352,28 @@ impl Inner {
     }
 
     fn row(&self, id: &str) -> ApiResult<Row> {
-        self.rows(Some(id))?.into_iter().next().ok_or_else(|| ApiError::NotFound(format!("sync connection {id}")))
+        self.rows(Some(id))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ApiError::NotFound(format!("sync connection {id}")))
     }
 
     fn open_data(&self) -> ApiResult<Connection> {
-        let c = Connection::open_with_flags(&self.data_db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-            .map_err(internal)?;
+        let c = Connection::open_with_flags(
+            &self.data_db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(internal)?;
         c.busy_timeout(Duration::from_secs(5)).map_err(internal)?;
         Ok(c)
     }
 
     fn max_seq(&self) -> ApiResult<i64> {
         let data = self.open_data()?;
-        data.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |r| r.get(0)).map_err(internal)
+        data.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |r| {
+            r.get(0)
+        })
+        .map_err(internal)
     }
 
     fn secret(&self, id: &str) -> ApiResult<String> {
@@ -337,8 +382,12 @@ impl Inner {
         }
         match self.secrets.get(id) {
             Ok(Some(s)) => Ok(s),
-            Ok(None) => Err(ApiError::Validation("The connection URL is missing. Enter it again.".into())),
-            Err(e) => Err(ApiError::Validation(format!("The OS keychain is not available ({e}). Enter the URL again."))),
+            Ok(None) => Err(ApiError::Validation(
+                "The connection URL is missing. Enter it again.".into(),
+            )),
+            Err(e) => Err(ApiError::Validation(format!(
+                "The OS keychain is not available ({e}). Enter the URL again."
+            ))),
         }
     }
 
@@ -354,8 +403,13 @@ impl Inner {
                     seq: r.get(0)?,
                     entity: r.get(1)?,
                     row_id: r.get(2)?,
-                    op: if op == "delete" { Op::Delete } else { Op::Upsert },
-                    payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::String(payload)),
+                    op: if op == "delete" {
+                        Op::Delete
+                    } else {
+                        Op::Upsert
+                    },
+                    payload: serde_json::from_str(&payload)
+                        .unwrap_or(serde_json::Value::String(payload)),
                     at: r.get(5)?,
                 })
             })
@@ -383,9 +437,17 @@ impl Inner {
                 Ok(b) => b,
                 Err(e) => return (pushed, Some(format!("local database: {e}"))),
             };
-            let Some(batch_max) = batch.last().map(|c| c.seq) else { break };
+            let Some(batch_max) = batch.last().map(|c| c.seq) else {
+                break;
+            };
             if let Some(bad) = batch.iter().find(|c| !change::is_valid_entity(&c.entity)) {
-                return (pushed, Some(format!("entity name \"{}\" is not valid (seq {})", bad.entity, bad.seq)));
+                return (
+                    pushed,
+                    Some(format!(
+                        "entity name \"{}\" is not valid (seq {})",
+                        bad.entity, bad.seq
+                    )),
+                );
             }
             let work = change::coalesce(&batch);
             let mut attempt = 0usize;
@@ -424,7 +486,9 @@ impl Inner {
         if adapter.is_none() {
             *adapter = Some((self.factory)(row.conn.kind, url, &self.device_id)?);
         }
-        let a = adapter.as_ref().ok_or_else(|| RemoteError::Permanent("no adapter".into()))?;
+        let a = adapter
+            .as_ref()
+            .ok_or_else(|| RemoteError::Permanent("no adapter".into()))?;
         for c in work {
             if !ready.contains(&c.entity) {
                 a.ensure_entity(&c.entity)?;
@@ -436,19 +500,29 @@ impl Inner {
 
     fn set_cursor(&self, id: &str, seq: i64) -> ApiResult<()> {
         self.state()?
-            .execute("UPDATE connections SET last_seq = MAX(last_seq, ?2) WHERE id = ?1", params![id, seq])
+            .execute(
+                "UPDATE connections SET last_seq = MAX(last_seq, ?2) WHERE id = ?1",
+                params![id, seq],
+            )
             .map_err(internal)?;
         Ok(())
     }
 
     fn sync(&self, id: &str) -> ApiResult<SyncReport> {
-        let _guard = self.run_lock.lock().map_err(|_| ApiError::Internal("run lock poisoned".into()))?;
+        let _guard = self
+            .run_lock
+            .lock()
+            .map_err(|_| ApiError::Internal("run lock poisoned".into()))?;
         let row = self.row(id)?;
         if !row.conn.has_consent {
-            return Err(ApiError::PermissionDenied("The user did not give consent for this connection.".into()));
+            return Err(ApiError::PermissionDenied(
+                "The user did not give consent for this connection.".into(),
+            ));
         }
         if !row.conn.is_enabled {
-            return Err(ApiError::PermissionDenied("The connection is disabled.".into()));
+            return Err(ApiError::PermissionDenied(
+                "The connection is disabled.".into(),
+            ));
         }
         let started_at = now_rfc3339();
         let (pushed, error) = match self.secret(id) {
@@ -458,7 +532,14 @@ impl Inner {
         let finished_at = now_rfc3339();
         let is_ok = error.is_none();
         let message = error.unwrap_or_else(|| format!("{pushed} changes sent."));
-        let report = SyncReport { connection_id: id.to_string(), started_at: started_at.clone(), finished_at: finished_at.clone(), pushed, is_ok, message };
+        let report = SyncReport {
+            connection_id: id.to_string(),
+            started_at: started_at.clone(),
+            finished_at: finished_at.clone(),
+            pushed,
+            is_ok,
+            message,
+        };
         let st = self.state()?;
         st.execute(
             "INSERT INTO runs(connection_id, started_at, finished_at, pushed, is_ok, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -496,7 +577,11 @@ impl SyncControl for SyncEngine {
             return Err(ApiError::Validation("The name is required.".into()));
         }
         schedule::validate(&c.schedule).map_err(ApiError::Validation)?;
-        let existing = if c.id.is_empty() { None } else { self.inner.rows(Some(&c.id))?.into_iter().next() };
+        let existing = if c.id.is_empty() {
+            None
+        } else {
+            self.inner.rows(Some(&c.id))?.into_iter().next()
+        };
         if c.id.is_empty() {
             c.id = uuid::Uuid::new_v4().to_string();
         }
@@ -505,10 +590,14 @@ impl SyncControl for SyncEngine {
             None => true,
         };
         if existing.is_none() && c.url.trim().is_empty() {
-            return Err(ApiError::Validation("The connection URL is required.".into()));
+            return Err(ApiError::Validation(
+                "The connection URL is required.".into(),
+            ));
         }
         if existing.is_none() && c.url.contains(url::MASK) {
-            return Err(ApiError::Validation("Enter the full connection URL with the password.".into()));
+            return Err(ApiError::Validation(
+                "Enter the full connection URL with the password.".into(),
+            ));
         }
         let mut in_memory = false;
         let masked = if url_changed {
@@ -519,7 +608,10 @@ impl SyncControl for SyncEngine {
             }
             url::mask(&c.url)
         } else {
-            existing.as_ref().map(|e| e.conn.url.clone()).unwrap_or_default()
+            existing
+                .as_ref()
+                .map(|e| e.conn.url.clone())
+                .unwrap_or_default()
         };
         let schedule_json = serde_json::to_string(&c.schedule).map_err(internal)?;
         let st = self.inner.state()?;
@@ -533,24 +625,40 @@ impl SyncControl for SyncEngine {
         .map_err(internal)?;
         if url_changed && existing.is_some() {
             // A new database starts from the first change.
-            st.execute("UPDATE connections SET last_seq = 0, last_status = '' WHERE id = ?1", params![c.id]).map_err(internal)?;
+            st.execute(
+                "UPDATE connections SET last_seq = 0, last_status = '' WHERE id = ?1",
+                params![c.id],
+            )
+            .map_err(internal)?;
         }
         drop(st);
         let mut saved = self.inner.row(&c.id)?.conn;
         let max = self.inner.max_seq().unwrap_or(0);
-        let cursor: i64 = self.inner.rows(Some(&c.id))?.first().map(|r| r.last_seq).unwrap_or(0);
+        let cursor: i64 = self
+            .inner
+            .rows(Some(&c.id))?
+            .first()
+            .map(|r| r.last_seq)
+            .unwrap_or(0);
         saved.pending_changes = (max - cursor).max(0) as u64;
         Ok(saved)
     }
 
     fn remove_connection(&self, id: &Id) -> ApiResult<()> {
-        let _guard = self.inner.run_lock.lock().map_err(|_| ApiError::Internal("run lock poisoned".into()))?;
+        let _guard = self
+            .inner
+            .run_lock
+            .lock()
+            .map_err(|_| ApiError::Internal("run lock poisoned".into()))?;
         let st = self.inner.state()?;
-        let n = st.execute("DELETE FROM connections WHERE id = ?1", params![id]).map_err(internal)?;
+        let n = st
+            .execute("DELETE FROM connections WHERE id = ?1", params![id])
+            .map_err(internal)?;
         if n == 0 {
             return Err(ApiError::NotFound(format!("sync connection {id}")));
         }
-        st.execute("DELETE FROM runs WHERE connection_id = ?1", params![id]).map_err(internal)?;
+        st.execute("DELETE FROM runs WHERE connection_id = ?1", params![id])
+            .map_err(internal)?;
         let _ = self.inner.fallback.delete(id);
         let _ = self.inner.secrets.delete(id);
         Ok(())
@@ -558,10 +666,15 @@ impl SyncControl for SyncEngine {
 
     fn test_connection(&self, kind: SyncDbKind, url: &str) -> ApiResult<String> {
         if url.contains(url::MASK) {
-            return Err(ApiError::Validation("Enter the full connection URL with the password.".into()));
+            return Err(ApiError::Validation(
+                "Enter the full connection URL with the password.".into(),
+            ));
         }
-        let adapter = (self.inner.factory)(kind, url, &self.inner.device_id).map_err(|e| ApiError::Validation(e.message().to_string()))?;
-        adapter.test().map_err(|e| ApiError::Validation(e.message().to_string()))
+        let adapter = (self.inner.factory)(kind, url, &self.inner.device_id)
+            .map_err(|e| ApiError::Validation(e.message().to_string()))?;
+        adapter
+            .test()
+            .map_err(|e| ApiError::Validation(e.message().to_string()))
     }
 
     fn sync_now(&self, id: &Id) -> ApiResult<SyncReport> {
@@ -590,7 +703,6 @@ impl SyncControl for SyncEngine {
         Ok(rows)
     }
 }
-
 
 #[cfg(test)]
 mod tests;

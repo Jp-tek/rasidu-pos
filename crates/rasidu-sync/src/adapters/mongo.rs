@@ -14,9 +14,9 @@ pub struct MongoAdapter {
 fn err(e: mongodb::error::Error) -> RemoteError {
     use mongodb::error::ErrorKind;
     match *e.kind {
-        ErrorKind::Io(_) | ErrorKind::ServerSelection { .. } | ErrorKind::ConnectionPoolCleared { .. } => {
-            RemoteError::Transient(e.to_string())
-        }
+        ErrorKind::Io(_)
+        | ErrorKind::ServerSelection { .. }
+        | ErrorKind::ConnectionPoolCleared { .. } => RemoteError::Transient(e.to_string()),
         _ => RemoteError::classify(e.to_string()),
     }
 }
@@ -31,16 +31,26 @@ impl MongoAdapter {
         let client = rt
             .block_on(mongodb::Client::with_uri_str(url))
             .map_err(|e| RemoteError::Permanent(format!("URL: {e}")))?;
-        let db = client.default_database().unwrap_or_else(|| client.database("rasidu"));
-        Ok(MongoAdapter { db, device_id: device_id.to_string() })
+        let db = client
+            .default_database()
+            .unwrap_or_else(|| client.database("rasidu"));
+        Ok(MongoAdapter {
+            db,
+            device_id: device_id.to_string(),
+        })
     }
 }
 
 impl RemoteAdapter for MongoAdapter {
     fn test(&self) -> RemoteResult<String> {
         let rt = runtime()?;
-        let info = rt.block_on(async { self.db.run_command(doc! { "buildInfo": 1 }).await }).map_err(err)?;
-        Ok(format!("MongoDB {}", info.get_str("version").unwrap_or("unknown")))
+        let info = rt
+            .block_on(async { self.db.run_command(doc! { "buildInfo": 1 }).await })
+            .map_err(err)?;
+        Ok(format!(
+            "MongoDB {}",
+            info.get_str("version").unwrap_or("unknown")
+        ))
     }
 
     fn ensure_entity(&self, entity: &str) -> RemoteResult<()> {

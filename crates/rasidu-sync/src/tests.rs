@@ -24,12 +24,19 @@ impl RemoteAdapter for Fake {
         adapters::table(entity).map(|_| ())
     }
     fn apply_batch(&self, changes: &[Change]) -> Result<(), RemoteError> {
-        let mut r = self.0.lock().map_err(|_| RemoteError::Permanent("lock".into()))?;
+        let mut r = self
+            .0
+            .lock()
+            .map_err(|_| RemoteError::Permanent("lock".into()))?;
         r.batches += 1;
         if let Some((n, transient)) = r.fail_on_batch {
             if r.batches == n {
                 r.fail_on_batch = None;
-                return Err(if transient { RemoteError::Transient("connection reset".into()) } else { RemoteError::Permanent("disk full".into()) });
+                return Err(if transient {
+                    RemoteError::Transient("connection reset".into())
+                } else {
+                    RemoteError::Permanent("disk full".into())
+                });
             }
         }
         // One transaction: build the new state, then swap it in.
@@ -74,11 +81,18 @@ fn env() -> Env {
     let r2 = Arc::clone(&remote);
     let options = EngineOptions {
         secrets: Box::new(MemoryStore::default()),
-        factory: Box::new(move |_, _, _| Ok(Box::new(Fake(Arc::clone(&r2))) as Box<dyn RemoteAdapter>)),
+        factory: Box::new(move |_, _, _| {
+            Ok(Box::new(Fake(Arc::clone(&r2))) as Box<dyn RemoteAdapter>)
+        }),
         retry_delays: vec![Duration::ZERO, Duration::ZERO],
     };
     let engine = SyncEngine::open_with(&data, &dir.path().join("sync.db"), options).unwrap();
-    Env { _dir: dir, data, engine, remote }
+    Env {
+        _dir: dir,
+        data,
+        engine,
+        remote,
+    }
 }
 
 fn log(env: &Env, entity: &str, id: &str, op: &str, payload: &str) {
@@ -115,10 +129,19 @@ fn save_masks_url_and_keeps_secret() {
     let mut again = saved.clone();
     again.name = "HQ".into();
     e.engine.save_connection(again).unwrap();
-    assert_eq!(e.engine.inner.secret(&saved.id).unwrap(), "postgres://shop:hunter2@db.example.com/pos");
+    assert_eq!(
+        e.engine.inner.secret(&saved.id).unwrap(),
+        "postgres://shop:hunter2@db.example.com/pos"
+    );
     // The state file has no password.
     let st = e.engine.inner.state().unwrap();
-    let n: i64 = st.query_row("SELECT COUNT(*) FROM connections WHERE masked_url LIKE '%hunter2%'", [], |r| r.get(0)).unwrap();
+    let n: i64 = st
+        .query_row(
+            "SELECT COUNT(*) FROM connections WHERE masked_url LIKE '%hunter2%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(n, 0);
 }
 
@@ -127,10 +150,16 @@ fn save_rejects_bad_schedule_and_masked_new_url() {
     let e = env();
     let mut c = conn(true, true);
     c.schedule = SyncSchedule::EveryMinutes(2);
-    assert!(matches!(e.engine.save_connection(c), Err(ApiError::Validation(_))));
+    assert!(matches!(
+        e.engine.save_connection(c),
+        Err(ApiError::Validation(_))
+    ));
     let mut c = conn(true, true);
     c.url = "postgres://shop:****@h/pos".into();
-    assert!(matches!(e.engine.save_connection(c), Err(ApiError::Validation(_))));
+    assert!(matches!(
+        e.engine.save_connection(c),
+        Err(ApiError::Validation(_))
+    ));
 }
 
 #[test]
@@ -138,9 +167,15 @@ fn no_consent_means_permission_denied() {
     let e = env();
     log(&e, "product", "p1", "upsert", r#"{"id":"p1"}"#);
     let c = e.engine.save_connection(conn(false, true)).unwrap();
-    assert!(matches!(e.engine.sync_now(&c.id), Err(ApiError::PermissionDenied(_))));
+    assert!(matches!(
+        e.engine.sync_now(&c.id),
+        Err(ApiError::PermissionDenied(_))
+    ));
     let c2 = e.engine.save_connection(conn(true, false)).unwrap();
-    assert!(matches!(e.engine.sync_now(&c2.id), Err(ApiError::PermissionDenied(_))));
+    assert!(matches!(
+        e.engine.sync_now(&c2.id),
+        Err(ApiError::PermissionDenied(_))
+    ));
     assert_eq!(e.remote.lock().unwrap().batches, 0);
     // The scheduler skips them too.
     assert!(e.engine.run_due(Utc::now()).is_empty());
@@ -201,7 +236,13 @@ fn many_batches() {
 fn failure_in_middle_keeps_cursor_and_replay_is_idempotent() {
     let e = env();
     for i in 0..700 {
-        log(&e, "customer", &format!("c{}", i % 600), "upsert", &format!(r#"{{"v":{i}}}"#));
+        log(
+            &e,
+            "customer",
+            &format!("c{}", i % 600),
+            "upsert",
+            &format!(r#"{{"v":{i}}}"#),
+        );
     }
     let c = e.engine.save_connection(conn(true, true)).unwrap();
     e.remote.lock().unwrap().fail_on_batch = Some((2, false));
@@ -219,7 +260,12 @@ fn failure_in_middle_keeps_cursor_and_replay_is_idempotent() {
     assert_eq!(snapshot.len(), 600);
     assert_eq!(snapshot[&("customer".into(), "c0".into())].0["v"], 600);
     // Replay all changes from seq 0 (a crash before the cursor write).
-    e.engine.inner.state().unwrap().execute("UPDATE connections SET last_seq = 0", []).unwrap();
+    e.engine
+        .inner
+        .state()
+        .unwrap()
+        .execute("UPDATE connections SET last_seq = 0", [])
+        .unwrap();
     let r = e.engine.sync_now(&c.id).unwrap();
     assert!(r.is_ok);
     assert_eq!(e.remote.lock().unwrap().rows, snapshot);
@@ -273,7 +319,10 @@ fn scheduler_runs_due_connections() {
     assert_eq!(reports[0].connection_id, c.id);
     // Not due again within 15 minutes.
     assert!(e.engine.run_due(Utc::now()).is_empty());
-    assert!(!e.engine.run_due(Utc::now() + chrono::Duration::minutes(16)).is_empty());
+    assert!(!e
+        .engine
+        .run_due(Utc::now() + chrono::Duration::minutes(16))
+        .is_empty());
 }
 
 #[test]
@@ -294,12 +343,23 @@ fn remove_connection_deletes_secret_and_history() {
     assert!(e.engine.connections().unwrap().is_empty());
     assert!(e.engine.history(&c.id, 5).unwrap().is_empty());
     assert!(e.engine.inner.secret(&c.id).is_err());
-    assert!(matches!(e.engine.remove_connection(&c.id), Err(ApiError::NotFound(_))));
+    assert!(matches!(
+        e.engine.remove_connection(&c.id),
+        Err(ApiError::NotFound(_))
+    ));
 }
 
 #[test]
 fn test_connection_rejects_masked_url() {
     let e = env();
-    assert!(e.engine.test_connection(SyncDbKind::Postgres, "postgres://a:****@h/d").is_err());
-    assert_eq!(e.engine.test_connection(SyncDbKind::Postgres, "postgres://a:b@h/d").unwrap(), "fake 1.0");
+    assert!(e
+        .engine
+        .test_connection(SyncDbKind::Postgres, "postgres://a:****@h/d")
+        .is_err());
+    assert_eq!(
+        e.engine
+            .test_connection(SyncDbKind::Postgres, "postgres://a:b@h/d")
+            .unwrap(),
+        "fake 1.0"
+    );
 }

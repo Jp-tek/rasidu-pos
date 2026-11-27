@@ -12,6 +12,10 @@ pub struct Prefs {
     pub printer: String,
     /// "58", "80" or "A4".
     pub paper: String,
+    /// Label printer target. Empty = save label commands to files.
+    pub label_printer: String,
+    /// "TSPL" or "ZPL".
+    pub label_lang: String,
 }
 
 fn file(dir: &Path) -> PathBuf {
@@ -19,7 +23,10 @@ fn file(dir: &Path) -> PathBuf {
 }
 
 pub fn load(dir: &Path) -> Prefs {
-    std::fs::read_to_string(file(dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    std::fs::read_to_string(file(dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 pub fn save(dir: &Path, prefs: &Prefs) {

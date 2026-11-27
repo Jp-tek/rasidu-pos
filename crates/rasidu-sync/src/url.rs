@@ -21,7 +21,11 @@ pub fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() && s.is_char_boundary(i + 1) && s.is_char_boundary(i + 3) {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && s.is_char_boundary(i + 1)
+            && s.is_char_boundary(i + 3)
+        {
             if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
                 out.push(v);
                 i += 3;
@@ -51,7 +55,9 @@ pub fn parse(url: &str) -> Option<ParsedUrl> {
         None => (String::new(), None),
     };
     let split = if hostport.starts_with('[') {
-        hostport.find("]:").map(|i| (&hostport[..i + 1], &hostport[i + 2..]))
+        hostport
+            .find("]:")
+            .map(|i| (&hostport[..i + 1], &hostport[i + 2..]))
     } else {
         hostport.rsplit_once(':')
     };
@@ -135,13 +141,22 @@ mod tests {
 
     #[test]
     fn masks_userinfo_password() {
-        assert_eq!(mask("postgres://shop:s3cr%40t@db.example.com:5432/pos"), "postgres://shop:****@db.example.com:5432/pos");
-        assert_eq!(mask("mysql://root:pw@localhost/rasidu?ssl-mode=REQUIRED"), "mysql://root:****@localhost/rasidu?ssl-mode=REQUIRED");
+        assert_eq!(
+            mask("postgres://shop:s3cr%40t@db.example.com:5432/pos"),
+            "postgres://shop:****@db.example.com:5432/pos"
+        );
+        assert_eq!(
+            mask("mysql://root:pw@localhost/rasidu?ssl-mode=REQUIRED"),
+            "mysql://root:****@localhost/rasidu?ssl-mode=REQUIRED"
+        );
     }
 
     #[test]
     fn masks_password_with_at_sign() {
-        assert_eq!(mask("mongodb://u:p@ss@h:27017/db"), "mongodb://u:****@h:27017/db");
+        assert_eq!(
+            mask("mongodb://u:p@ss@h:27017/db"),
+            "mongodb://u:****@h:27017/db"
+        );
     }
 
     #[test]
@@ -152,21 +167,32 @@ mod tests {
 
     #[test]
     fn masks_query_and_ado_strings() {
-        assert_eq!(mask("sqlserver://h:1433/db?user=sa&password=x&encrypt=true"), "sqlserver://h:1433/db?user=sa&password=****&encrypt=true");
-        assert_eq!(mask("server=tcp:h,1433;User Id=sa;Password=Secret1;TrustServerCertificate=true"), "server=tcp:h,1433;User Id=sa;Password=****;TrustServerCertificate=true");
+        assert_eq!(
+            mask("sqlserver://h:1433/db?user=sa&password=x&encrypt=true"),
+            "sqlserver://h:1433/db?user=sa&password=****&encrypt=true"
+        );
+        assert_eq!(
+            mask("server=tcp:h,1433;User Id=sa;Password=Secret1;TrustServerCertificate=true"),
+            "server=tcp:h,1433;User Id=sa;Password=****;TrustServerCertificate=true"
+        );
         assert_eq!(mask("Server=h;PWD=abc"), "Server=h;PWD=****");
     }
 
     #[test]
     fn mask_never_contains_password() {
-        for u in ["postgres://a:topsecret@h/d", "mongodb+srv://a:topsecret@cluster.x.net/?retryWrites=true", "Server=h;Password=topsecret;"] {
+        for u in [
+            "postgres://a:topsecret@h/d",
+            "mongodb+srv://a:topsecret@cluster.x.net/?retryWrites=true",
+            "Server=h;Password=topsecret;",
+        ] {
             assert!(!mask(u).contains("topsecret"), "{u}");
         }
     }
 
     #[test]
     fn parses_parts() {
-        let p = parse("sqlserver://sa:P%40ss@localhost:1433/rasidu?encrypt=false&trust_cert=true").unwrap_or_default();
+        let p = parse("sqlserver://sa:P%40ss@localhost:1433/rasidu?encrypt=false&trust_cert=true")
+            .unwrap_or_default();
         assert_eq!(p.scheme, "sqlserver");
         assert_eq!(p.user, "sa");
         assert_eq!(p.password.as_deref(), Some("P@ss"));

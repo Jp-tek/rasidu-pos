@@ -57,6 +57,23 @@ pub struct State {
     pub report: Option<ReportTable>,
     pub connections: Vec<SyncConnection>,
     pub selected_id: String,
+    pub transfers: Vec<StockTransfer>,
+    pub stores: Vec<Store>,
+    pub registers: Vec<Register>,
+    pub users: Vec<User>,
+    pub offers: Vec<Offer>,
+    pub price_lists: Vec<PriceList>,
+    pub coupons: Vec<Coupon>,
+    pub loyalty: LoyaltySettings,
+    pub import_preview: Option<ImportPreview>,
+    pub import_result: Option<ImportResult>,
+    pub report_product: Option<Id>,
+    pub draft: Option<crate::purchases::Draft>,
+    pub pending_line: Option<crate::purchases::DraftLine>,
+    /// Sale to print again from the toast action.
+    pub retry_print: Option<Sale>,
+    /// Credit note for an exchange: (number, amount).
+    pub exchange_credit: Option<(String, Micros)>,
 }
 
 thread_local! {
@@ -79,15 +96,30 @@ pub struct Globals {
 
 static GLOBALS: OnceLock<Globals> = OnceLock::new();
 
-pub fn init(backend: Arc<dyn Backend>, sync: Arc<dyn SyncControl>, sync_is_real: bool, data_dir: PathBuf, ui: slint::Weak<AppWindow>) {
+pub fn init(
+    backend: Arc<dyn Backend>,
+    sync: Arc<dyn SyncControl>,
+    sync_is_real: bool,
+    data_dir: PathBuf,
+    ui: slint::Weak<AppWindow>,
+) {
     let (tx, rx) = channel::<Box<dyn FnOnce() + Send>>();
     // One worker thread keeps the back-end calls in order.
-    let _ = std::thread::Builder::new().name("backend".into()).spawn(move || {
-        while let Ok(job) = rx.recv() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-        }
+    let _ = std::thread::Builder::new()
+        .name("backend".into())
+        .spawn(move || {
+            while let Ok(job) = rx.recv() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        });
+    let _ = GLOBALS.set(Globals {
+        backend,
+        sync,
+        sync_is_real,
+        data_dir,
+        ui,
+        tx: Mutex::new(tx),
     });
-    let _ = GLOBALS.set(Globals { backend, sync, sync_is_real, data_dir, ui, tx: Mutex::new(tx) });
 }
 
 pub fn globals() -> Option<&'static Globals> {
@@ -113,7 +145,10 @@ fn deliver<T: Send + 'static>(result: T, done: impl FnOnce(&AppWindow, T) + Send
 }
 
 /// Runs `work` on the worker thread. Then runs `done` on the UI thread.
-pub fn bg<T: Send + 'static>(work: impl FnOnce(&dyn Backend) -> T + Send + 'static, done: impl FnOnce(&AppWindow, T) + Send + 'static) {
+pub fn bg<T: Send + 'static>(
+    work: impl FnOnce(&dyn Backend) -> T + Send + 'static,
+    done: impl FnOnce(&AppWindow, T) + Send + 'static,
+) {
     let Some(g) = globals() else { return };
     let backend = g.backend.clone();
     let job: Box<dyn FnOnce() + Send> = Box::new(move || {
@@ -126,11 +161,16 @@ pub fn bg<T: Send + 'static>(work: impl FnOnce(&dyn Backend) -> T + Send + 'stat
 }
 
 /// Runs slow work (sync, printer) on a new thread. Then runs `done` on the UI thread.
-pub fn bg_slow<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&AppWindow, T) + Send + 'static) {
-    let _ = std::thread::Builder::new().name("slow".into()).spawn(move || {
-        let r = work();
-        deliver(r, done);
-    });
+pub fn bg_slow<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&AppWindow, T) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new()
+        .name("slow".into())
+        .spawn(move || {
+            let r = work();
+            deliver(r, done);
+        });
 }
 
 pub fn err_text(e: &ApiError) -> String {
@@ -147,7 +187,93 @@ pub fn err_text(e: &ApiError) -> String {
 pub fn toast(ui: &AppWindow, text: &str, tone: i32) {
     let sh = ui.global::<Shell>();
     sh.set_toast_tone(tone);
+    sh.set_toast_action("".into());
     sh.set_toast_text(text.into());
+}
+
+/// Shows a toast with an action button. `Shell.toast-action-clicked` runs the action.
+pub fn toast_action(ui: &AppWindow, text: &str, tone: i32, action: &str) {
+    toast(ui, text, tone);
+    ui.global::<Shell>().set_toast_action(action.into());
+}
+
+// ---------- Permissions ----------
+
+/// `true` if the user of the session has the permission.
+pub fn can(perm: &str) -> bool {
+    with(|s| {
+        s.session
+            .as_ref()
+            .map(|x| has_perm(&x.permissions, perm))
+            .unwrap_or(false)
+    })
+}
+
+pub fn has_perm(permissions: &[String], perm: &str) -> bool {
+    permissions.iter().any(|p| p == perm)
+}
+
+/// The permission that an action needs. `None` = all users can do it.
+pub fn action_perm(id: &str) -> Option<&'static str> {
+    use rasidu_core::perm::*;
+    let starts = |list: &[&str]| list.iter().any(|p| id.starts_with(p));
+    if starts(&[
+        "product-",
+        "voucher-",
+        "offer-",
+        "pricelist-",
+        "coupon-",
+        "loyalty-",
+    ]) {
+        Some(CATALOG_EDIT)
+    } else if starts(&["stock-adjust", "transfer-"]) {
+        Some(STOCK_ADJUST)
+    } else if starts(&[
+        "customer-",
+        "supplier-new",
+        "supplier-edit",
+        "khata-collect",
+        "supplier-pay",
+    ]) {
+        Some(PARTY_EDIT)
+    } else if id == "bill-return" {
+        Some(SALE_RETURN)
+    } else if id == "bill-void" {
+        Some(SALE_VOID)
+    } else if starts(&["purchase-", "supplier-return"]) {
+        Some(PURCHASE_EDIT)
+    } else if starts(&["export-", "report-csv"]) {
+        Some(REPORTS_VIEW)
+    } else if starts(&[
+        "settings-",
+        "store-",
+        "register-",
+        "user-",
+        "tax-",
+        "backup-",
+        "import-",
+    ]) {
+        Some(ADMIN_MANAGE)
+    } else if starts(&["sync-"]) {
+        Some(INTEGRATIONS_MANAGE)
+    } else if starts(&["shift-open", "shift-in", "shift-out", "shift-close"]) {
+        Some(SHIFT_USE)
+    } else {
+        None
+    }
+}
+
+pub fn allowed(id: &str) -> bool {
+    action_perm(id).map(can).unwrap_or(true)
+}
+
+/// Makes an action model. It removes the actions that the user cannot do.
+pub fn acts(list: Vec<ActionDef>) -> ModelRc<ActionDef> {
+    model(
+        list.into_iter()
+            .filter(|a| allowed(a.id.as_str()))
+            .collect(),
+    )
 }
 
 pub fn toast_err(ui: &AppWindow, e: &ApiError) {
@@ -165,7 +291,10 @@ pub fn month_start() -> String {
 
 /// Shows only the date and time part of an RFC 3339 instant.
 pub fn short_time(at: &str) -> String {
-    at.chars().take(16).map(|c| if c == 'T' { ' ' } else { c }).collect()
+    at.chars()
+        .take(16)
+        .map(|c| if c == 'T' { ' ' } else { c })
+        .collect()
 }
 
 // ---------- Models ----------
@@ -176,7 +305,9 @@ pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
 
 /// Updates a model in place when it is a `VecModel`. Returns `false` if the caller must set a new model.
 pub fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, new: &[T]) -> bool {
-    let Some(vm) = m.as_any().downcast_ref::<VecModel<T>>() else { return false };
+    let Some(vm) = m.as_any().downcast_ref::<VecModel<T>>() else {
+        return false;
+    };
     let old = vm.row_count();
     for (i, item) in new.iter().enumerate() {
         if i < old {
@@ -194,22 +325,44 @@ pub fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, new: &[T]) -> 
 }
 
 pub fn row<S: AsRef<str>>(id: &str, cells: &[S], tone: i32) -> TableRow {
-    let cells: Vec<SharedString> = cells.iter().map(|c| SharedString::from(c.as_ref())).collect();
-    TableRow { id: id.into(), cells: model(cells), tone }
+    let cells: Vec<SharedString> = cells
+        .iter()
+        .map(|c| SharedString::from(c.as_ref()))
+        .collect();
+    TableRow {
+        id: id.into(),
+        cells: model(cells),
+        tone,
+    }
 }
 
 pub fn columns(defs: &[(&str, f32, bool)]) -> (ModelRc<TableColumn>, f32) {
     let total: f32 = defs.iter().map(|d| d.1).sum();
-    let cols = defs.iter().map(|d| TableColumn { title: d.0.into(), weight: d.1, right: d.2 }).collect();
+    let cols = defs
+        .iter()
+        .map(|d| TableColumn {
+            title: d.0.into(),
+            weight: d.1,
+            right: d.2,
+        })
+        .collect();
     (model(cols), if total > 0.0 { total } else { 1.0 })
 }
 
 pub fn action(id: &str, label: &str, kind: &str) -> ActionDef {
-    ActionDef { id: id.into(), label: label.into(), kind: kind.into(), key: "".into() }
+    ActionDef {
+        id: id.into(),
+        label: label.into(),
+        kind: kind.into(),
+        key: "".into(),
+    }
 }
 
 pub fn kv(label: &str, value: impl AsRef<str>) -> KV {
-    KV { label: label.into(), value: value.as_ref().into() }
+    KV {
+        label: label.into(),
+        value: value.as_ref().into(),
+    }
 }
 
 // ---------- Generic page ----------
@@ -248,7 +401,11 @@ pub fn page_table(ui: &AppWindow, defs: &[(&str, f32, bool)], rows: Vec<TableRow
     let (cols, total) = columns(defs);
     p.set_columns(cols);
     p.set_total_weight(total);
-    p.set_message(if rows.is_empty() { empty.into() } else { "".into() });
+    p.set_message(if rows.is_empty() {
+        empty.into()
+    } else {
+        "".into()
+    });
     p.set_rows(model(rows));
     p.set_selected(-1);
 }
@@ -285,27 +442,55 @@ pub fn selected_row_id(ui: &AppWindow) -> Option<String> {
 // ---------- Form dialog ----------
 
 pub fn f_text(key: &str, label: &str, value: &str) -> FormField {
-    FormField { key: key.into(), label: label.into(), value: value.into(), kind: "text".into(), options: model(vec![]), hint: "".into() }
+    FormField {
+        key: key.into(),
+        label: label.into(),
+        value: value.into(),
+        kind: "text".into(),
+        options: model(vec![]),
+        hint: "".into(),
+    }
 }
 
 pub fn f_hint(key: &str, label: &str, value: &str, hint: &str) -> FormField {
-    FormField { hint: hint.into(), ..f_text(key, label, value) }
+    FormField {
+        hint: hint.into(),
+        ..f_text(key, label, value)
+    }
 }
 
 pub fn f_pass(key: &str, label: &str) -> FormField {
-    FormField { kind: "password".into(), ..f_text(key, label, "") }
+    FormField {
+        kind: "password".into(),
+        ..f_text(key, label, "")
+    }
 }
 
 pub fn f_bool(key: &str, label: &str, value: bool) -> FormField {
-    FormField { kind: "bool".into(), ..f_text(key, label, if value { "1" } else { "0" }) }
+    FormField {
+        kind: "bool".into(),
+        ..f_text(key, label, if value { "1" } else { "0" })
+    }
 }
 
 pub fn f_choice(key: &str, label: &str, value: &str, options: &[&str]) -> FormField {
     let opts: Vec<SharedString> = options.iter().map(|o| SharedString::from(*o)).collect();
-    FormField { kind: "choice".into(), options: model(opts), ..f_text(key, label, value) }
+    FormField {
+        kind: "choice".into(),
+        options: model(opts),
+        ..f_text(key, label, value)
+    }
 }
 
-pub fn open_form(ui: &AppWindow, id: &str, arg: &str, title: &str, note: &str, submit: &str, fields: Vec<FormField>) {
+pub fn open_form(
+    ui: &AppWindow,
+    id: &str,
+    arg: &str,
+    title: &str,
+    note: &str,
+    submit: &str,
+    fields: Vec<FormField>,
+) {
     with(|s| {
         s.form_id = id.to_string();
         s.form_arg = arg.to_string();
@@ -316,6 +501,11 @@ pub fn open_form(ui: &AppWindow, id: &str, arg: &str, title: &str, note: &str, s
     f.set_submit_label(submit.into());
     f.set_error("".into());
     f.set_busy(false);
+    // More than 9 fields: two columns, so that the form fits on a small screen.
+    let n = fields.len() as i32;
+    let split = if n > 9 { (n + 1) / 2 } else { n };
+    f.set_left(model((0..split).collect()));
+    f.set_right(model((split..n).collect()));
     f.set_fields(model(fields));
     // Close first so that the dialog is made again and the first field gets the focus.
     ui.global::<Shell>().set_modal("".into());
@@ -325,8 +515,21 @@ pub fn open_form(ui: &AppWindow, id: &str, arg: &str, title: &str, note: &str, s
 pub struct Values(HashMap<String, String>);
 
 impl Values {
+    #[cfg(test)]
+    pub fn from_pairs(pairs: &[(&str, &str)]) -> Self {
+        Values(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )
+    }
+
     pub fn get(&self, key: &str) -> String {
-        self.0.get(key).map(|s| s.trim().to_string()).unwrap_or_default()
+        self.0
+            .get(key)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
     }
     pub fn flag(&self, key: &str) -> bool {
         self.get(key) == "1"

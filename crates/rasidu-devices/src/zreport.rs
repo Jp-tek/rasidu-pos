@@ -75,11 +75,19 @@ fn build_zreport(r: &ZReport, width: PaperWidth) -> Layout {
     l.left("Sales by Payment Mode", Style::BOLD);
     for row in &r.sales_by_mode {
         let mode = sanitize(&row.mode);
-        l.kv(&format!("{mode} ({})", row.count), &format_money(row.amount), Style::NORMAL);
+        l.kv(
+            &format!("{mode} ({})", row.count),
+            &format_money(row.amount),
+            Style::NORMAL,
+        );
     }
     l.kv("Total Sales", &format_money(r.total_sales), Style::BOLD);
     if r.refunds_total != 0 {
-        l.kv("Refunds", &format_money(r.refunds_total.saturating_neg()), Style::NORMAL);
+        l.kv(
+            "Refunds",
+            &format_money(r.refunds_total.saturating_neg()),
+            Style::NORMAL,
+        );
     }
     if r.discount_total != 0 {
         l.kv("Discounts", &format_money(r.discount_total), Style::NORMAL);
@@ -93,10 +101,18 @@ fn build_zreport(r: &ZReport, width: PaperWidth) -> Layout {
     l.kv("Opening Cash", &format_money(r.opening_cash), Style::NORMAL);
     l.kv("Cash Sales", &format_money(r.cash_sales), Style::NORMAL);
     if r.cash_refunds != 0 {
-        l.kv("Cash Refunds", &format_money(r.cash_refunds.saturating_neg()), Style::NORMAL);
+        l.kv(
+            "Cash Refunds",
+            &format_money(r.cash_refunds.saturating_neg()),
+            Style::NORMAL,
+        );
     }
     l.kv("Cash In", &format_money(r.cash_in), Style::NORMAL);
-    l.kv("Cash Out", &format_money(r.cash_out.saturating_neg()), Style::NORMAL);
+    l.kv(
+        "Cash Out",
+        &format_money(r.cash_out.saturating_neg()),
+        Style::NORMAL,
+    );
     l.kv("Expected Cash", &format_money(r.expected_cash), Style::BOLD);
     l.kv("Counted Cash", &format_money(r.counted_cash), Style::BOLD);
     let label = if r.variance < 0 {

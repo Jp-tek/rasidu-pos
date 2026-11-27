@@ -5,7 +5,8 @@ use crate::db::{audit, internal, new_id, now, Db};
 use rasidu_api::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-const CUSTOMER_COLS: &str = "c.id, c.name, c.phone, c.gstin, c.state_code, c.address, c.credit_limit, c.price_list_id,
+const CUSTOMER_COLS: &str =
+    "c.id, c.name, c.phone, c.gstin, c.state_code, c.address, c.credit_limit, c.price_list_id,
     COALESCE((SELECT SUM(debit - credit) FROM khata_entry k WHERE k.customer_id = c.id), 0),
     COALESCE((SELECT SUM(points) FROM loyalty_entry l WHERE l.customer_id = c.id), 0)";
 
@@ -40,21 +41,33 @@ fn supplier_row(r: &Row) -> rusqlite::Result<Supplier> {
 }
 
 pub(crate) fn get_customer(conn: &Connection, id: &str) -> ApiResult<Customer> {
-    conn.query_row(&format!("SELECT {CUSTOMER_COLS} FROM customer c WHERE c.id = ?1"), params![id], customer_row)
-        .optional()
-        .map_err(internal)?
-        .ok_or_else(|| ApiError::NotFound(format!("customer {id}")))
+    conn.query_row(
+        &format!("SELECT {CUSTOMER_COLS} FROM customer c WHERE c.id = ?1"),
+        params![id],
+        customer_row,
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| ApiError::NotFound(format!("customer {id}")))
 }
 
 pub(crate) fn get_supplier(conn: &Connection, id: &str) -> ApiResult<Supplier> {
-    conn.query_row(&format!("SELECT {SUPPLIER_COLS} FROM supplier s WHERE s.id = ?1"), params![id], supplier_row)
-        .optional()
-        .map_err(internal)?
-        .ok_or_else(|| ApiError::NotFound(format!("supplier {id}")))
+    conn.query_row(
+        &format!("SELECT {SUPPLIER_COLS} FROM supplier s WHERE s.id = ?1"),
+        params![id],
+        supplier_row,
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| ApiError::NotFound(format!("supplier {id}")))
 }
 
 fn like(query: &str) -> String {
-    let q = query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let q = query
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     format!("%{q}%")
 }
 
@@ -81,14 +94,20 @@ pub(crate) fn validate_gstin(gstin: &str) -> ApiResult<()> {
     if ok {
         Ok(())
     } else {
-        Err(ApiError::Validation(format!("GSTIN '{gstin}' is not valid")))
+        Err(ApiError::Validation(format!(
+            "GSTIN '{gstin}' is not valid"
+        )))
     }
 }
 
 pub(crate) fn search_customers(db: &Db, query: &str, limit: u32) -> ApiResult<Vec<Customer>> {
     let limit = if limit == 0 { 50 } else { limit.min(500) };
     let phone = normalise_phone(query);
-    let phone_like = if phone.is_empty() { "\u{0}".to_string() } else { format!("%{phone}%") };
+    let phone_like = if phone.is_empty() {
+        "\u{0}".to_string()
+    } else {
+        format!("%{phone}%")
+    };
     db.with_conn(|conn| {
         let sql = format!(
             "SELECT {CUSTOMER_COLS} FROM customer c WHERE c.is_active = 1
@@ -115,13 +134,19 @@ pub(crate) fn save_customer(db: &Db, ctx: &Ctx, customer: Customer) -> ApiResult
         c.name = c.phone.clone();
     }
     if c.name.is_empty() {
-        return Err(ApiError::Validation("enter a name or a phone number".into()));
+        return Err(ApiError::Validation(
+            "enter a name or a phone number".into(),
+        ));
     }
     if !c.phone.is_empty() && c.phone.len() != 10 {
-        return Err(ApiError::Validation("the phone number must have 10 digits".into()));
+        return Err(ApiError::Validation(
+            "the phone number must have 10 digits".into(),
+        ));
     }
     if c.credit_limit < 0 {
-        return Err(ApiError::Validation("the credit limit cannot be negative".into()));
+        return Err(ApiError::Validation(
+            "the credit limit cannot be negative".into(),
+        ));
     }
     validate_gstin(&c.gstin)?;
     if c.state_code.is_empty() && c.gstin.len() == 15 {
@@ -178,7 +203,15 @@ pub(crate) fn save_customer(db: &Db, ctx: &Ctx, customer: Customer) -> ApiResult
 
 /// Reads ledger rows with a running balance. The first row is the opening balance.
 /// `sign` = 1 gives debit - credit (khata); -1 gives credit - debit (supplier).
-fn ledger(conn: &Connection, table: &str, party_col: &str, party_id: &str, from: &str, to: &str, sign: i64) -> ApiResult<Vec<LedgerEntry>> {
+fn ledger(
+    conn: &Connection,
+    table: &str,
+    party_col: &str,
+    party_id: &str,
+    from: &str,
+    to: &str,
+    sign: i64,
+) -> ApiResult<Vec<LedgerEntry>> {
     let (f, t) = date_bounds(from, to);
     let opening: i64 = conn
         .query_row(
@@ -190,7 +223,11 @@ fn ledger(conn: &Connection, table: &str, party_col: &str, party_id: &str, from:
     let mut balance = opening * sign;
     let mut out = vec![LedgerEntry {
         id: String::new(),
-        at: if from.is_empty() { String::new() } else { from.to_string() },
+        at: if from.is_empty() {
+            String::new()
+        } else {
+            from.to_string()
+        },
         kind: "OPENING".into(),
         ref_no: String::new(),
         debit: 0,
@@ -228,7 +265,12 @@ fn ledger(conn: &Connection, table: &str, party_col: &str, party_id: &str, from:
 }
 
 /// Customer statement for a date range (KHT-03).
-pub(crate) fn customer_ledger(db: &Db, customer_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> {
+pub(crate) fn customer_ledger(
+    db: &Db,
+    customer_id: &Id,
+    from: &str,
+    to: &str,
+) -> ApiResult<Vec<LedgerEntry>> {
     db.with_conn(|conn| {
         get_customer(conn, customer_id)?;
         ledger(conn, "khata_entry", "customer_id", customer_id, from, to, 1)
@@ -237,7 +279,9 @@ pub(crate) fn customer_ledger(db: &Db, customer_id: &Id, from: &str, to: &str) -
 
 /// Finds the open shift of the register in the context, if any.
 fn open_shift_id(conn: &Connection, ctx: &Ctx) -> ApiResult<Option<String>> {
-    let Some(reg) = &ctx.register_id else { return Ok(None) };
+    let Some(reg) = &ctx.register_id else {
+        return Ok(None);
+    };
     conn.query_row(
         "SELECT id FROM shift WHERE register_id = ?1 AND closed_at IS NULL ORDER BY opened_at DESC LIMIT 1",
         params![reg],
@@ -261,16 +305,26 @@ fn mode_name(mode: PaymentMode) -> &'static str {
 
 fn check_payment(payment: &PaymentInput) -> ApiResult<()> {
     if payment.amount <= 0 {
-        return Err(ApiError::Validation("the amount must be more than zero".into()));
+        return Err(ApiError::Validation(
+            "the amount must be more than zero".into(),
+        ));
     }
     match payment.mode {
         PaymentMode::Cash | PaymentMode::Upi | PaymentMode::Card => Ok(()),
-        _ => Err(ApiError::Validation("use cash, UPI, or card for this payment".into())),
+        _ => Err(ApiError::Validation(
+            "use cash, UPI, or card for this payment".into(),
+        )),
     }
 }
 
 /// Records a khata collection (KHT-02). The khata balance goes down by the amount.
-pub(crate) fn collect_khata(db: &Db, ctx: &Ctx, customer_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> {
+pub(crate) fn collect_khata(
+    db: &Db,
+    ctx: &Ctx,
+    customer_id: &Id,
+    payment: PaymentInput,
+    note: &str,
+) -> ApiResult<LedgerEntry> {
     crate::admin::check(db, ctx, rasidu_core::perm::PARTY_EDIT)?;
     check_payment(&payment)?;
     db.with_tx(|tx| {
@@ -361,15 +415,34 @@ pub(crate) fn save_supplier(db: &Db, ctx: &Ctx, supplier: Supplier) -> ApiResult
 }
 
 /// Supplier ledger with a running balance (SUP-01). Positive = the shop owes the supplier.
-pub(crate) fn supplier_ledger(db: &Db, supplier_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> {
+pub(crate) fn supplier_ledger(
+    db: &Db,
+    supplier_id: &Id,
+    from: &str,
+    to: &str,
+) -> ApiResult<Vec<LedgerEntry>> {
     db.with_conn(|conn| {
         get_supplier(conn, supplier_id)?;
-        ledger(conn, "supplier_ledger_entry", "supplier_id", supplier_id, from, to, -1)
+        ledger(
+            conn,
+            "supplier_ledger_entry",
+            "supplier_id",
+            supplier_id,
+            from,
+            to,
+            -1,
+        )
     })
 }
 
 /// Records a payment to a supplier. The supplier balance goes down by the amount.
-pub(crate) fn pay_supplier(db: &Db, ctx: &Ctx, supplier_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> {
+pub(crate) fn pay_supplier(
+    db: &Db,
+    ctx: &Ctx,
+    supplier_id: &Id,
+    payment: PaymentInput,
+    note: &str,
+) -> ApiResult<LedgerEntry> {
     crate::admin::check(db, ctx, rasidu_core::perm::PURCHASE_EDIT)?;
     check_payment(&payment)?;
     db.with_tx(|tx| {

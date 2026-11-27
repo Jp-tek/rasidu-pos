@@ -133,7 +133,9 @@ pub(crate) fn parse_mode(m: &str) -> PaymentMode {
 /// Reads `near_expiry_days` from the org settings. Default 90.
 fn near_expiry_days(conn: &Connection) -> i64 {
     let json: Option<String> = conn
-        .query_row("SELECT value FROM org_setting WHERE id = 'org'", [], |r| r.get(0))
+        .query_row("SELECT value FROM org_setting WHERE id = 'org'", [], |r| {
+            r.get(0)
+        })
         .ok();
     json.and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
         .and_then(|v| v.get("near_expiry_days").and_then(|d| d.as_i64()))
@@ -165,7 +167,11 @@ const REPORTS: &[(&str, &str, &str)] = &[
     ("near_expiry", "Near expiry", "Stock"),
     ("expired", "Expired stock", "Stock"),
     ("dead_stock", "Dead stock (no sale in 90 days)", "Stock"),
-    ("movement_ledger", "Stock movement ledger (one product)", "Stock"),
+    (
+        "movement_ledger",
+        "Stock movement ledger (one product)",
+        "Stock",
+    ),
     ("gst_by_rate", "GST summary by rate", "Tax"),
     ("gst_by_hsn", "GST summary by HSN", "Tax"),
     ("b2b_b2c", "B2B / B2C split", "Tax"),
@@ -182,7 +188,11 @@ pub(crate) fn report_list(db: &Db) -> ApiResult<Vec<ReportInfo>> {
     let _ = db;
     Ok(REPORTS
         .iter()
-        .map(|(k, t, g)| ReportInfo { key: (*k).into(), title: (*t).into(), group: (*g).into() })
+        .map(|(k, t, g)| ReportInfo {
+            key: (*k).into(),
+            title: (*t).into(),
+            group: (*g).into(),
+        })
         .collect())
 }
 
@@ -217,7 +227,8 @@ fn run_sql(conn: &Connection, title: &str, cols: Cols, sql: &str, q: &Q) -> ApiR
         (":today", &q.today),
         (":days", &q.days),
     ];
-    let used: Vec<(&str, &dyn ToSql)> = all.into_iter().filter(|(n, _)| has_param(sql, n)).collect();
+    let used: Vec<(&str, &dyn ToSql)> =
+        all.into_iter().filter(|(n, _)| has_param(sql, n)).collect();
     let n = cols.len();
     let mut raw: Vec<Vec<Value>> = Vec::new();
     let mut rows = st.query(used.as_slice()).map_err(internal)?;
@@ -234,7 +245,10 @@ fn run_sql(conn: &Connection, title: &str, cols: Cols, sql: &str, q: &Q) -> ApiR
 fn build_table(title: &str, cols: Cols, raw: Vec<Vec<Value>>) -> ReportTable {
     let columns: Vec<ReportColumn> = cols
         .iter()
-        .map(|(t, k)| ReportColumn { title: (*t).into(), kind: k.trim_end_matches('!').into() })
+        .map(|(t, k)| ReportColumn {
+            title: (*t).into(),
+            kind: k.trim_end_matches('!').into(),
+        })
         .collect();
     let mut sums = vec![0i64; cols.len()];
     for row in &raw {
@@ -259,15 +273,28 @@ fn build_table(title: &str, cols: Cols, raw: Vec<Vec<Value>>) -> ReportTable {
         .collect();
     let rows = raw
         .iter()
-        .map(|row| row.iter().zip(cols.iter()).map(|(v, (_, k))| cell(v, k.trim_end_matches('!'))).collect())
+        .map(|row| {
+            row.iter()
+                .zip(cols.iter())
+                .map(|(v, (_, k))| cell(v, k.trim_end_matches('!')))
+                .collect()
+        })
         .collect();
-    ReportTable { title: title.into(), columns, rows, totals: if has_total { totals } else { Vec::new() } }
+    ReportTable {
+        title: title.into(),
+        columns,
+        rows,
+        totals: if has_total { totals } else { Vec::new() },
+    }
 }
 
 /// True when `sql` uses the named parameter `name` as a whole token.
 fn has_param(sql: &str, name: &str) -> bool {
     sql.match_indices(name).any(|(i, _)| {
-        sql[i + name.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+        sql[i + name.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
     })
 }
 
@@ -547,7 +574,14 @@ fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTab
         )
         .map_err(internal)?;
     let custs = st
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
@@ -562,7 +596,9 @@ fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTab
         let mut left = bal;
         let mut b = [0i64; 4];
         let debits = dst
-            .query_map(rusqlite::named_params! {":today": q.today, ":c": id}, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .query_map(rusqlite::named_params! {":today": q.today, ":c": id}, |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
@@ -594,7 +630,15 @@ fn customer_ageing(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTab
     }
     Ok(build_table(
         title,
-        &[("Customer", "text"), ("Phone", "text"), ("0-30", "money"), ("31-60", "money"), ("61-90", "money"), ("90+", "money"), ("Total", "money")],
+        &[
+            ("Customer", "text"),
+            ("Phone", "text"),
+            ("0-30", "money"),
+            ("31-60", "money"),
+            ("61-90", "money"),
+            ("90+", "money"),
+            ("Total", "money"),
+        ],
         raw,
     ))
 }
@@ -626,7 +670,11 @@ fn h1_register(conn: &Connection, title: &str, q: &Q) -> ApiResult<ReportTable> 
     for r in rows {
         let (date, bill, name, sch, batch, qn, pjson, cust) = r.map_err(internal)?;
         let p: Prescription = serde_json::from_str(&pjson).unwrap_or_default();
-        let patient = if p.patient_name.is_empty() { cust } else { p.patient_name };
+        let patient = if p.patient_name.is_empty() {
+            cust
+        } else {
+            p.patient_name
+        };
         raw.push(vec![
             Value::Text(date),
             Value::Text(bill),
@@ -669,7 +717,13 @@ pub(crate) fn csv_field(s: &str) -> String {
 
 pub(crate) fn table_to_csv(t: &ReportTable) -> String {
     let mut out = String::new();
-    let line = |cells: Vec<String>| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(",");
+    let line = |cells: Vec<String>| {
+        cells
+            .iter()
+            .map(|c| csv_field(c))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     out.push_str(&line(t.columns.iter().map(|c| c.title.clone()).collect()));
     out.push_str("\r\n");
     for r in &t.rows {
@@ -683,7 +737,12 @@ pub(crate) fn table_to_csv(t: &ReportTable) -> String {
     out
 }
 
-pub(crate) fn export_report_csv(db: &Db, ctx: &Ctx, query: &ReportQuery, path: &str) -> ApiResult<()> {
+pub(crate) fn export_report_csv(
+    db: &Db,
+    ctx: &Ctx,
+    query: &ReportQuery,
+    path: &str,
+) -> ApiResult<()> {
     let t = run_report(db, ctx, query)?;
     // A UTF-8 byte order mark helps Excel to show the rupee sign.
     let body = format!("\u{feff}{}", table_to_csv(&t));

@@ -67,7 +67,11 @@ pub fn resolve_price(
 ) -> Micros {
     let base = customer_list_price
         .or(store_list_price)
-        .unwrap_or(if lot_price > 0 { lot_price } else { product_price });
+        .unwrap_or(if lot_price > 0 {
+            lot_price
+        } else {
+            product_price
+        });
     if mrp_enforced && mrp > 0 && base > mrp {
         mrp
     } else {
@@ -102,7 +106,11 @@ fn matches_line(offer: &Offer, line: &LineIn) -> bool {
 
 /// Selects offers: the highest priority first. More offers apply only when all of them are stackable.
 fn select(mut candidates: Vec<&Offer>) -> Vec<&Offer> {
-    candidates.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.name.cmp(&b.name)));
+    candidates.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     let mut out: Vec<&Offer> = Vec::new();
     for o in candidates {
         match out.first() {
@@ -117,9 +125,17 @@ fn select(mut candidates: Vec<&Offer>) -> Vec<&Offer> {
 /// Prices the cart. The function is pure: the same input gives the same output.
 pub fn price_cart(input: &PricingInput) -> Priced {
     let today = input.today.as_str();
-    let gross: Vec<Micros> = input.lines.iter().map(|l| line_amount(l.unit_price, l.qty.max(0))).collect();
+    let gross: Vec<Micros> = input
+        .lines
+        .iter()
+        .map(|l| line_amount(l.unit_price, l.qty.max(0)))
+        .collect();
     let subtotal: Micros = gross.iter().sum();
-    let live: Vec<&Offer> = input.offers.iter().filter(|o| is_valid_on(o, today) && subtotal >= o.min_bill).collect();
+    let live: Vec<&Offer> = input
+        .offers
+        .iter()
+        .filter(|o| is_valid_on(o, today) && subtotal >= o.min_bill)
+        .collect();
 
     let mut manual_discount: Micros = 0;
     let mut applied_offers: Vec<String> = Vec::new();
@@ -130,7 +146,12 @@ pub fn price_cart(input: &PricingInput) -> Priced {
     for (line, &g) in input.lines.iter().zip(&gross) {
         let mut net = g;
         let mut names = Vec::new();
-        for offer in select(live.iter().copied().filter(|o| matches_line(o, line)).collect()) {
+        for offer in select(
+            live.iter()
+                .copied()
+                .filter(|o| matches_line(o, line))
+                .collect(),
+        ) {
             let d = match offer.kind.as_str() {
                 "PERCENT" => bps_of(net, offer.value_bps.min(10_000)),
                 "AMOUNT" => line_amount(offer.value_amount, line.qty),
@@ -192,17 +213,29 @@ pub fn price_cart(input: &PricingInput) -> Priced {
     let bill_discount = base - remaining;
 
     // Step 3: divide the bill discount between the lines in the ratio of the line values. Then split the tax.
-    let mut preview = CartPreview { is_inter_state: input.is_inter_state, applied_offers, ..CartPreview::default() };
+    let mut preview = CartPreview {
+        is_inter_state: input.is_inter_state,
+        applied_offers,
+        ..CartPreview::default()
+    };
     let mut cum_net: Micros = 0;
     let mut allocated: Micros = 0;
     for (i, line) in input.lines.iter().enumerate() {
         let net = nets[i];
         cum_net += net;
-        let target = if base > 0 { mul_div_round(bill_discount, cum_net, base) } else { 0 };
+        let target = if base > 0 {
+            mul_div_round(bill_discount, cum_net, base)
+        } else {
+            0
+        };
         let share = (target - allocated).clamp(0, net);
         allocated += share;
         let total = net - share;
-        let (rate, cess) = if input.is_composition { (0, 0) } else { (line.tax_rate_bps, line.cess_bps) };
+        let (rate, cess) = if input.is_composition {
+            (0, 0)
+        } else {
+            (line.tax_rate_bps, line.cess_bps)
+        };
         let split = split_inclusive(total, rate, cess, input.is_inter_state);
         preview.subtotal += gross[i];
         preview.discount_total += gross[i] - total;
@@ -237,7 +270,11 @@ pub fn price_cart(input: &PricingInput) -> Priced {
     preview.grand_total = grand;
     preview.round_off = round_off;
     preview.item_count = preview.lines.len() as u32;
-    Priced { preview, manual_discount, coupon_applied }
+    Priced {
+        preview,
+        manual_discount,
+        coupon_applied,
+    }
 }
 
 #[cfg(test)]
@@ -257,7 +294,14 @@ mod tests {
     }
 
     fn offer(name: &str, kind: &str, scope: &str, scope_id: Option<&str>) -> Offer {
-        Offer { name: name.into(), kind: kind.into(), scope: scope.into(), scope_id: scope_id.map(Into::into), is_active: true, ..Offer::default() }
+        Offer {
+            name: name.into(),
+            kind: kind.into(),
+            scope: scope.into(),
+            scope_id: scope_id.map(Into::into),
+            is_active: true,
+            ..Offer::default()
+        }
     }
 
     fn check_invariants(p: &CartPreview) {
@@ -275,7 +319,10 @@ mod tests {
     #[test]
     fn simple_cart() {
         let input = PricingInput {
-            lines: vec![line("a", "p1", 118_000_000, 2000, 1800), line("b", "p2", 10_500_000, 1000, 500)],
+            lines: vec![
+                line("a", "p1", 118_000_000, 2000, 1800),
+                line("b", "p2", 10_500_000, 1000, 500),
+            ],
             rounding_step: 1_000_000,
             today: "2026-01-01".into(),
             ..PricingInput::default()
@@ -330,7 +377,11 @@ mod tests {
         assert_eq!(r.manual_discount, 24_000_000);
         check_invariants(p);
 
-        input.coupon = Some(CouponIn { code: "NEW".into(), discount: Discount::Amount(40_000_000), min_bill: 0 });
+        input.coupon = Some(CouponIn {
+            code: "NEW".into(),
+            discount: Discount::Amount(40_000_000),
+            min_bill: 0,
+        });
         input.bill_discount = Discount::Amount(999_000_000_000);
         let r = price_cart(&input);
         assert!(r.coupon_applied);
@@ -348,7 +399,11 @@ mod tests {
         let mut b = offer("B", "AMOUNT", "CATEGORY", Some("cat1"));
         b.value_amount = 5_000_000;
         b.is_stackable = true;
-        let input = PricingInput { lines: vec![line("a", "p1", 100_000_000, 2000, 0)], offers: vec![a, b], ..PricingInput::default() };
+        let input = PricingInput {
+            lines: vec![line("a", "p1", 100_000_000, 2000, 0)],
+            offers: vec![a, b],
+            ..PricingInput::default()
+        };
         let p = price_cart(&input).preview;
         assert_eq!(p.lines[0].total, 170_000_000);
         assert_eq!(p.applied_offers.len(), 2);
@@ -356,7 +411,11 @@ mod tests {
 
     #[test]
     fn composition_and_inter_state() {
-        let mut input = PricingInput { lines: vec![line("a", "p1", 118_000_000, 1000, 1800)], is_composition: true, ..PricingInput::default() };
+        let mut input = PricingInput {
+            lines: vec![line("a", "p1", 118_000_000, 1000, 1800)],
+            is_composition: true,
+            ..PricingInput::default()
+        };
         let p = price_cart(&input).preview;
         assert_eq!((p.tax_total, p.taxable_total), (0, 118_000_000));
         input.is_composition = false;
@@ -376,7 +435,13 @@ mod tests {
             let n = 1 + next(6);
             let lines: Vec<LineIn> = (0..n)
                 .map(|i| {
-                    let mut l = line(&format!("k{i}"), "p", 1 + next(999_999_999), 1 + next(12_000), [0, 500, 1800, 4000][next(4) as usize]);
+                    let mut l = line(
+                        &format!("k{i}"),
+                        "p",
+                        1 + next(999_999_999),
+                        1 + next(12_000),
+                        [0, 500, 1800, 4000][next(4) as usize],
+                    );
                     l.cess_bps = if next(5) == 0 { 1200 } else { 0 };
                     l.discount = match next(3) {
                         0 => Discount::None,
@@ -388,7 +453,11 @@ mod tests {
                 .collect();
             let input = PricingInput {
                 lines,
-                bill_discount: if next(2) == 0 { Discount::Percent(next(2500) as u32) } else { Discount::Amount(next(90_000_000)) },
+                bill_discount: if next(2) == 0 {
+                    Discount::Percent(next(2500) as u32)
+                } else {
+                    Discount::Amount(next(90_000_000))
+                },
                 is_inter_state: next(2) == 0,
                 rounding_step: [0, 1_000_000, 500_000][next(3) as usize],
                 ..PricingInput::default()

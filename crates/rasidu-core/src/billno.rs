@@ -11,19 +11,31 @@ pub fn fy_label(date: &str, fy_start_month: u8) -> String {
     let (Some(year), Some(month)) = (year, month) else {
         return "0000".to_string();
     };
-    let start_month = if (1..=12).contains(&fy_start_month) { fy_start_month } else { 4 };
+    let start_month = if (1..=12).contains(&fy_start_month) {
+        fy_start_month
+    } else {
+        4
+    };
     let start = if month >= start_month { year } else { year - 1 };
     if start_month == 1 {
         return format!("{:02}{:02}", start.rem_euclid(100), start.rem_euclid(100));
     }
-    format!("{:02}{:02}", start.rem_euclid(100), (start + 1).rem_euclid(100))
+    format!(
+        "{:02}{:02}",
+        start.rem_euclid(100),
+        (start + 1).rem_euclid(100)
+    )
 }
 
 /// Makes a bill number `PREFIX/2526/000123`. The result has 16 characters or fewer.
 /// The prefix keeps only ASCII letters and digits, in upper case. A long prefix is cut.
 pub fn bill_number(prefix: &str, fy: &str, number: i64) -> String {
     let digits = format!("{:06}", number.max(0));
-    let fy: String = fy.chars().filter(|c| c.is_ascii_alphanumeric()).take(4).collect();
+    let fy: String = fy
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(4)
+        .collect();
     let tail = format!("{fy}/{digits}");
     let room = MAX_BILL_NO_LEN.saturating_sub(tail.len() + 1);
     let clean: String = prefix

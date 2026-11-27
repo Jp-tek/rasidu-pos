@@ -1,0 +1,116 @@
+//! Debug builds only: scripted steps for screenshots and smoke checks.
+//! `RASIDU_DEV_STEPS` is a comma-separated list. One step runs each 900 ms.
+//! Steps: `shift`, `cart`, `pay`, `mode:UPI`, `page:NAME`, `tab:N`, `row:N`, `act:ID`, `cmd:NAME`, `dark`, `logout`, `snap:FILE.bmp`.
+
+use std::cell::RefCell;
+use std::time::Duration;
+
+use slint::{ComponentHandle, Timer, TimerMode};
+
+use crate::app::{bg, ctx};
+use crate::{AppWindow, Checkout, Page, Pay, Shell, Theme};
+
+thread_local! {
+    static TIMER: Timer = Timer::default();
+    static STEPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn start(ui: &AppWindow) {
+    let steps: Vec<String> = std::env::var("RASIDU_DEV_STEPS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .rev()
+        .collect();
+    if steps.is_empty() {
+        return;
+    }
+    STEPS.with(|s| *s.borrow_mut() = steps);
+    let weak = ui.as_weak();
+    TIMER.with(|t| {
+        t.start(TimerMode::Repeated, Duration::from_millis(900), move || {
+            let (Some(ui), Some(step)) = (weak.upgrade(), STEPS.with(|s| s.borrow_mut().pop()))
+            else {
+                return;
+            };
+            run(&ui, &step);
+        });
+    });
+}
+
+fn run(ui: &AppWindow, step: &str) {
+    let (name, arg) = step.split_once(':').unwrap_or((step, ""));
+    let n: i32 = arg.parse().unwrap_or(0);
+    match name {
+        "shift" => {
+            let cx = ctx();
+            bg(
+                move |b| b.open_shift(&cx, 500_000_000),
+                |ui, r| crate::auth::set_shift(ui, r.ok()),
+            );
+        }
+        "cart" => {
+            let cx = ctx();
+            bg(
+                move |b| {
+                    b.search_products(&cx, "", 50, 0)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|p| p.schedule.is_empty())
+                        .take(4)
+                        .collect::<Vec<_>>()
+                },
+                |ui, list| {
+                    for (i, p) in list.into_iter().enumerate() {
+                        crate::checkout::add_product(ui, p, 1000 * (i as i64 + 1), true);
+                    }
+                },
+            );
+        }
+        "pay" => ui.global::<Checkout>().invoke_command("pay".into()),
+        "cmd" => ui.global::<Checkout>().invoke_command(arg.into()),
+        "mode" => ui.global::<Pay>().invoke_set_mode(arg.into()),
+        "page" => ui.global::<Shell>().invoke_navigate(arg.into()),
+        "tab" => ui.global::<Page>().invoke_tab_changed(n),
+        "row" => {
+            ui.global::<Page>().set_selected(n);
+            ui.global::<Page>().invoke_row_selected(n);
+        }
+        "act" => ui.global::<Page>().invoke_action(arg.into()),
+        "dark" => ui.global::<Theme>().set_dark(true),
+        "logout" => ui.global::<Shell>().invoke_logout(),
+        "snap" => snapshot(ui, arg),
+        _ => {}
+    }
+}
+
+/// Saves the window content as a 24-bit BMP file. It does not capture the screen of the user.
+fn snapshot(ui: &AppWindow, path: &str) {
+    let Ok(buf) = ui.window().take_snapshot() else {
+        return;
+    };
+    let (w, h) = (buf.width() as usize, buf.height() as usize);
+    let row = (w * 3).div_ceil(4) * 4;
+    let size = 54 + row * h;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&[0u8; 24]);
+    let px = buf.as_slice();
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = px[y * w + x];
+            out.extend_from_slice(&[p.b, p.g, p.r]);
+        }
+        out.resize(out.len() + row - w * 3, 0);
+    }
+    let _ = std::fs::write(path, out);
+}

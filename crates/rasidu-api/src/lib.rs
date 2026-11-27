@@ -352,6 +352,37 @@ pub struct PurchaseSummary {
     pub line_count: u32,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseLineDetail {
+    pub product_id: Id,
+    pub product_name: String,
+    pub batch_no: String,
+    pub expiry: String,
+    pub qty: Milli,
+    pub free_qty: Milli,
+    /// Tax-exclusive cost for one base unit.
+    pub rate: Micros,
+    pub discount_bps: u32,
+    /// GST plus cess in basis points.
+    pub tax_rate_bps: u32,
+    pub mrp: Micros,
+    pub price: Micros,
+    /// Tax-inclusive line total after discount.
+    pub line_total: Micros,
+}
+
+/// One purchase bill with its lines.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseDetail {
+    pub summary: PurchaseSummary,
+    pub supplier_id: Option<Id>,
+    pub invoice_date: String,
+    pub lines: Vec<PurchaseLineDetail>,
+    pub taxable_total: Micros,
+    pub tax_total: Micros,
+    pub paid: Micros,
+}
+
 // ---------- Checkout ----------
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -539,6 +570,29 @@ pub struct Shift {
     pub bill_count: u32,
     pub totals: Vec<ModeTotal>,
     pub variance: Micros,
+    /// Number of returns (credit notes) in the shift.
+    #[serde(default)]
+    pub return_count: u32,
+    /// Sum of the discounts of the posted bills of the shift.
+    #[serde(default)]
+    pub discount_total: Micros,
+    /// Sum of the tax of the posted bills of the shift.
+    #[serde(default)]
+    pub tax_total: Micros,
+    /// Number of posted bills for each payment mode. A bill with a split payment counts in each of its modes.
+    #[serde(default)]
+    pub mode_counts: Vec<ModeCount>,
+    /// Set by `Backend::shift_close_preview`. True = the variance is above the limit and the user in the `Ctx`
+    /// cannot approve it. Get a manager PIN (`verify_manager_pin`) and give the manager id to `close_shift`.
+    #[serde(default)]
+    pub needs_approval: bool,
+}
+
+/// Bills for one payment mode in a shift.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ModeCount {
+    pub mode: PaymentMode,
+    pub count: u32,
 }
 
 // ---------- Returns ----------
@@ -744,118 +798,392 @@ pub struct ImportResult {
 #[allow(unused_variables)]
 pub trait Backend: Send + Sync {
     // Foundation
-    fn is_onboarded(&self) -> ApiResult<bool> { ni() }
-    fn onboard(&self, input: OnboardingInput) -> ApiResult<Session> { ni() }
-    fn login(&self, username: &str, password: &str) -> ApiResult<Session> { ni() }
+    fn is_onboarded(&self) -> ApiResult<bool> {
+        ni()
+    }
+    fn onboard(&self, input: OnboardingInput) -> ApiResult<Session> {
+        ni()
+    }
+    fn login(&self, username: &str, password: &str) -> ApiResult<Session> {
+        ni()
+    }
     /// PIN quick-switch on a register (FND-04).
-    fn login_pin(&self, user_id: &Id, pin: &str) -> ApiResult<Session> { ni() }
+    fn login_pin(&self, user_id: &Id, pin: &str) -> ApiResult<Session> {
+        ni()
+    }
     /// Checks a manager PIN for an approval. Returns the approver.
-    fn verify_manager_pin(&self, store_id: &Id, pin: &str) -> ApiResult<User> { ni() }
-    fn settings(&self) -> ApiResult<OrgSettings> { ni() }
-    fn save_settings(&self, ctx: &Ctx, settings: OrgSettings) -> ApiResult<()> { ni() }
-    fn stores(&self) -> ApiResult<Vec<Store>> { ni() }
-    fn save_store(&self, ctx: &Ctx, store: Store) -> ApiResult<Store> { ni() }
-    fn registers(&self, store_id: &Id) -> ApiResult<Vec<Register>> { ni() }
-    fn save_register(&self, ctx: &Ctx, register: Register) -> ApiResult<Register> { ni() }
-    fn users(&self) -> ApiResult<Vec<User>> { ni() }
-    fn save_user(&self, ctx: &Ctx, user: UserInput) -> ApiResult<User> { ni() }
-    fn audit_log(&self, ctx: &Ctx, entity: &str, limit: u32, offset: u32) -> ApiResult<Vec<AuditEntry>> { ni() }
+    fn verify_manager_pin(&self, store_id: &Id, pin: &str) -> ApiResult<User> {
+        ni()
+    }
+    fn settings(&self) -> ApiResult<OrgSettings> {
+        ni()
+    }
+    fn save_settings(&self, ctx: &Ctx, settings: OrgSettings) -> ApiResult<()> {
+        ni()
+    }
+    fn stores(&self) -> ApiResult<Vec<Store>> {
+        ni()
+    }
+    fn save_store(&self, ctx: &Ctx, store: Store) -> ApiResult<Store> {
+        ni()
+    }
+    fn registers(&self, store_id: &Id) -> ApiResult<Vec<Register>> {
+        ni()
+    }
+    fn save_register(&self, ctx: &Ctx, register: Register) -> ApiResult<Register> {
+        ni()
+    }
+    fn users(&self) -> ApiResult<Vec<User>> {
+        ni()
+    }
+    fn save_user(&self, ctx: &Ctx, user: UserInput) -> ApiResult<User> {
+        ni()
+    }
+    fn audit_log(
+        &self,
+        ctx: &Ctx,
+        entity: &str,
+        limit: u32,
+        offset: u32,
+    ) -> ApiResult<Vec<AuditEntry>> {
+        ni()
+    }
     /// Copies the database to `path` (safe online backup).
-    fn backup_to(&self, ctx: &Ctx, path: &str) -> ApiResult<()> { ni() }
+    fn backup_to(&self, ctx: &Ctx, path: &str) -> ApiResult<()> {
+        ni()
+    }
     /// Checks lot quantity = sum of movements and ledger balances (INV-02). Returns problems.
-    fn integrity_check(&self) -> ApiResult<Vec<String>> { ni() }
+    fn integrity_check(&self) -> ApiResult<Vec<String>> {
+        ni()
+    }
 
     // Catalog
-    fn categories(&self) -> ApiResult<Vec<Category>> { ni() }
-    fn save_category(&self, ctx: &Ctx, category: Category) -> ApiResult<Category> { ni() }
-    fn brands(&self) -> ApiResult<Vec<Brand>> { ni() }
-    fn save_brand(&self, ctx: &Ctx, brand: Brand) -> ApiResult<Brand> { ni() }
-    fn tax_rates(&self) -> ApiResult<Vec<TaxRate>> { ni() }
-    fn save_tax_rate(&self, ctx: &Ctx, rate: TaxRate) -> ApiResult<TaxRate> { ni() }
-    fn search_products(&self, ctx: &Ctx, query: &str, limit: u32, offset: u32) -> ApiResult<Vec<Product>> { ni() }
-    fn product(&self, ctx: &Ctx, id: &Id) -> ApiResult<Product> { ni() }
-    fn save_product(&self, ctx: &Ctx, product: Product) -> ApiResult<Product> { ni() }
+    fn categories(&self) -> ApiResult<Vec<Category>> {
+        ni()
+    }
+    fn save_category(&self, ctx: &Ctx, category: Category) -> ApiResult<Category> {
+        ni()
+    }
+    fn brands(&self) -> ApiResult<Vec<Brand>> {
+        ni()
+    }
+    fn save_brand(&self, ctx: &Ctx, brand: Brand) -> ApiResult<Brand> {
+        ni()
+    }
+    fn tax_rates(&self) -> ApiResult<Vec<TaxRate>> {
+        ni()
+    }
+    fn save_tax_rate(&self, ctx: &Ctx, rate: TaxRate) -> ApiResult<TaxRate> {
+        ni()
+    }
+    fn search_products(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> ApiResult<Vec<Product>> {
+        ni()
+    }
+    fn product(&self, ctx: &Ctx, id: &Id) -> ApiResult<Product> {
+        ni()
+    }
+    fn save_product(&self, ctx: &Ctx, product: Product) -> ApiResult<Product> {
+        ni()
+    }
 
     // Inventory
-    fn lots(&self, ctx: &Ctx, product_id: &Id) -> ApiResult<Vec<Lot>> { ni() }
-    fn adjust_stock(&self, ctx: &Ctx, lot_id: &Id, qty_delta: Milli, reason: &str) -> ApiResult<Lot> { ni() }
-    fn stock_movements(&self, ctx: &Ctx, product_id: &Id, limit: u32) -> ApiResult<Vec<StockMovement>> { ni() }
+    fn lots(&self, ctx: &Ctx, product_id: &Id) -> ApiResult<Vec<Lot>> {
+        ni()
+    }
+    fn adjust_stock(
+        &self,
+        ctx: &Ctx,
+        lot_id: &Id,
+        qty_delta: Milli,
+        reason: &str,
+    ) -> ApiResult<Lot> {
+        ni()
+    }
+    fn stock_movements(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        limit: u32,
+    ) -> ApiResult<Vec<StockMovement>> {
+        ni()
+    }
 
     // Parties
-    fn search_customers(&self, query: &str, limit: u32) -> ApiResult<Vec<Customer>> { ni() }
-    fn save_customer(&self, ctx: &Ctx, customer: Customer) -> ApiResult<Customer> { ni() }
-    fn customer_ledger(&self, customer_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> { ni() }
+    fn search_customers(&self, query: &str, limit: u32) -> ApiResult<Vec<Customer>> {
+        ni()
+    }
+    fn save_customer(&self, ctx: &Ctx, customer: Customer) -> ApiResult<Customer> {
+        ni()
+    }
+    fn customer_ledger(
+        &self,
+        customer_id: &Id,
+        from: &str,
+        to: &str,
+    ) -> ApiResult<Vec<LedgerEntry>> {
+        ni()
+    }
     /// Records a khata collection (KHT-02).
-    fn collect_khata(&self, ctx: &Ctx, customer_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> { ni() }
-    fn search_suppliers(&self, query: &str, limit: u32) -> ApiResult<Vec<Supplier>> { ni() }
-    fn save_supplier(&self, ctx: &Ctx, supplier: Supplier) -> ApiResult<Supplier> { ni() }
-    fn supplier_ledger(&self, supplier_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> { ni() }
-    fn pay_supplier(&self, ctx: &Ctx, supplier_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> { ni() }
+    fn collect_khata(
+        &self,
+        ctx: &Ctx,
+        customer_id: &Id,
+        payment: PaymentInput,
+        note: &str,
+    ) -> ApiResult<LedgerEntry> {
+        ni()
+    }
+    /// One customer with the khata balance and the loyalty points.
+    fn customer(&self, id: &Id) -> ApiResult<Customer> {
+        ni()
+    }
+    fn search_suppliers(&self, query: &str, limit: u32) -> ApiResult<Vec<Supplier>> {
+        ni()
+    }
+    fn save_supplier(&self, ctx: &Ctx, supplier: Supplier) -> ApiResult<Supplier> {
+        ni()
+    }
+    fn supplier_ledger(
+        &self,
+        supplier_id: &Id,
+        from: &str,
+        to: &str,
+    ) -> ApiResult<Vec<LedgerEntry>> {
+        ni()
+    }
+    fn pay_supplier(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+        payment: PaymentInput,
+        note: &str,
+    ) -> ApiResult<LedgerEntry> {
+        ni()
+    }
 
     // Purchases
-    fn save_purchase(&self, ctx: &Ctx, purchase: PurchaseInput) -> ApiResult<PurchaseSummary> { ni() }
-    fn purchases(&self, ctx: &Ctx, from: &str, to: &str, limit: u32) -> ApiResult<Vec<PurchaseSummary>> { ni() }
+    fn save_purchase(&self, ctx: &Ctx, purchase: PurchaseInput) -> ApiResult<PurchaseSummary> {
+        ni()
+    }
+    fn purchases(
+        &self,
+        ctx: &Ctx,
+        from: &str,
+        to: &str,
+        limit: u32,
+    ) -> ApiResult<Vec<PurchaseSummary>> {
+        ni()
+    }
+    /// One purchase bill of the store of the `Ctx`, with its lines.
+    fn purchase(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> {
+        ni()
+    }
     /// Returns lots to the supplier and makes a debit note (SUP-02). Lines: (lot_id, qty).
-    fn return_purchase(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<LedgerEntry> { ni() }
+    fn return_purchase(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+        lines: Vec<(Id, Milli)>,
+        reason: &str,
+    ) -> ApiResult<LedgerEntry> {
+        ni()
+    }
 
     // Checkout
-    fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> { ni() }
-    fn preview_cart(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> { ni() }
+    fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
+        ni()
+    }
+    fn preview_cart(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> {
+        ni()
+    }
     /// Posts the sale in one transaction. `idempotency_key` makes a retry safe.
-    fn complete_sale(&self, ctx: &Ctx, cart: &CartInput, payments: Vec<PaymentInput>, idempotency_key: &str) -> ApiResult<Sale> { ni() }
-    fn hold_sale(&self, ctx: &Ctx, label: &str, cart: &CartInput) -> ApiResult<HeldSale> { ni() }
-    fn held_sales(&self, ctx: &Ctx) -> ApiResult<Vec<HeldSale>> { ni() }
+    fn complete_sale(
+        &self,
+        ctx: &Ctx,
+        cart: &CartInput,
+        payments: Vec<PaymentInput>,
+        idempotency_key: &str,
+    ) -> ApiResult<Sale> {
+        ni()
+    }
+    fn hold_sale(&self, ctx: &Ctx, label: &str, cart: &CartInput) -> ApiResult<HeldSale> {
+        ni()
+    }
+    fn held_sales(&self, ctx: &Ctx) -> ApiResult<Vec<HeldSale>> {
+        ni()
+    }
     /// Removes the held sale and returns its cart.
-    fn resume_sale(&self, ctx: &Ctx, held_id: &Id) -> ApiResult<CartInput> { ni() }
-    fn sale(&self, id: &Id) -> ApiResult<Sale> { ni() }
-    fn search_sales(&self, ctx: &Ctx, query: &str, from: &str, to: &str, limit: u32) -> ApiResult<Vec<SaleSummary>> { ni() }
-    fn void_sale(&self, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiResult<Sale> { ni() }
-    fn return_sale(&self, ctx: &Ctx, input: ReturnInput) -> ApiResult<SaleReturn> { ni() }
+    fn resume_sale(&self, ctx: &Ctx, held_id: &Id) -> ApiResult<CartInput> {
+        ni()
+    }
+    fn sale(&self, id: &Id) -> ApiResult<Sale> {
+        ni()
+    }
+    fn search_sales(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        from: &str,
+        to: &str,
+        limit: u32,
+    ) -> ApiResult<Vec<SaleSummary>> {
+        ni()
+    }
+    fn void_sale(&self, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiResult<Sale> {
+        ni()
+    }
+    fn return_sale(&self, ctx: &Ctx, input: ReturnInput) -> ApiResult<SaleReturn> {
+        ni()
+    }
     /// `upi://pay?...` string for the QR (SELL-08).
-    fn upi_uri(&self, ctx: &Ctx, amount: Micros, note: &str) -> ApiResult<String> { ni() }
+    fn upi_uri(&self, ctx: &Ctx, amount: Micros, note: &str) -> ApiResult<String> {
+        ni()
+    }
 
     // Register
-    fn open_shift(&self, ctx: &Ctx, opening_cash: Micros) -> ApiResult<Shift> { ni() }
-    fn current_shift(&self, ctx: &Ctx) -> ApiResult<Option<Shift>> { ni() }
-    fn cash_movement(&self, ctx: &Ctx, amount: Micros, is_in: bool, reason: &str) -> ApiResult<Shift> { ni() }
-    fn close_shift(&self, ctx: &Ctx, counted: Vec<ModeTotal>, approver_id: Option<Id>) -> ApiResult<Shift> { ni() }
-    fn shifts(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<Shift>> { ni() }
+    fn open_shift(&self, ctx: &Ctx, opening_cash: Micros) -> ApiResult<Shift> {
+        ni()
+    }
+    fn current_shift(&self, ctx: &Ctx) -> ApiResult<Option<Shift>> {
+        ni()
+    }
+    fn cash_movement(
+        &self,
+        ctx: &Ctx,
+        amount: Micros,
+        is_in: bool,
+        reason: &str,
+    ) -> ApiResult<Shift> {
+        ni()
+    }
+    fn close_shift(
+        &self,
+        ctx: &Ctx,
+        counted: Vec<ModeTotal>,
+        approver_id: Option<Id>,
+    ) -> ApiResult<Shift> {
+        ni()
+    }
+    /// Shows the result of a close without closing: expected, counted, and variance for the open shift.
+    /// `Shift.needs_approval` = true means that `close_shift` fails without the id of a manager in `approver_id`.
+    fn shift_close_preview(&self, ctx: &Ctx, counted: Vec<ModeTotal>) -> ApiResult<Shift> {
+        ni()
+    }
+    fn shifts(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<Shift>> {
+        ni()
+    }
 
     // Offers, price lists, loyalty, vouchers
-    fn offers(&self) -> ApiResult<Vec<Offer>> { ni() }
-    fn save_offer(&self, ctx: &Ctx, offer: Offer) -> ApiResult<Offer> { ni() }
-    fn price_lists(&self) -> ApiResult<Vec<PriceList>> { ni() }
-    fn save_price_list(&self, ctx: &Ctx, list: PriceList) -> ApiResult<PriceList> { ni() }
-    fn price_list_items(&self, list_id: &Id) -> ApiResult<Vec<PriceListItem>> { ni() }
-    fn set_price_list_item(&self, ctx: &Ctx, list_id: &Id, product_id: &Id, price: Option<Micros>) -> ApiResult<()> { ni() }
-    fn coupons(&self) -> ApiResult<Vec<Coupon>> { ni() }
-    fn save_coupon(&self, ctx: &Ctx, coupon: Coupon) -> ApiResult<Coupon> { ni() }
-    fn gift_vouchers(&self) -> ApiResult<Vec<GiftVoucher>> { ni() }
-    fn issue_gift_voucher(&self, ctx: &Ctx, code: &str, amount: Micros) -> ApiResult<GiftVoucher> { ni() }
-    fn loyalty_settings(&self) -> ApiResult<LoyaltySettings> { ni() }
-    fn save_loyalty_settings(&self, ctx: &Ctx, settings: LoyaltySettings) -> ApiResult<()> { ni() }
+    fn offers(&self) -> ApiResult<Vec<Offer>> {
+        ni()
+    }
+    fn save_offer(&self, ctx: &Ctx, offer: Offer) -> ApiResult<Offer> {
+        ni()
+    }
+    fn price_lists(&self) -> ApiResult<Vec<PriceList>> {
+        ni()
+    }
+    fn save_price_list(&self, ctx: &Ctx, list: PriceList) -> ApiResult<PriceList> {
+        ni()
+    }
+    fn price_list_items(&self, list_id: &Id) -> ApiResult<Vec<PriceListItem>> {
+        ni()
+    }
+    fn set_price_list_item(
+        &self,
+        ctx: &Ctx,
+        list_id: &Id,
+        product_id: &Id,
+        price: Option<Micros>,
+    ) -> ApiResult<()> {
+        ni()
+    }
+    fn coupons(&self) -> ApiResult<Vec<Coupon>> {
+        ni()
+    }
+    fn save_coupon(&self, ctx: &Ctx, coupon: Coupon) -> ApiResult<Coupon> {
+        ni()
+    }
+    fn gift_vouchers(&self) -> ApiResult<Vec<GiftVoucher>> {
+        ni()
+    }
+    fn issue_gift_voucher(&self, ctx: &Ctx, code: &str, amount: Micros) -> ApiResult<GiftVoucher> {
+        ni()
+    }
+    fn loyalty_settings(&self) -> ApiResult<LoyaltySettings> {
+        ni()
+    }
+    fn save_loyalty_settings(&self, ctx: &Ctx, settings: LoyaltySettings) -> ApiResult<()> {
+        ni()
+    }
 
     // Transfers
-    fn create_transfer(&self, ctx: &Ctx, to_store_id: &Id, lines: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> { ni() }
-    fn transfers(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<StockTransfer>> { ni() }
+    fn create_transfer(
+        &self,
+        ctx: &Ctx,
+        to_store_id: &Id,
+        lines: Vec<(Id, Milli)>,
+        note: &str,
+    ) -> ApiResult<StockTransfer> {
+        ni()
+    }
+    fn transfers(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<StockTransfer>> {
+        ni()
+    }
     /// Lines: (lot_id, received qty).
-    fn receive_transfer(&self, ctx: &Ctx, transfer_id: &Id, received: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> { ni() }
+    fn receive_transfer(
+        &self,
+        ctx: &Ctx,
+        transfer_id: &Id,
+        received: Vec<(Id, Milli)>,
+        note: &str,
+    ) -> ApiResult<StockTransfer> {
+        ni()
+    }
 
     // Reports and dashboard
-    fn dashboard(&self, ctx: &Ctx, store_id: Option<Id>) -> ApiResult<Dashboard> { ni() }
-    fn report_list(&self) -> ApiResult<Vec<ReportInfo>> { ni() }
-    fn run_report(&self, ctx: &Ctx, query: &ReportQuery) -> ApiResult<ReportTable> { ni() }
+    fn dashboard(&self, ctx: &Ctx, store_id: Option<Id>) -> ApiResult<Dashboard> {
+        ni()
+    }
+    fn report_list(&self) -> ApiResult<Vec<ReportInfo>> {
+        ni()
+    }
+    fn run_report(&self, ctx: &Ctx, query: &ReportQuery) -> ApiResult<ReportTable> {
+        ni()
+    }
     /// Writes a report to a CSV file (RPT-05).
-    fn export_report_csv(&self, ctx: &Ctx, query: &ReportQuery, path: &str) -> ApiResult<()> { ni() }
+    fn export_report_csv(&self, ctx: &Ctx, query: &ReportQuery, path: &str) -> ApiResult<()> {
+        ni()
+    }
 
     // Import / export
     /// `kind`: "products" | "opening_stock" | "customers" | "suppliers".
-    fn import_preview(&self, kind: &str, csv_path: &str) -> ApiResult<ImportPreview> { ni() }
-    fn import_run(&self, ctx: &Ctx, kind: &str, csv_path: &str, mapping: Vec<(String, Option<usize>)>) -> ApiResult<ImportResult> { ni() }
+    fn import_preview(&self, kind: &str, csv_path: &str) -> ApiResult<ImportPreview> {
+        ni()
+    }
+    fn import_run(
+        &self,
+        ctx: &Ctx,
+        kind: &str,
+        csv_path: &str,
+        mapping: Vec<(String, Option<usize>)>,
+    ) -> ApiResult<ImportResult> {
+        ni()
+    }
     /// GSTR-1 JSON for a period (INT-03).
-    fn export_gstr1_json(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { ni() }
+    fn export_gstr1_json(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+        ni()
+    }
     /// Tally XML vouchers for a period (INT-04).
-    fn export_tally_xml(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { ni() }
+    fn export_tally_xml(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+        ni()
+    }
 }
 
 // ---------- Sync ----------
@@ -912,10 +1240,22 @@ pub struct SyncReport {
 /// Sync control surface. `rasidu-sync` implements it.
 #[allow(unused_variables)]
 pub trait SyncControl: Send + Sync {
-    fn connections(&self) -> ApiResult<Vec<SyncConnection>> { ni() }
-    fn save_connection(&self, connection: SyncConnection) -> ApiResult<SyncConnection> { ni() }
-    fn remove_connection(&self, id: &Id) -> ApiResult<()> { ni() }
-    fn test_connection(&self, kind: SyncDbKind, url: &str) -> ApiResult<String> { ni() }
-    fn sync_now(&self, id: &Id) -> ApiResult<SyncReport> { ni() }
-    fn history(&self, id: &Id, limit: u32) -> ApiResult<Vec<SyncReport>> { ni() }
+    fn connections(&self) -> ApiResult<Vec<SyncConnection>> {
+        ni()
+    }
+    fn save_connection(&self, connection: SyncConnection) -> ApiResult<SyncConnection> {
+        ni()
+    }
+    fn remove_connection(&self, id: &Id) -> ApiResult<()> {
+        ni()
+    }
+    fn test_connection(&self, kind: SyncDbKind, url: &str) -> ApiResult<String> {
+        ni()
+    }
+    fn sync_now(&self, id: &Id) -> ApiResult<SyncReport> {
+        ni()
+    }
+    fn history(&self, id: &Id, limit: u32) -> ApiResult<Vec<SyncReport>> {
+        ni()
+    }
 }

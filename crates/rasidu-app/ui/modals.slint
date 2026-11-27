@@ -1,36 +1,53 @@
 // Modal host content: generic form, picker, payment dialog.
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Form, Picker, Pay } from "state.slint";
+import { Form, Picker, Pay, FormField } from "state.slint";
 import { Btn, Muted, Label, Tag, KeyChip } from "components/base.slint";
 import { TextField, Select, Check } from "components/inputs.slint";
 import { Modal } from "components/overlays.slint";
 
+component FieldCell inherits HorizontalLayout {
+    in property <int> idx;
+    private property <FormField> f: Form.fields[idx];
+    spacing: Theme.s3;
+    if f.kind != "bool": Label { text: f.label; width: 150px; }
+    if f.kind == "text" || f.kind == "password": TextField {
+        text: f.value;
+        placeholder: f.hint;
+        password: f.kind == "password";
+        init => { if (root.idx == 0) { self.focus-input(); self.select-all(); } }
+        edited(t) => { Form.field-changed(root.idx, t); }
+        accepted => { Form.submit(); }
+    }
+    if f.kind == "choice": Select {
+        options: f.options;
+        value: f.value;
+        selected(v) => { Form.field-changed(root.idx, v); }
+    }
+    if f.kind == "bool": Check {
+        text: f.label;
+        checked: f.value == "1";
+        toggled(v) => { Form.field-changed(root.idx, v ? "1" : "0"); }
+    }
+    if f.kind == "info": Text { text: f.value; color: Theme.text-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
 export component FormModal inherits Modal {
     title: Form.title;
     note: Form.note;
-    for f[i] in Form.fields: HorizontalLayout {
-        spacing: Theme.s3;
-        if f.kind != "bool": Label { text: f.label; width: 150px; }
-        if f.kind == "text" || f.kind == "password": TextField {
-            text: f.value;
-            placeholder: f.hint;
-            password: f.kind == "password";
-            init => { if (i == 0) { self.focus-input(); self.select-all(); } }
-            edited(t) => { Form.field-changed(i, t); }
-            accepted => { Form.submit(); }
+    card-width: Form.right.length > 0 ? 1000px : 580px;
+    HorizontalLayout {
+        spacing: Theme.s6;
+        VerticalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            for i in Form.left: FieldCell { idx: i; }
         }
-        if f.kind == "choice": Select {
-            options: f.options;
-            value: f.value;
-            selected(v) => { Form.field-changed(i, v); }
+        if Form.right.length > 0: VerticalLayout {
+            spacing: Theme.s2;
+            alignment: start;
+            for i in Form.right: FieldCell { idx: i; }
         }
-        if f.kind == "bool": Check {
-            text: f.label;
-            checked: f.value == "1";
-            toggled(v) => { Form.field-changed(i, v ? "1" : "0"); }
-        }
-        if f.kind == "info": Text { text: f.value; color: Theme.text-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
     }
     if Form.error != "": Text { text: Form.error; color: Theme.error; wrap: word-wrap; }
     HorizontalLayout {

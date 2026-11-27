@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::escpos;
 use crate::layout::{to_escpos, to_text, Layout, PaperWidth, Style};
-use crate::text::{format_bps, format_money, format_money_signed, format_qty, sanitize, sanitize_lines, wrap, wrap_hanging, Align};
+use crate::text::{
+    format_bps, format_money, format_money_signed, format_qty, sanitize, sanitize_lines, wrap,
+    wrap_hanging, Align,
+};
 
 /// All data for one printed bill. Empty strings and zero amounts are not printed.
 ///
@@ -173,7 +176,11 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
     let bill_no = sanitize(&doc.bill_no);
     let date = sanitize(&doc.date_time);
     if !bill_no.is_empty() || !date.is_empty() {
-        let left = if bill_no.is_empty() { String::new() } else { format!("Bill No: {bill_no}") };
+        let left = if bill_no.is_empty() {
+            String::new()
+        } else {
+            format!("Bill No: {bill_no}")
+        };
         l.kv(&left, &date, Style::NORMAL);
     }
     push_labeled(&mut l, "Against Bill", &doc.original_bill_no);
@@ -189,7 +196,11 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
     // Item lines.
     let (qw, rw, aw) = item_columns(w);
     l.row(
-        &[("Item/Qty", qw, Align::Left), ("Rate", rw, Align::Right), ("Amount", aw, Align::Right)],
+        &[
+            ("Item/Qty", qw, Align::Left),
+            ("Rate", rw, Align::Right),
+            ("Amount", aw, Align::Right),
+        ],
         Style::BOLD,
     );
     l.rule('-');
@@ -231,11 +242,19 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
         let rate = format_money(line.unit_price);
         let amount = format_money(line.line_total);
         l.row(
-            &[(&qty, qw, Align::Left), (&rate, rw, Align::Right), (&amount, aw, Align::Right)],
+            &[
+                (&qty, qw, Align::Left),
+                (&rate, rw, Align::Right),
+                (&amount, aw, Align::Right),
+            ],
             Style::NORMAL,
         );
         if line.discount != 0 {
-            l.kv("  Discount", &format_money(line.discount.saturating_neg()), Style::NORMAL);
+            l.kv(
+                "  Discount",
+                &format_money(line.discount.saturating_neg()),
+                Style::NORMAL,
+            );
         }
     }
     l.rule('-');
@@ -244,26 +263,50 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
     l.kv(&format!("Items: {}", doc.lines.len()), "", Style::NORMAL);
     l.kv("Subtotal", &format_money(doc.subtotal), Style::NORMAL);
     if doc.discount_total != 0 {
-        l.kv("Discount", &format_money(doc.discount_total.saturating_neg()), Style::NORMAL);
+        l.kv(
+            "Discount",
+            &format_money(doc.discount_total.saturating_neg()),
+            Style::NORMAL,
+        );
     }
     if !doc.taxes.is_empty() {
-        l.kv("Taxable Value", &format_money(doc.taxable_total), Style::NORMAL);
+        l.kv(
+            "Taxable Value",
+            &format_money(doc.taxable_total),
+            Style::NORMAL,
+        );
         l.rule('-');
         l.left("Tax Summary", Style::BOLD);
         let mut tax_total: i64 = 0;
         for t in &doc.taxes {
             tax_total = tax_total.saturating_add(t.total());
             let rate = format_bps(t.rate_bps);
-            l.kv(&format!("GST {rate}% on"), &format_money(t.taxable), Style::NORMAL);
+            l.kv(
+                &format!("GST {rate}% on"),
+                &format_money(t.taxable),
+                Style::NORMAL,
+            );
             let half = format_bps(t.rate_bps / 2);
             if t.cgst != 0 {
-                l.kv(&format!("  CGST {half}%"), &format_money(t.cgst), Style::NORMAL);
+                l.kv(
+                    &format!("  CGST {half}%"),
+                    &format_money(t.cgst),
+                    Style::NORMAL,
+                );
             }
             if t.sgst != 0 {
-                l.kv(&format!("  SGST {half}%"), &format_money(t.sgst), Style::NORMAL);
+                l.kv(
+                    &format!("  SGST {half}%"),
+                    &format_money(t.sgst),
+                    Style::NORMAL,
+                );
             }
             if t.igst != 0 {
-                l.kv(&format!("  IGST {rate}%"), &format_money(t.igst), Style::NORMAL);
+                l.kv(
+                    &format!("  IGST {rate}%"),
+                    &format_money(t.igst),
+                    Style::NORMAL,
+                );
             }
             if t.cess != 0 {
                 l.kv("  Cess", &format_money(t.cess), Style::NORMAL);
@@ -272,16 +315,28 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
         l.kv("Total Tax", &format_money(tax_total), Style::NORMAL);
     }
     if doc.round_off != 0 {
-        l.kv("Round Off", &format_money_signed(doc.round_off), Style::NORMAL);
+        l.kv(
+            "Round Off",
+            &format_money_signed(doc.round_off),
+            Style::NORMAL,
+        );
     }
     l.rule('=');
-    l.kv("TOTAL", &format!("Rs.{}", format_money(doc.grand_total)), Style::TALL_BOLD);
+    l.kv(
+        "TOTAL",
+        &format!("Rs.{}", format_money(doc.grand_total)),
+        Style::TALL_BOLD,
+    );
     l.rule('=');
 
     // Payments.
     for p in &doc.payments {
         let mode = sanitize(&p.mode);
-        let mode = if mode.is_empty() { "Paid".to_string() } else { mode };
+        let mode = if mode.is_empty() {
+            "Paid".to_string()
+        } else {
+            mode
+        };
         l.kv(&mode, &format_money(p.amount), Style::NORMAL);
     }
     if doc.change_due != 0 {
@@ -289,7 +344,10 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
     }
     if doc.savings > 0 {
         l.blank();
-        l.center(&format!("You saved Rs.{} on MRP", format_money(doc.savings)), Style::BOLD);
+        l.center(
+            &format!("You saved Rs.{} on MRP", format_money(doc.savings)),
+            Style::BOLD,
+        );
     }
 
     // UPI QR code.

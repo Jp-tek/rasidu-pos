@@ -24,7 +24,9 @@ pub struct KeyringStore;
 
 impl SecretStore for KeyringStore {
     fn set(&self, id: &str, secret: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, id).and_then(|e| e.set_password(secret)).map_err(|e| e.to_string())
+        keyring::Entry::new(SERVICE, id)
+            .and_then(|e| e.set_password(secret))
+            .map_err(|e| e.to_string())
     }
     fn get(&self, id: &str) -> Result<Option<String>, String> {
         match keyring::Entry::new(SERVICE, id).and_then(|e| e.get_password()) {
@@ -49,11 +51,19 @@ pub struct MemoryStore {
 
 impl SecretStore for MemoryStore {
     fn set(&self, id: &str, secret: &str) -> Result<(), String> {
-        self.map.lock().map_err(|_| "lock".to_string())?.insert(id.into(), secret.into());
+        self.map
+            .lock()
+            .map_err(|_| "lock".to_string())?
+            .insert(id.into(), secret.into());
         Ok(())
     }
     fn get(&self, id: &str) -> Result<Option<String>, String> {
-        Ok(self.map.lock().map_err(|_| "lock".to_string())?.get(id).cloned())
+        Ok(self
+            .map
+            .lock()
+            .map_err(|_| "lock".to_string())?
+            .get(id)
+            .cloned())
     }
     fn delete(&self, id: &str) -> Result<(), String> {
         self.map.lock().map_err(|_| "lock".to_string())?.remove(id);

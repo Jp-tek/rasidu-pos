@@ -9,7 +9,9 @@ use rusqlite::{params, Connection};
 
 /// Returns today as 'YYYY-MM-DD' in the org timezone. This matches `sale.bill_date`.
 pub(crate) fn today(conn: &Connection) -> ApiResult<String> {
-    let tz = crate::db::org_settings(conn).map(|s| s.timezone).unwrap_or_default();
+    let tz = crate::db::org_settings(conn)
+        .map(|s| s.timezone)
+        .unwrap_or_default();
     Ok(crate::db::local_date(&tz))
 }
 
@@ -22,7 +24,11 @@ pub(crate) fn check(db: &Db, ctx: &Ctx, perm: &str) -> ApiResult<()> {
 pub(crate) fn report_store(db: &Db, ctx: &Ctx, store_id: Option<Id>) -> ApiResult<Option<Id>> {
     check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
     let all = check(db, ctx, rasidu_core::perm::REPORTS_ALL_STORES).is_ok();
-    Ok(if all { store_id } else { Some(ctx.store_id.clone()) })
+    Ok(if all {
+        store_id
+    } else {
+        Some(ctx.store_id.clone())
+    })
 }
 
 /// Serialises a value to JSON for the audit log. Returns '' on error.
@@ -32,8 +38,16 @@ pub(crate) fn to_json<T: serde::Serialize>(v: &T) -> String {
 
 /// Turns a date range into inclusive bounds. Empty = open.
 pub(crate) fn date_bounds(from: &str, to: &str) -> (String, String) {
-    let f = if from.is_empty() { "0000-00-00".to_string() } else { from.to_string() };
-    let t = if to.is_empty() { "9999-99-99".to_string() } else { to.to_string() };
+    let f = if from.is_empty() {
+        "0000-00-00".to_string()
+    } else {
+        from.to_string()
+    };
+    let t = if to.is_empty() {
+        "9999-99-99".to_string()
+    } else {
+        to.to_string()
+    };
     (f, t)
 }
 
@@ -41,7 +55,13 @@ pub(crate) fn date_bounds(from: &str, to: &str) -> (String, String) {
 
 /// Reads the audit log, newest first. An empty `entity` gives all entities.
 /// Only an Owner, a Manager, or an Accountant can read it.
-pub(crate) fn audit_log(db: &Db, ctx: &Ctx, entity: &str, limit: u32, offset: u32) -> ApiResult<Vec<AuditEntry>> {
+pub(crate) fn audit_log(
+    db: &Db,
+    ctx: &Ctx,
+    entity: &str,
+    limit: u32,
+    offset: u32,
+) -> ApiResult<Vec<AuditEntry>> {
     db.with_conn(|conn| {
         let role = crate::db::role_of(conn, &ctx.user_id)?;
         if role == RoleKind::Cashier {

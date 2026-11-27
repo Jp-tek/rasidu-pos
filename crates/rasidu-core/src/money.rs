@@ -10,7 +10,11 @@ pub fn mul_div_round(a: i64, b: i64, d: i64) -> i64 {
     let n = i128::from(a) * i128::from(b);
     let d = i128::from(d);
     let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
-    let q = if n >= 0 { (n + d / 2) / d } else { -((-n + d / 2) / d) };
+    let q = if n >= 0 {
+        (n + d / 2) / d
+    } else {
+        -((-n + d / 2) / d)
+    };
     q.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
@@ -98,7 +102,11 @@ pub fn parse_decimal(text: &str, scale: i64) -> Option<i64> {
     if whole.is_empty() && frac.is_empty() {
         return None;
     }
-    let w: i128 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let w: i128 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let mut value = w.checked_mul(i128::from(scale))?;
     let mut unit = i128::from(scale);
     for c in frac.chars() {

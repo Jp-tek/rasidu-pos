@@ -1,19 +1,19 @@
 //! rasidu-store: SQLite implementation of `rasidu_api::Backend`.
 //! This file only delegates. Do not put logic here.
 
-pub mod db;
-mod foundation;
 mod admin;
 mod catalog;
+mod checkout;
+pub mod db;
+mod foundation;
+mod import_export;
 mod inventory;
 mod parties;
-mod purchase;
-mod checkout;
-mod shift;
 mod promo;
-mod transfer;
+mod purchase;
 mod reports;
-mod import_export;
+mod shift;
+mod transfer;
 
 use db::Db;
 use rasidu_api::*;
@@ -26,11 +26,15 @@ pub struct SqliteBackend {
 impl SqliteBackend {
     /// Opens (and creates or migrates) the database file.
     pub fn open(path: &Path) -> ApiResult<Self> {
-        Ok(Self { db: Db::open(path)? })
+        Ok(Self {
+            db: Db::open(path)?,
+        })
     }
     /// In-memory database for tests.
     pub fn open_in_memory() -> ApiResult<Self> {
-        Ok(Self { db: Db::open_in_memory()? })
+        Ok(Self {
+            db: Db::open_in_memory()?,
+        })
     }
 }
 
@@ -68,12 +72,14 @@ impl Backend for SqliteBackend {
     fn save_customer(&self, ctx: &Ctx, customer: Customer) -> ApiResult<Customer> { parties::save_customer(&self.db, ctx, customer) }
     fn customer_ledger(&self, customer_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> { parties::customer_ledger(&self.db, customer_id, from, to) }
     fn collect_khata(&self, ctx: &Ctx, customer_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> { parties::collect_khata(&self.db, ctx, customer_id, payment, note) }
+    fn customer(&self, id: &Id) -> ApiResult<Customer> { checkout::customer(&self.db, id) }
     fn search_suppliers(&self, query: &str, limit: u32) -> ApiResult<Vec<Supplier>> { parties::search_suppliers(&self.db, query, limit) }
     fn save_supplier(&self, ctx: &Ctx, supplier: Supplier) -> ApiResult<Supplier> { parties::save_supplier(&self.db, ctx, supplier) }
     fn supplier_ledger(&self, supplier_id: &Id, from: &str, to: &str) -> ApiResult<Vec<LedgerEntry>> { parties::supplier_ledger(&self.db, supplier_id, from, to) }
     fn pay_supplier(&self, ctx: &Ctx, supplier_id: &Id, payment: PaymentInput, note: &str) -> ApiResult<LedgerEntry> { parties::pay_supplier(&self.db, ctx, supplier_id, payment, note) }
     fn save_purchase(&self, ctx: &Ctx, purchase: PurchaseInput) -> ApiResult<PurchaseSummary> { purchase::save_purchase(&self.db, ctx, purchase) }
     fn purchases(&self, ctx: &Ctx, from: &str, to: &str, limit: u32) -> ApiResult<Vec<PurchaseSummary>> { purchase::purchases(&self.db, ctx, from, to, limit) }
+    fn purchase(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> { purchase::purchase(&self.db, ctx, id) }
     fn return_purchase(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<LedgerEntry> { purchase::return_purchase(&self.db, ctx, supplier_id, lines, reason) }
     fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> { checkout::scan(&self.db, ctx, input) }
     fn preview_cart(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> { checkout::preview_cart(&self.db, ctx, cart) }
@@ -90,6 +96,7 @@ impl Backend for SqliteBackend {
     fn current_shift(&self, ctx: &Ctx) -> ApiResult<Option<Shift>> { shift::current_shift(&self.db, ctx) }
     fn cash_movement(&self, ctx: &Ctx, amount: Micros, is_in: bool, reason: &str) -> ApiResult<Shift> { shift::cash_movement(&self.db, ctx, amount, is_in, reason) }
     fn close_shift(&self, ctx: &Ctx, counted: Vec<ModeTotal>, approver_id: Option<Id>) -> ApiResult<Shift> { shift::close_shift(&self.db, ctx, counted, approver_id) }
+    fn shift_close_preview(&self, ctx: &Ctx, counted: Vec<ModeTotal>) -> ApiResult<Shift> { shift::shift_close_preview(&self.db, ctx, counted) }
     fn shifts(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<Shift>> { shift::shifts(&self.db, ctx, limit) }
     fn offers(&self) -> ApiResult<Vec<Offer>> { promo::offers(&self.db) }
     fn save_offer(&self, ctx: &Ctx, offer: Offer) -> ApiResult<Offer> { promo::save_offer(&self.db, ctx, offer) }

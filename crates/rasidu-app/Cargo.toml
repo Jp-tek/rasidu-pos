@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 rasidu-api = { path = "../rasidu-api" }
+rasidu-core = { path = "../rasidu-core" }
 rasidu-store = { path = "../rasidu-store" }
 rasidu-sync = { path = "../rasidu-sync" }
 rasidu-devices = { path = "../rasidu-devices" }

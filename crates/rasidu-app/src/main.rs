@@ -1,18 +1,26 @@
 //! Rasidu local: desktop app entry point.
-#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
 
 slint::include_modules!();
 
+mod admin;
 mod app;
 mod auth;
 mod cart;
 mod checkout;
+#[cfg(debug_assertions)]
+mod dev;
 mod money;
 mod pages;
 mod prefs;
 mod print_wiring;
+mod purchases;
 #[cfg(test)]
 mod smoke_test;
+mod stock;
 mod sync_wiring;
 
 use std::path::PathBuf;
@@ -36,8 +44,16 @@ fn install_panic_hook(dir: PathBuf) {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("panic.log")) {
-            let _ = writeln!(f, "[{}] {info}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("panic.log"))
+        {
+            let _ = writeln!(
+                f,
+                "[{}] {info}",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+            );
         }
         default(info);
     }));
@@ -45,7 +61,9 @@ fn install_panic_hook(dir: PathBuf) {
 
 fn main() {
     let dir = data_dir();
-    let dir_error = std::fs::create_dir_all(&dir).err().map(|e| format!("Cannot make the data folder {}: {e}", dir.display()));
+    let dir_error = std::fs::create_dir_all(&dir)
+        .err()
+        .map(|e| format!("Cannot make the data folder {}: {e}", dir.display()));
     install_panic_hook(dir.clone());
 
     let ui = match AppWindow::new() {
@@ -61,7 +79,10 @@ fn main() {
     let backend: Arc<dyn Backend> = match rasidu_store::SqliteBackend::open(&db_path) {
         Ok(b) => Arc::new(b),
         Err(e) => {
-            fatal.get_or_insert(format!("Cannot open the database {}: {e}", db_path.display()));
+            fatal.get_or_insert(format!(
+                "Cannot open the database {}: {e}",
+                db_path.display()
+            ));
             Arc::new(app::NullBackend)
         }
     };

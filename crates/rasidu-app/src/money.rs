@@ -41,7 +41,11 @@ pub fn fmt_money(micros: Micros) -> String {
 
 /// Parses a decimal text into a scaled integer. `scale_digits` is 6 for money and 3 for quantity.
 fn parse_scaled(text: &str, scale_digits: u32) -> Option<i64> {
-    let cleaned: String = text.trim().chars().filter(|c| *c != ',' && *c != '₹' && *c != ' ').collect();
+    let cleaned: String = text
+        .trim()
+        .chars()
+        .filter(|c| *c != ',' && *c != '₹' && *c != ' ')
+        .collect();
     if cleaned.is_empty() {
         return None;
     }
@@ -62,8 +66,16 @@ fn parse_scaled(text: &str, scale_digits: u32) -> Option<i64> {
         return None;
     }
     let scale = 10i64.checked_pow(scale_digits)?;
-    let whole_v: i64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
-    let mut frac_v: i64 = if frac.is_empty() { 0 } else { frac.parse().ok()? };
+    let whole_v: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let mut frac_v: i64 = if frac.is_empty() {
+        0
+    } else {
+        frac.parse().ok()?
+    };
     for _ in frac.len()..scale_digits as usize {
         frac_v = frac_v.checked_mul(10)?;
     }
@@ -98,7 +110,7 @@ pub fn parse_qty(text: &str) -> Option<Milli> {
 
 /// Formats basis points as a percent: 500 -> "5%", 1250 -> "12.5%".
 pub fn fmt_bps(bps: u32) -> String {
-    if bps % 100 == 0 {
+    if bps.is_multiple_of(100) {
         format!("{}%", bps / 100)
     } else {
         let f = format!("{:02}", bps % 100);
@@ -123,13 +135,21 @@ pub fn parse_discount(text: &str) -> Option<Discount> {
         if bps > 10_000 {
             return None;
         }
-        return Some(if bps == 0 { Discount::None } else { Discount::Percent(bps) });
+        return Some(if bps == 0 {
+            Discount::None
+        } else {
+            Discount::Percent(bps)
+        });
     }
     let m = parse_money(t)?;
     if m < 0 {
         return None;
     }
-    Some(if m == 0 { Discount::None } else { Discount::Amount(m) })
+    Some(if m == 0 {
+        Discount::None
+    } else {
+        Discount::Amount(m)
+    })
 }
 
 pub fn fmt_discount(d: Discount) -> String {

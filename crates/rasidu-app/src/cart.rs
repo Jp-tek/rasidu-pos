@@ -1,10 +1,14 @@
 //! Cart state for the checkout screen. Pure logic: no UI and no back-end calls.
 
-use rasidu_api::{CartInput, CartLineInput, Customer, Discount, Id, Micros, Milli, Prescription, Product};
+use serde::{Deserialize, Serialize};
+
+use rasidu_api::{
+    CartInput, CartLineInput, Customer, Discount, Id, Micros, Milli, Prescription, Product,
+};
 
 use crate::money::line_value;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CartLine {
     pub key: String,
     pub product_id: Id,
@@ -25,7 +29,12 @@ pub struct CartLine {
 impl CartLine {
     /// Base quantity of one display unit.
     pub fn unit_factor(&self) -> Milli {
-        self.units.iter().find(|(u, _)| *u == self.unit).map(|(_, q)| *q).filter(|q| *q > 0).unwrap_or(1000)
+        self.units
+            .iter()
+            .find(|(u, _)| *u == self.unit)
+            .map(|(_, q)| *q)
+            .filter(|q| *q > 0)
+            .unwrap_or(1000)
     }
 
     /// Quantity in the display unit, in milli.
@@ -35,11 +44,16 @@ impl CartLine {
     }
 
     pub fn display_unit(&self) -> &str {
-        if self.unit.is_empty() { &self.base_unit } else { &self.unit }
+        if self.unit.is_empty() {
+            &self.base_unit
+        } else {
+            &self.unit
+        }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Cart {
     pub lines: Vec<CartLine>,
     pub customer: Option<Customer>,
@@ -65,7 +79,11 @@ impl Cart {
     /// Returns the index of the line.
     pub fn add_product(&mut self, p: &Product, qty: Milli) -> usize {
         let qty = if qty <= 0 { 1000 } else { qty };
-        if let Some(i) = self.lines.iter().position(|l| l.product_id == p.id && l.lot_id.is_none() && l.unit.is_empty()) {
+        if let Some(i) = self
+            .lines
+            .iter()
+            .position(|l| l.product_id == p.id && l.lot_id.is_none() && l.unit.is_empty())
+        {
             self.lines[i].qty = self.lines[i].qty.saturating_add(qty);
             return i;
         }
@@ -75,7 +93,11 @@ impl Cart {
             product_id: p.id.clone(),
             name: p.name.clone(),
             base_unit: p.base_unit.clone(),
-            units: p.conversions.iter().map(|c| (c.unit.clone(), c.base_qty)).collect(),
+            units: p
+                .conversions
+                .iter()
+                .map(|c| (c.unit.clone(), c.base_qty))
+                .collect(),
             lot_id: None,
             qty,
             unit: String::new(),
@@ -88,8 +110,12 @@ impl Cart {
     /// Changes the quantity by a number of display units. A result of zero or less removes the line.
     /// Returns `true` if the line stays in the cart.
     pub fn bump(&mut self, index: usize, steps: i64) -> bool {
-        let Some(line) = self.lines.get_mut(index) else { return false };
-        let new_qty = line.qty.saturating_add(steps.saturating_mul(line.unit_factor()));
+        let Some(line) = self.lines.get_mut(index) else {
+            return false;
+        };
+        let new_qty = line
+            .qty
+            .saturating_add(steps.saturating_mul(line.unit_factor()));
         if new_qty <= 0 {
             self.lines.remove(index);
             false
@@ -101,7 +127,9 @@ impl Cart {
 
     /// Sets the quantity from a display-unit quantity.
     pub fn set_display_qty(&mut self, index: usize, display_qty: Milli) -> bool {
-        let Some(line) = self.lines.get_mut(index) else { return false };
+        let Some(line) = self.lines.get_mut(index) else {
+            return false;
+        };
         if display_qty <= 0 {
             return false;
         }
@@ -115,9 +143,15 @@ impl Cart {
 
     /// Changes the display unit and keeps the display quantity.
     pub fn set_unit(&mut self, index: usize, unit: &str) {
-        let Some(line) = self.lines.get_mut(index) else { return };
+        let Some(line) = self.lines.get_mut(index) else {
+            return;
+        };
         let shown = line.display_qty();
-        line.unit = if unit == line.base_unit { String::new() } else { unit.to_string() };
+        line.unit = if unit == line.base_unit {
+            String::new()
+        } else {
+            unit.to_string()
+        };
         let q = (shown as i128) * (line.unit_factor() as i128) / 1000;
         if q > 0 && q <= i64::MAX as i128 {
             line.qty = q as Milli;
@@ -132,12 +166,17 @@ impl Cart {
 
     pub fn clear(&mut self) {
         let next_key = self.next_key;
-        *self = Cart { next_key, ..Cart::default() };
+        *self = Cart {
+            next_key,
+            ..Cart::default()
+        };
     }
 
     /// Estimated total before the preview arrives. The back end gives the real total.
     pub fn estimate(&self) -> Micros {
-        self.lines.iter().fold(0i64, |a, l| a.saturating_add(line_value(l.price, l.qty)))
+        self.lines
+            .iter()
+            .fold(0i64, |a, l| a.saturating_add(line_value(l.price, l.qty)))
     }
 
     pub fn to_input(&self) -> CartInput {
@@ -158,7 +197,11 @@ impl Cart {
             bill_discount: self.bill_discount,
             coupon_code: self.coupon_code.clone(),
             buyer_gstin: self.buyer_gstin.clone(),
-            place_of_supply: self.customer.as_ref().map(|c| c.state_code.clone()).unwrap_or_default(),
+            place_of_supply: self
+                .customer
+                .as_ref()
+                .map(|c| c.state_code.clone())
+                .unwrap_or_default(),
             prescription: self.prescription.clone(),
             approver_id: self.approver_id.clone(),
         }
@@ -197,8 +240,52 @@ impl Cart {
             Discount::Percent(bps) => bps > limit_bps,
             Discount::Amount(a) => (a as i128) * 10_000 > (value as i128) * (limit_bps as i128),
         };
-        self.lines.iter().any(|l| over(l.discount, line_value(l.price, l.qty))) || over(self.bill_discount, self.estimate())
+        self.lines
+            .iter()
+            .any(|l| over(l.discount, line_value(l.price, l.qty)))
+            || over(self.bill_discount, self.estimate())
     }
+}
+
+/// The cart file on disk. It lets the app restore a bill after a crash or a restart.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedCart {
+    pub store_id: Id,
+    pub user_id: Id,
+    pub cart: Cart,
+}
+
+fn cart_file(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("cart.json")
+}
+
+/// Saves the cart. An empty cart removes the file.
+pub fn save_cart(dir: &std::path::Path, store_id: &Id, user_id: &Id, cart: &Cart) {
+    let path = cart_file(dir);
+    if cart.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let saved = SavedCart {
+        store_id: store_id.clone(),
+        user_id: user_id.clone(),
+        cart: cart.clone(),
+    };
+    if let Ok(text) = serde_json::to_string(&saved) {
+        // Write to a temporary file first. A crash during the write does not damage the old file.
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
+}
+
+/// Loads the saved cart of this store. A damaged file gives `None`.
+pub fn load_cart(dir: &std::path::Path, store_id: &Id) -> Option<Cart> {
+    let text = std::fs::read_to_string(cart_file(dir)).ok()?;
+    let saved: SavedCart = serde_json::from_str(&text).ok()?;
+    (saved.store_id == *store_id && !saved.cart.is_empty()).then_some(saved.cart)
 }
 
 #[cfg(test)]
@@ -212,7 +299,10 @@ mod tests {
             name: format!("P {id}"),
             base_unit: "tab".into(),
             price,
-            conversions: vec![UnitConversion { unit: "strip".into(), base_qty: 10_000 }],
+            conversions: vec![UnitConversion {
+                unit: "strip".into(),
+                base_qty: 10_000,
+            }],
             ..Product::default()
         }
     }
@@ -288,5 +378,26 @@ mod tests {
         c.lines[0].discount = Discount::None;
         c.bill_discount = Discount::Amount(5_000_000);
         assert!(!c.discount_over_limit(500));
+    }
+
+    #[test]
+    fn saves_and_restores_cart() {
+        let dir = std::env::temp_dir().join(format!("rasidu-cart-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut c = Cart::default();
+        c.add_product(&product("a", 5_000_000), 2000);
+        c.lines[0].discount = Discount::Percent(250);
+        save_cart(&dir, &"s1".to_string(), &"u1".to_string(), &c);
+        assert_eq!(load_cart(&dir, &"s1".to_string()), Some(c.clone()));
+        assert_eq!(load_cart(&dir, &"other".to_string()), None);
+        // A restored cart makes new keys that do not collide.
+        let mut restored = load_cart(&dir, &"s1".to_string()).expect("cart");
+        restored.add_product(&product("b", 1), 1000);
+        assert_ne!(restored.lines[0].key, restored.lines[1].key);
+        std::fs::write(dir.join("cart.json"), "{broken").expect("write");
+        assert_eq!(load_cart(&dir, &"s1".to_string()), None);
+        save_cart(&dir, &"s1".to_string(), &"u1".to_string(), &Cart::default());
+        assert!(!dir.join("cart.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,15 +7,26 @@ use rusqlite::params;
 
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-pub(crate) fn save_purchase(db: &Db, ctx: &Ctx, purchase: PurchaseInput) -> ApiResult<PurchaseSummary> {
+pub(crate) fn save_purchase(
+    db: &Db,
+    ctx: &Ctx,
+    purchase: PurchaseInput,
+) -> ApiResult<PurchaseSummary> {
     if purchase.lines.is_empty() {
         return Err(ApiError::Validation("Add one line or more.".into()));
     }
     if purchase.paid < 0 || purchase.entered_total < 0 {
-        return Err(ApiError::Validation("The amounts cannot be negative.".into()));
+        return Err(ApiError::Validation(
+            "The amounts cannot be negative.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::PURCHASE_EDIT)?;
@@ -152,7 +163,13 @@ pub(crate) fn save_purchase(db: &Db, ctx: &Ctx, purchase: PurchaseInput) -> ApiR
     })
 }
 
-pub(crate) fn purchases(db: &Db, ctx: &Ctx, from: &str, to: &str, limit: u32) -> ApiResult<Vec<PurchaseSummary>> {
+pub(crate) fn purchases(
+    db: &Db,
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    limit: u32,
+) -> ApiResult<Vec<PurchaseSummary>> {
     let limit = if limit == 0 { 100 } else { limit.min(5000) };
     db.with_conn(|c| {
         require_perm(c, ctx, perm::PURCHASE_VIEW)?;
@@ -177,9 +194,72 @@ pub(crate) fn purchases(db: &Db, ctx: &Ctx, from: &str, to: &str, limit: u32) ->
     })
 }
 
-pub(crate) fn return_purchase(db: &Db, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<LedgerEntry> {
+pub(crate) fn purchase(db: &Db, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> {
+    db.with_conn(|c| {
+        require_perm(c, ctx, perm::PURCHASE_VIEW)?;
+        let head = opt(c.query_row(
+            "SELECT p.id,p.at,COALESCE(s.name,''),p.invoice_no,p.total,p.is_opening_stock,p.supplier_id,p.invoice_date,p.taxable_total,p.tax_total,p.paid
+             FROM purchase p LEFT JOIN supplier s ON s.id=p.supplier_id WHERE p.id=?1 AND p.store_id=?2",
+            params![id, ctx.store_id],
+            |r| {
+                Ok(PurchaseDetail {
+                    summary: PurchaseSummary {
+                        id: r.get(0)?,
+                        at: r.get(1)?,
+                        supplier_name: r.get(2)?,
+                        invoice_no: r.get(3)?,
+                        total: r.get(4)?,
+                        is_opening_stock: r.get(5)?,
+                        line_count: 0,
+                    },
+                    supplier_id: r.get(6)?,
+                    invoice_date: r.get(7)?,
+                    lines: Vec::new(),
+                    taxable_total: r.get(8)?,
+                    tax_total: r.get(9)?,
+                    paid: r.get(10)?,
+                })
+            },
+        ))?;
+        let mut detail = head.ok_or_else(|| ApiError::NotFound("purchase".into()))?;
+        detail.lines = query_all(
+            c,
+            "SELECT l.product_id,p.name,l.batch_no,l.expiry,l.qty,l.free_qty,l.rate,l.discount_bps,l.tax_rate_bps,l.mrp,l.price,l.total
+             FROM purchase_line l JOIN product p ON p.id=l.product_id WHERE l.purchase_id=?1 ORDER BY l.rowid",
+            [id],
+            |r| {
+                Ok(PurchaseLineDetail {
+                    product_id: r.get(0)?,
+                    product_name: r.get(1)?,
+                    batch_no: r.get(2)?,
+                    expiry: r.get(3)?,
+                    qty: r.get(4)?,
+                    free_qty: r.get(5)?,
+                    rate: r.get(6)?,
+                    discount_bps: r.get(7)?,
+                    tax_rate_bps: r.get(8)?,
+                    mrp: r.get(9)?,
+                    price: r.get(10)?,
+                    line_total: r.get(11)?,
+                })
+            },
+        )?;
+        detail.summary.line_count = detail.lines.len() as u32;
+        Ok(detail)
+    })
+}
+
+pub(crate) fn return_purchase(
+    db: &Db,
+    ctx: &Ctx,
+    supplier_id: &Id,
+    lines: Vec<(Id, Milli)>,
+    reason: &str,
+) -> ApiResult<LedgerEntry> {
     if lines.is_empty() || lines.iter().any(|(_, q)| *q <= 0) {
-        return Err(ApiError::Validation("Add one line or more with a quantity above zero.".into()));
+        return Err(ApiError::Validation(
+            "Add one line or more with a quantity above zero.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::PURCHASE_EDIT)?;

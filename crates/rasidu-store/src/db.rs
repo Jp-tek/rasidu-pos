@@ -22,6 +22,8 @@ const SECRET_COLUMNS: &[&str] = &["password_hash", "pin_hash"];
 
 pub struct Db {
     conn: Mutex<Connection>,
+    /// True for a database file: a different connection or process can write to it.
+    is_shared: bool,
 }
 
 pub fn internal<E: std::fmt::Display>(e: E) -> ApiError {
@@ -30,39 +32,65 @@ pub fn internal<E: std::fmt::Display>(e: E) -> ApiError {
 
 impl Db {
     pub fn open(path: &Path) -> ApiResult<Self> {
-        Self::init(Connection::open(path).map_err(internal)?)
+        Self::init(Connection::open(path).map_err(internal)?, true)
     }
 
     pub fn open_in_memory() -> ApiResult<Self> {
-        Self::init(Connection::open_in_memory().map_err(internal)?)
+        Self::init(Connection::open_in_memory().map_err(internal)?, false)
     }
 
-    fn init(mut conn: Connection) -> ApiResult<Self> {
+    fn init(mut conn: Connection, is_shared: bool) -> ApiResult<Self> {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
             .map_err(internal)?;
         migrate(&mut conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            is_shared,
+        })
     }
 
     /// Runs `f` with the connection.
     pub fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> ApiResult<T>) -> ApiResult<T> {
         let mut guard = self.conn.lock().map_err(internal)?;
+        if self.is_shared {
+            refresh_search_cache(&guard)?;
+        }
         f(&mut guard)
     }
 
     /// Runs `f` in one transaction. Commits on `Ok`, rolls back on `Err`.
-    pub fn with_tx<T>(&self, f: impl FnOnce(&rusqlite::Transaction) -> ApiResult<T>) -> ApiResult<T> {
+    pub fn with_tx<T>(
+        &self,
+        f: impl FnOnce(&rusqlite::Transaction) -> ApiResult<T>,
+    ) -> ApiResult<T> {
         let mut guard = self.conn.lock().map_err(internal)?;
-        let tx = guard.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(internal)?;
+        let tx = guard
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(internal)?;
         let out = f(&tx)?;
         tx.commit().map_err(internal)?;
         Ok(out)
     }
 }
 
+/// Reads the search index once so that FTS5 loads its current structure.
+/// Reason: FTS5 keeps a structure cache for each connection. After a write from a different connection,
+/// `PRAGMA quick_check` on a connection with an old cache reports "malformed inverted index", although the
+/// data is correct (SQLite 3.46). A read of the index refreshes the cache. The read uses the index only.
+fn refresh_search_cache(conn: &Connection) -> ApiResult<()> {
+    let mut st = conn
+        .prepare_cached("SELECT rowid FROM product_fts WHERE product_fts MATCH '\"zzqxj\"' LIMIT 1")
+        .map_err(internal)?;
+    let mut rows = st.query([]).map_err(internal)?;
+    rows.next().map_err(internal)?;
+    Ok(())
+}
+
 /// Applies the versioned migrations. Each version runs in one transaction.
 fn migrate(conn: &mut Connection) -> ApiResult<()> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(internal)?;
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(internal)?;
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
@@ -75,7 +103,8 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     }
     // Add later versions here: `if version < 3 { ... }`.
     create_change_log_triggers(&tx)?;
-    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}")).map_err(internal)?;
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
+        .map_err(internal)?;
     tx.commit().map_err(internal)
 }
 
@@ -86,13 +115,19 @@ fn create_change_log_triggers(conn: &Connection) -> ApiResult<()> {
         let mut st = conn
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
             .map_err(internal)?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(internal)?;
+        let rows = st
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(internal)?;
         rows.collect::<Result<_, _>>().map_err(internal)?
     };
     for table in tables.iter().filter(|t| is_synced_table(t)) {
         let cols: Vec<String> = {
-            let mut st = conn.prepare("SELECT name FROM pragma_table_info(?1)").map_err(internal)?;
-            let rows = st.query_map([table], |r| r.get::<_, String>(0)).map_err(internal)?;
+            let mut st = conn
+                .prepare("SELECT name FROM pragma_table_info(?1)")
+                .map_err(internal)?;
+            let rows = st
+                .query_map([table], |r| r.get::<_, String>(0))
+                .map_err(internal)?;
             rows.collect::<Result<_, _>>().map_err(internal)?
         };
         let pairs: Vec<String> = cols
@@ -150,7 +185,13 @@ pub fn now() -> String {
     let secs = ms.div_euclid(1000);
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let s = secs.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, (s / 60) % 60, s % 60, ms.rem_euclid(1000))
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        s / 3600,
+        (s / 60) % 60,
+        s % 60,
+        ms.rem_euclid(1000)
+    )
 }
 
 /// Zones without daylight saving time that the settings accept: (name, offset from UTC in minutes).
@@ -175,7 +216,10 @@ pub fn tz_offset_minutes(tz: &str) -> Option<i64> {
     if let Some((_, minutes)) = FIXED_ZONES.iter().find(|(name, _)| *name == tz) {
         return Some(*minutes);
     }
-    let rest = tz.strip_prefix("UTC").or_else(|| tz.strip_prefix("GMT")).unwrap_or(tz);
+    let rest = tz
+        .strip_prefix("UTC")
+        .or_else(|| tz.strip_prefix("GMT"))
+        .unwrap_or(tz);
     let (sign, digits) = match rest.as_bytes().first()? {
         b'+' => (1, &rest[1..]),
         b'-' => (-1, &rest[1..]),
@@ -219,7 +263,11 @@ pub fn opt<T>(r: rusqlite::Result<T>) -> ApiResult<Option<T>> {
 
 /// Reads the org settings. Gives `NotFound` before onboarding.
 pub fn org_settings(conn: &Connection) -> ApiResult<OrgSettings> {
-    let json: Option<String> = opt(conn.query_row("SELECT value FROM org_setting WHERE id='org'", [], |r| r.get(0)))?;
+    let json: Option<String> = opt(conn.query_row(
+        "SELECT value FROM org_setting WHERE id='org'",
+        [],
+        |r| r.get(0),
+    ))?;
     match json {
         Some(j) => serde_json::from_str(&j).map_err(internal),
         None => Err(ApiError::NotFound("org settings".into())),
@@ -228,13 +276,17 @@ pub fn org_settings(conn: &Connection) -> ApiResult<OrgSettings> {
 
 /// Reads the display name of a user. An unknown id gives an empty string.
 pub fn user_name(conn: &Connection, user_id: &str) -> String {
-    conn.query_row("SELECT name FROM user WHERE id=?1", [user_id], |r| r.get(0)).unwrap_or_default()
+    conn.query_row("SELECT name FROM user WHERE id=?1", [user_id], |r| r.get(0))
+        .unwrap_or_default()
 }
 
 /// Reads the role of an active user.
 pub fn role_of(conn: &Connection, user_id: &str) -> ApiResult<RoleKind> {
-    let role: Option<String> =
-        opt(conn.query_row("SELECT role FROM user WHERE id=?1 AND is_active=1", [user_id], |r| r.get(0)))?;
+    let role: Option<String> = opt(conn.query_row(
+        "SELECT role FROM user WHERE id=?1 AND is_active=1",
+        [user_id],
+        |r| r.get(0),
+    ))?;
     role.map(|r| rasidu_core::perm::parse_role(&r))
         .ok_or_else(|| ApiError::PermissionDenied("unknown or inactive user".into()))
 }
@@ -280,7 +332,11 @@ pub fn next_number(tx: &Connection, store_id: &str, kind: &str, fy: &str) -> Api
     )
     .map_err(internal)?;
     let no: i64 = tx
-        .query_row("SELECT next_no FROM bill_series WHERE store_id=?1 AND kind=?2 AND fy=?3", params![store_id, kind, fy], |r| r.get(0))
+        .query_row(
+            "SELECT next_no FROM bill_series WHERE store_id=?1 AND kind=?2 AND fy=?3",
+            params![store_id, kind, fy],
+            |r| r.get(0),
+        )
         .map_err(internal)?;
     tx.execute(
         "UPDATE bill_series SET next_no=next_no+1, updated_at=?4 WHERE store_id=?1 AND kind=?2 AND fy=?3",
@@ -309,14 +365,19 @@ pub fn move_stock(
         [lot_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ))?;
-    let (store_id, product_id, qty) = row.ok_or_else(|| ApiError::NotFound(format!("lot {lot_id}")))?;
+    let (store_id, product_id, qty) =
+        row.ok_or_else(|| ApiError::NotFound(format!("lot {lot_id}")))?;
     tx.execute(
         "INSERT INTO stock_movement(id,at,store_id,lot_id,product_id,reason,qty_delta,ref_id,ref_no,note,user_id,created_at,updated_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?2,?2)",
         params![new_id(), at, store_id, lot_id, product_id, reason, qty_delta, ref_id, ref_no, note, ctx.user_id],
     )
     .map_err(internal)?;
-    tx.execute("UPDATE lot SET qty=qty+?2, updated_at=?3 WHERE id=?1", params![lot_id, qty_delta, at]).map_err(internal)?;
+    tx.execute(
+        "UPDATE lot SET qty=qty+?2, updated_at=?3 WHERE id=?1",
+        params![lot_id, qty_delta, at],
+    )
+    .map_err(internal)?;
     Ok(qty + qty_delta)
 }
 
@@ -367,23 +428,72 @@ mod tests {
         conn.execute_batch("PRAGMA user_version = 1").unwrap();
         conn.execute("INSERT INTO product(id,name,generic_name,sku,created_at,updated_at) VALUES('p1','Cough Syrup','Dextromethorphan','CS1','t','t')", []).unwrap();
         migrate(&mut conn).unwrap();
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
-        let find = |q: &str| -> i64 { conn.query_row("SELECT COUNT(*) FROM product_fts WHERE product_fts MATCH ?1", [q], |r| r.get(0)).unwrap() };
+        let find = |q: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM product_fts WHERE product_fts MATCH ?1",
+                [q],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
         assert_eq!(find("\"syr\"*"), 1);
         assert_eq!(find("\"dextro\"*"), 1);
         // The triggers keep the index current.
-        conn.execute("UPDATE product SET name='Honey' WHERE id='p1'", []).unwrap();
+        conn.execute("UPDATE product SET name='Honey' WHERE id='p1'", [])
+            .unwrap();
         assert_eq!((find("\"syr\"*"), find("\"hon\"*")), (0, 1));
-        conn.execute("DELETE FROM product WHERE id='p1'", []).unwrap();
+        conn.execute("DELETE FROM product WHERE id='p1'", [])
+            .unwrap();
         assert_eq!(find("\"hon\"*"), 0);
-        let old: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='product_store_setting'", [], |r| r.get(0)).unwrap();
+        let old: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name='product_store_setting'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(old, 0);
         // The search tables have no change_log rows.
-        let logged: i64 = conn.query_row("SELECT COUNT(*) FROM change_log WHERE entity LIKE 'product_fts%'", [], |r| r.get(0)).unwrap();
+        let logged: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity LIKE 'product_fts%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(logged, 0);
         // A second run does nothing.
         migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn quick_check_is_ok_after_a_write_from_a_second_connection() {
+        let dir = std::env::temp_dir().join(format!("rasidu-s1-{}-fts-cache", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rasidu.db");
+        let db = Db::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        let check = || {
+            db.with_conn(|c| {
+                c.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+                    .map_err(internal)
+            })
+            .unwrap()
+        };
+        for (id, name) in [("p1", "Soap"), ("p2", "Soda")] {
+            other
+                .execute(
+                    "INSERT INTO product(id,name,created_at,updated_at) VALUES(?1,?2,'t','t')",
+                    [id, name],
+                )
+                .unwrap();
+            assert_eq!(check(), "ok");
+        }
     }
 
     #[test]
@@ -410,7 +520,11 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with_tx(|tx| {
             let at = now();
-            tx.execute("INSERT INTO store(id,name,created_at,updated_at) VALUES('s1','S',?1,?1)", [&at]).map_err(internal)?;
+            tx.execute(
+                "INSERT INTO store(id,name,created_at,updated_at) VALUES('s1','S',?1,?1)",
+                [&at],
+            )
+            .map_err(internal)?;
             assert_eq!(next_number(tx, "s1", "SALE", "2526")?, 1);
             assert_eq!(next_number(tx, "s1", "SALE", "2526")?, 2);
             assert_eq!(next_number(tx, "s1", "SALE", "2627")?, 1);

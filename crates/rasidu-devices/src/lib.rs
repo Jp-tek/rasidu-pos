@@ -32,8 +32,7 @@ pub use html::{escape_html, render_invoice_html, render_invoice_html_page, PageS
 pub use label::{clean_barcode, is_ean13, render_label_tspl, render_label_zpl, LabelDoc};
 pub use layout::PaperWidth;
 pub use receipt::{
-    render_receipt_escpos, render_receipt_text, ReceiptDoc, ReceiptLine, ReceiptPayment,
-    ReceiptTax,
+    render_receipt_escpos, render_receipt_text, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax,
 };
 pub use transport::{
     list_system_printers, open_html_for_print, send_raw, PrinterTarget, DEFAULT_RAW_PORT,

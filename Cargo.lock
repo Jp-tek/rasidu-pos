@@ -4468,7 +4468,6 @@ name = "rasidu-api"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -4480,6 +4479,7 @@ dependencies = [
  "directories",
  "qrcode",
  "rasidu-api",
+ "rasidu-core",
  "rasidu-devices",
  "rasidu-store",
  "rasidu-sync",
@@ -4496,7 +4496,6 @@ version = "0.1.0"
 dependencies = [
  "rasidu-api",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 

@@ -154,7 +154,8 @@ pub fn open_html_for_print(html: &str) -> Result<(), DeviceError> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("rasidu-print-{}-{stamp}.html", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("rasidu-print-{}-{stamp}.html", std::process::id()));
     std::fs::write(&path, page)?;
     open_in_browser(&path)
 }
@@ -182,7 +183,9 @@ fn open_in_browser(path: &std::path::Path) -> Result<(), DeviceError> {
     if status.success() {
         Ok(())
     } else {
-        Err(DeviceError::Command(format!("browser open failed with {status}")))
+        Err(DeviceError::Command(format!(
+            "browser open failed with {status}"
+        )))
     }
 }
 
@@ -267,9 +270,9 @@ mod system {
 
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_INSUFFICIENT_BUFFER, HANDLE};
     use windows_sys::Win32::Graphics::Printing::{
-        ClosePrinter, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW,
-        StartDocPrinterW, StartPagePrinter, WritePrinter, DOC_INFO_1W, PRINTER_ENUM_CONNECTIONS,
-        PRINTER_ENUM_LOCAL, PRINTER_INFO_4W,
+        ClosePrinter, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW, StartDocPrinterW,
+        StartPagePrinter, WritePrinter, DOC_INFO_1W, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
+        PRINTER_INFO_4W,
     };
 
     use crate::error::DeviceError;
@@ -368,7 +371,10 @@ mod system {
             if code == ERROR_INVALID_PRINTER_NAME {
                 return Err(DeviceError::PrinterNotFound(name.to_string()));
             }
-            return Err(DeviceError::Spooler { call: "OpenPrinterW", code });
+            return Err(DeviceError::Spooler {
+                call: "OpenPrinterW",
+                code,
+            });
         }
         let printer = Printer(handle);
 
@@ -385,13 +391,19 @@ mod system {
         if job == 0 {
             return Err(last_error("StartDocPrinterW"));
         }
-        let mut doc = Doc { printer: &printer, open: true };
+        let mut doc = Doc {
+            printer: &printer,
+            open: true,
+        };
 
         // SAFETY: the handle is valid and a document is open.
         if unsafe { StartPagePrinter(printer.0) } == 0 {
             return Err(last_error("StartPagePrinter"));
         }
-        let mut page = Page { printer: &printer, open: true };
+        let mut page = Page {
+            printer: &printer,
+            open: true,
+        };
 
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -401,13 +413,21 @@ mod system {
             // SAFETY: the handle is valid, the buffer pointer and length describe
             // a live slice, and `written` is a valid out pointer.
             let ok = unsafe {
-                WritePrinter(printer.0, rest.as_ptr() as *const c_void, chunk_u32, &mut written)
+                WritePrinter(
+                    printer.0,
+                    rest.as_ptr() as *const c_void,
+                    chunk_u32,
+                    &mut written,
+                )
             };
             if ok == 0 {
                 return Err(last_error("WritePrinter"));
             }
             if written == 0 {
-                return Err(DeviceError::Spooler { call: "WritePrinter", code: 0 });
+                return Err(DeviceError::Spooler {
+                    call: "WritePrinter",
+                    code: 0,
+                });
             }
             let n = (written as usize).min(rest.len());
             rest = &rest[n..];
@@ -508,11 +528,26 @@ mod tests {
 
     #[test]
     fn tcp_default_port() {
-        assert_eq!(normalize_tcp_addr("192.168.1.50").ok().as_deref(), Some("192.168.1.50:9100"));
-        assert_eq!(normalize_tcp_addr("printer:9101").ok().as_deref(), Some("printer:9101"));
-        assert_eq!(normalize_tcp_addr("::1").ok().as_deref(), Some("[::1]:9100"));
-        assert_eq!(normalize_tcp_addr("[::1]").ok().as_deref(), Some("[::1]:9100"));
-        assert_eq!(normalize_tcp_addr("[::1]:9200").ok().as_deref(), Some("[::1]:9200"));
+        assert_eq!(
+            normalize_tcp_addr("192.168.1.50").ok().as_deref(),
+            Some("192.168.1.50:9100")
+        );
+        assert_eq!(
+            normalize_tcp_addr("printer:9101").ok().as_deref(),
+            Some("printer:9101")
+        );
+        assert_eq!(
+            normalize_tcp_addr("::1").ok().as_deref(),
+            Some("[::1]:9100")
+        );
+        assert_eq!(
+            normalize_tcp_addr("[::1]").ok().as_deref(),
+            Some("[::1]:9100")
+        );
+        assert_eq!(
+            normalize_tcp_addr("[::1]:9200").ok().as_deref(),
+            Some("[::1]:9200")
+        );
         assert!(normalize_tcp_addr("  ").is_err());
     }
 
@@ -530,7 +565,10 @@ mod tests {
             }
             buf
         });
-        let r = send_raw(&PrinterTarget::Tcp(format!("127.0.0.1:{port}")), b"\x1b@hello");
+        let r = send_raw(
+            &PrinterTarget::Tcp(format!("127.0.0.1:{port}")),
+            b"\x1b@hello",
+        );
         assert!(r.is_ok(), "{r:?}");
         let got = handle.join().unwrap_or_default();
         assert_eq!(got, b"\x1b@hello");
@@ -538,7 +576,8 @@ mod tests {
 
     #[test]
     fn path_writes_file() {
-        let p = std::env::temp_dir().join(format!("rasidu-devices-test-{}.bin", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("rasidu-devices-test-{}.bin", std::process::id()));
         let ps = p.to_string_lossy().to_string();
         assert!(send_raw(&PrinterTarget::Path(ps.clone()), b"long content here").is_ok());
         assert!(send_raw(&PrinterTarget::Path(ps), b"short").is_ok());

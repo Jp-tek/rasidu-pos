@@ -14,11 +14,7 @@ pub fn sanitize(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last_unknown = false;
     for c in input.chars() {
-        let mapped: Option<&str> = if c.is_ascii() {
-            None
-        } else {
-            map_non_ascii(c)
-        };
+        let mapped: Option<&str> = if c.is_ascii() { None } else { map_non_ascii(c) };
         if c.is_ascii() {
             last_unknown = false;
             if c.is_ascii_control() {
@@ -284,7 +280,13 @@ pub fn wrap_hanging(text: &str, width: usize, indent: usize) -> Vec<String> {
     lines
         .into_iter()
         .enumerate()
-        .map(|(i, l)| if i == 0 || indent == 0 { l } else { format!("{pad}{l}") })
+        .map(|(i, l)| {
+            if i == 0 || indent == 0 {
+                l
+            } else {
+                format!("{pad}{l}")
+            }
+        })
         .collect()
 }
 

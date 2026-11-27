@@ -24,6 +24,8 @@ export global Shell {
     in property <string> fatal-text;
     in-out property <string> toast-text;
     in-out property <int> toast-tone;
+    in-out property <string> toast-action;
+    callback toast-action-clicked();
     callback navigate(string);
     callback toggle-theme();
     callback logout();
@@ -82,6 +84,9 @@ export global Form {
     in property <string> error;
     in property <bool> busy;
     in property <[FormField]> fields;
+    // Field indexes for the left and the right column. Long forms use two columns.
+    in property <[int]> left;
+    in property <[int]> right;
     callback field-changed(int, string);
     callback submit();
     callback cancel();

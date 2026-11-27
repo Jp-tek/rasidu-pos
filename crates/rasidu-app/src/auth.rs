@@ -9,46 +9,58 @@ use crate::{AppWindow, Auth, Shell, Theme};
 pub fn wire(ui: &AppWindow) {
     let auth = ui.global::<Auth>();
     let weak = ui.as_weak();
-    auth.on_onboard(move |org, profile, store, state, gstin, owner, user, pass, pin, demo| {
-        let Some(ui) = weak.upgrade() else { return };
-        let a = ui.global::<Auth>();
-        let state = state.trim().to_string();
-        let pin = pin.trim().to_string();
-        let problem = if org.trim().is_empty() || store.trim().is_empty() || owner.trim().is_empty() || user.trim().is_empty() {
-            Some("Fill in the business name, store name, owner name and username.")
-        } else if state.len() != 2 || !state.chars().all(|c| c.is_ascii_digit()) {
-            Some("The GST state code has 2 digits. Example: 36.")
-        } else if !gstin.trim().is_empty() && gstin.trim().len() != 15 {
-            Some("A GSTIN has 15 characters.")
-        } else if pass.len() < 4 {
-            Some("The password must have 4 characters or more.")
-        } else if !(4..=6).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
-            Some("The PIN has 4 to 6 digits.")
-        } else {
-            None
-        };
-        if let Some(p) = problem {
-            a.set_error(p.into());
-            return;
-        }
-        let input = OnboardingInput {
-            org_name: org.trim().to_string(),
-            profile: match profile.as_str() {
-                "Grocery" => BusinessProfile::Grocery,
-                "Pharmacy" => BusinessProfile::Pharmacy,
-                _ => BusinessProfile::General,
-            },
-            store: Store { name: store.trim().to_string(), state_code: state, gstin: gstin.trim().to_uppercase(), is_active: true, ..Store::default() },
-            owner_name: owner.trim().to_string(),
-            owner_username: user.trim().to_string(),
-            owner_password: pass.to_string(),
-            owner_pin: pin,
-            load_demo_data: demo,
-        };
-        a.set_error("".into());
-        a.set_busy(true);
-        bg(move |b| b.onboard(input), session_result);
-    });
+    auth.on_onboard(
+        move |org, profile, store, state, gstin, owner, user, pass, pin, demo| {
+            let Some(ui) = weak.upgrade() else { return };
+            let a = ui.global::<Auth>();
+            let state = state.trim().to_string();
+            let pin = pin.trim().to_string();
+            let problem = if org.trim().is_empty()
+                || store.trim().is_empty()
+                || owner.trim().is_empty()
+                || user.trim().is_empty()
+            {
+                Some("Fill in the business name, store name, owner name and username.")
+            } else if state.len() != 2 || !state.chars().all(|c| c.is_ascii_digit()) {
+                Some("The GST state code has 2 digits. Example: 36.")
+            } else if !gstin.trim().is_empty() && gstin.trim().len() != 15 {
+                Some("A GSTIN has 15 characters.")
+            } else if pass.len() < 4 {
+                Some("The password must have 4 characters or more.")
+            } else if !(4..=6).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
+                Some("The PIN has 4 to 6 digits.")
+            } else {
+                None
+            };
+            if let Some(p) = problem {
+                a.set_error(p.into());
+                return;
+            }
+            let input = OnboardingInput {
+                org_name: org.trim().to_string(),
+                profile: match profile.as_str() {
+                    "Grocery" => BusinessProfile::Grocery,
+                    "Pharmacy" => BusinessProfile::Pharmacy,
+                    _ => BusinessProfile::General,
+                },
+                store: Store {
+                    name: store.trim().to_string(),
+                    state_code: state,
+                    gstin: gstin.trim().to_uppercase(),
+                    is_active: true,
+                    ..Store::default()
+                },
+                owner_name: owner.trim().to_string(),
+                owner_username: user.trim().to_string(),
+                owner_password: pass.to_string(),
+                owner_pin: pin,
+                load_demo_data: demo,
+            };
+            a.set_error("".into());
+            a.set_busy(true);
+            bg(move |b| b.onboard(input), session_result);
+        },
+    );
     let weak = ui.as_weak();
     auth.on_login(move |user, pass| {
         let Some(ui) = weak.upgrade() else { return };
@@ -80,6 +92,8 @@ pub fn wire(ui: &AppWindow) {
             s.session = None;
             s.cart.clear();
             s.preview = None;
+            s.exchange_credit = None;
+            s.draft = None;
         });
         crate::checkout::render(&ui);
         show_login(&ui);
@@ -128,7 +142,13 @@ fn show_login(ui: &AppWindow) {
     bg(
         |b| b.users(),
         |ui, r| {
-            let users: Vec<_> = r.unwrap_or_default().iter().filter(|u| u.is_active && u.has_pin).take(6).map(|u| row(&u.id, &[u.name.as_str()], 0)).collect();
+            let users: Vec<_> = r
+                .unwrap_or_default()
+                .iter()
+                .filter(|u| u.is_active && u.has_pin)
+                .take(6)
+                .map(|u| row(&u.id, &[u.name.as_str()], 0))
+                .collect();
             ui.global::<Auth>().set_users(app::model(users));
         },
     );
@@ -151,12 +171,22 @@ fn enter(_ui: &AppWindow, session: Session) {
             let stores = b.stores().unwrap_or_default();
             let store = stores
                 .iter()
-                .find(|s| s.is_active && (user.store_ids.is_empty() || user.store_ids.contains(&s.id)))
+                .find(|s| {
+                    s.is_active && (user.store_ids.is_empty() || user.store_ids.contains(&s.id))
+                })
                 .or_else(|| stores.first())
                 .cloned();
             let store_id = store.as_ref().map(|s| s.id.clone()).unwrap_or_default();
-            let register_id = b.registers(&store_id).ok().and_then(|r| r.into_iter().find(|r| r.is_active)).map(|r| r.id);
-            let ctx = Ctx { user_id: user.id.clone(), store_id, register_id };
+            let register_id = b
+                .registers(&store_id)
+                .ok()
+                .and_then(|r| r.into_iter().find(|r| r.is_active))
+                .map(|r| r.id);
+            let ctx = Ctx {
+                user_id: user.id.clone(),
+                store_id,
+                register_id,
+            };
             let settings = b.settings().unwrap_or_default();
             let shift = b.current_shift(&ctx).ok().flatten();
             (ctx, store, settings, shift)
@@ -164,7 +194,13 @@ fn enter(_ui: &AppWindow, session: Session) {
         move |ui, (ctx, store, settings, shift)| {
             let sh = ui.global::<Shell>();
             sh.set_user_name(session.user.name.as_str().into());
-            sh.set_store_name(store.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| settings.org_name.clone()).into());
+            sh.set_store_name(
+                store
+                    .as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| settings.org_name.clone())
+                    .into(),
+            );
             with(|s| {
                 s.session = Some(session);
                 s.ctx = ctx;
@@ -172,12 +208,26 @@ fn enter(_ui: &AppWindow, session: Session) {
                 s.settings = settings;
                 s.cart.clear();
                 s.preview = None;
+                // Restore the bill that was open when the app stopped.
+                if let Some(cart) = crate::cart::load_cart(&app::data_dir(), &s.ctx.store_id) {
+                    s.cart = cart;
+                }
             });
+            if with(|s| !s.cart.is_empty()) {
+                crate::checkout::cart_changed(ui);
+                app::toast(ui, "The open bill is back. Press F1 to continue.", 0);
+            }
             set_shift(ui, shift);
             crate::pages::refresh_sync_badge(ui);
             sh.set_view("main".into());
-            let first = if cfg!(debug_assertions) { std::env::var("RASIDU_DEV_PAGE").unwrap_or_default() } else { String::new() };
+            let first = if cfg!(debug_assertions) {
+                std::env::var("RASIDU_DEV_PAGE").unwrap_or_default()
+            } else {
+                String::new()
+            };
             crate::pages::navigate(ui, if first.is_empty() { "home" } else { &first });
+            #[cfg(debug_assertions)]
+            crate::dev::start(ui);
         },
     );
 }
@@ -185,7 +235,10 @@ fn enter(_ui: &AppWindow, session: Session) {
 /// Stores the shift and updates the top bar.
 pub fn set_shift(ui: &AppWindow, shift: Option<Shift>) {
     let sh = ui.global::<Shell>();
-    let open = shift.as_ref().map(|s| s.closed_at.is_none()).unwrap_or(false);
+    let open = shift
+        .as_ref()
+        .map(|s| s.closed_at.is_none())
+        .unwrap_or(false);
     sh.set_shift_open(open);
     sh.set_shift_text(
         match &shift {
@@ -207,7 +260,12 @@ fn dev_onboard() {
     let input = OnboardingInput {
         org_name: "Demo Stores".into(),
         profile: BusinessProfile::Pharmacy,
-        store: Store { name: "Main store".into(), state_code: "36".into(), is_active: true, ..Store::default() },
+        store: Store {
+            name: "Main store".into(),
+            state_code: "36".into(),
+            is_active: true,
+            ..Store::default()
+        },
         owner_name: "Asha".into(),
         owner_username: "owner".into(),
         owner_password: "secret1".into(),

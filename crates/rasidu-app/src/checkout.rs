@@ -5,7 +5,10 @@ use std::time::Duration;
 use rasidu_api::*;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
-use crate::app::{self, bg, close_modal, err_text, f_choice, f_hint, f_pass, f_text, form_error, kv, model, open_form, row, toast, toast_err, with, Values};
+use crate::app::{
+    self, bg, close_modal, err_text, f_choice, f_hint, f_pass, f_text, form_error, kv, model,
+    open_form, row, toast, toast_err, with, Values,
+};
 use crate::money::*;
 use crate::print_wiring::{self, mode_name};
 use crate::{AppWindow, CartRow, Checkout, Pay, Picker, Shell, Tender};
@@ -71,8 +74,24 @@ pub fn wire(ui: &AppWindow) {
     pk.on_action(move |q| {
         let Some(ui) = weak.upgrade() else { return };
         let is_phone = q.chars().all(|c| c.is_ascii_digit()) && q.len() >= 6;
-        let (name, phone) = if is_phone { ("", q.as_str()) } else { (q.as_str(), "") };
-        open_form(&ui, "co-new-customer", "", "New customer", "", "Save", vec![f_text("phone", "Phone", phone), f_text("name", "Name", name), f_hint("gstin", "GSTIN", "", "Optional")]);
+        let (name, phone) = if is_phone {
+            ("", q.as_str())
+        } else {
+            (q.as_str(), "")
+        };
+        open_form(
+            &ui,
+            "co-new-customer",
+            "",
+            "New customer",
+            "",
+            "Save",
+            vec![
+                f_text("phone", "Phone", phone),
+                f_text("name", "Name", name),
+                f_hint("gstin", "GSTIN", "", "Optional"),
+            ],
+        );
     });
     let weak = ui.as_weak();
     pk.on_cancel(move || {
@@ -146,24 +165,28 @@ fn input_edited(ui: &AppWindow, text: &str) {
     });
     // Debounce: a barcode scanner types fast, so only the last text starts a search.
     SCAN_TIMER.with(|t| {
-        t.start(TimerMode::SingleShot, Duration::from_millis(120), move || {
-            if with(|s| s.scan_seq) != seq {
-                return;
-            }
-            let ctx = app::ctx();
-            let query = text.clone();
-            bg(
-                move |b| b.scan(&ctx, &query).map(|r| (query, r)),
-                move |ui, r| {
-                    if with(|s| s.scan_seq) != seq {
-                        return;
-                    }
-                    if let Ok((query, r)) = r {
-                        show_results(ui, query, r);
-                    }
-                },
-            );
-        });
+        t.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(120),
+            move || {
+                if with(|s| s.scan_seq) != seq {
+                    return;
+                }
+                let ctx = app::ctx();
+                let query = text.clone();
+                bg(
+                    move |b| b.scan(&ctx, &query).map(|r| (query, r)),
+                    move |ui, r| {
+                        if with(|s| s.scan_seq) != seq {
+                            return;
+                        }
+                        if let Ok((query, r)) = r {
+                            show_results(ui, query, r);
+                        }
+                    },
+                );
+            },
+        );
     });
 }
 
@@ -173,9 +196,17 @@ fn show_results(ui: &AppWindow, query: String, r: ScanResult) {
         .iter()
         .take(50)
         .map(|p| {
-            let sub = if !p.generic_name.is_empty() { p.generic_name.clone() } else { p.sku.clone() };
+            let sub = if !p.generic_name.is_empty() {
+                p.generic_name.clone()
+            } else {
+                p.sku.clone()
+            };
             let stock = format!("{} {}", fmt_qty(p.stock), p.base_unit);
-            row(&p.id, &[p.name.clone(), sub, stock, fmt_money(p.price)], if p.stock <= 0 { 2 } else { 0 })
+            row(
+                &p.id,
+                &[p.name.clone(), sub, stock, fmt_money(p.price)],
+                if p.stock <= 0 { 2 } else { 0 },
+            )
         })
         .collect();
     with(|s| {
@@ -231,7 +262,7 @@ fn add_result(ui: &AppWindow, index: usize) {
     }
 }
 
-fn add_product(ui: &AppWindow, p: Product, qty: Milli, has_scale_qty: bool) {
+pub(crate) fn add_product(ui: &AppWindow, p: Product, qty: Milli, has_scale_qty: bool) {
     let index = with(|s| s.cart.add_product(&p, qty));
     ui.global::<Checkout>().set_selected(index as i32);
     cart_changed(ui);
@@ -254,45 +285,57 @@ pub fn cart_changed(ui: &AppWindow) {
         (s.preview_seq, s.cart.is_empty())
     });
     render(ui);
+    // Keep the bill on disk. A crash or a restart does not lose it.
+    with(|s| crate::cart::save_cart(&app::data_dir(), &s.ctx.store_id, &s.ctx.user_id, &s.cart));
     if empty {
         return;
     }
     PREVIEW_TIMER.with(|t| {
-        t.start(TimerMode::SingleShot, Duration::from_millis(40), move || {
-            let Some((ctx, input)) = with(|s| (s.preview_seq == seq).then(|| (s.ctx.clone(), s.cart.to_input()))) else { return };
-            bg(
-                move |b| b.preview_cart(&ctx, &input),
-                move |ui, r| {
-                    // Drop a stale result.
-                    if with(|s| s.preview_seq) != seq {
-                        return;
-                    }
-                    match r {
-                        Ok(p) => {
-                            with(|s| {
-                                for pl in &p.lines {
-                                    if let Some(l) = s.cart.lines.iter_mut().find(|l| l.key == pl.key) {
-                                        if l.name.is_empty() {
-                                            l.name = pl.name.clone();
-                                        }
-                                        if l.base_unit.is_empty() && l.unit.is_empty() {
-                                            l.base_unit = pl.unit.clone();
+        t.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(40),
+            move || {
+                let Some((ctx, input)) =
+                    with(|s| (s.preview_seq == seq).then(|| (s.ctx.clone(), s.cart.to_input())))
+                else {
+                    return;
+                };
+                bg(
+                    move |b| b.preview_cart(&ctx, &input),
+                    move |ui, r| {
+                        // Drop a stale result.
+                        if with(|s| s.preview_seq) != seq {
+                            return;
+                        }
+                        match r {
+                            Ok(p) => {
+                                with(|s| {
+                                    for pl in &p.lines {
+                                        if let Some(l) =
+                                            s.cart.lines.iter_mut().find(|l| l.key == pl.key)
+                                        {
+                                            if l.name.is_empty() {
+                                                l.name = pl.name.clone();
+                                            }
+                                            if l.base_unit.is_empty() && l.unit.is_empty() {
+                                                l.base_unit = pl.unit.clone();
+                                            }
                                         }
                                     }
-                                }
-                                s.preview = Some(p);
-                            });
-                            render(ui);
+                                    s.preview = Some(p);
+                                });
+                                render(ui);
+                            }
+                            Err(e) => {
+                                with(|s| s.preview = None);
+                                render(ui);
+                                ui.global::<Checkout>().set_blockers(err_text(&e).into());
+                            }
                         }
-                        Err(e) => {
-                            with(|s| s.preview = None);
-                            render(ui);
-                            ui.global::<Checkout>().set_blockers(err_text(&e).into());
-                        }
-                    }
-                },
-            );
-        });
+                    },
+                );
+            },
+        );
     });
 }
 
@@ -329,7 +372,11 @@ pub fn render(ui: &AppWindow) {
                 let shown_price = line_value(unit_price, l.unit_factor());
                 CartRow {
                     key: l.key.as_str().into(),
-                    name: if l.name.is_empty() { "…".into() } else { l.name.as_str().into() },
+                    name: if l.name.is_empty() {
+                        "…".into()
+                    } else {
+                        l.name.as_str().into()
+                    },
                     sub: sub.join(" · ").into(),
                     qty: fmt_qty(l.display_qty()).into(),
                     unit: l.display_unit().into(),
@@ -343,7 +390,10 @@ pub fn render(ui: &AppWindow) {
                     total: fmt_money(match preview {
                         Some(p) if pl.is_some() => {
                             let part = format!("{}#", l.key);
-                            p.lines.iter().filter(|x| x.key == l.key || x.key.starts_with(&part)).fold(0i64, |a, x| a.saturating_add(x.total))
+                            p.lines
+                                .iter()
+                                .filter(|x| x.key == l.key || x.key.starts_with(&part))
+                                .fold(0i64, |a, x| a.saturating_add(x.total))
                         }
                         _ => line_value(l.price, l.qty),
                     })
@@ -374,7 +424,12 @@ pub fn render(ui: &AppWindow) {
                 cess = cess.saturating_add(l.cess);
             }
             let mut taxes = Vec::new();
-            for (name, v) in [("CGST", cgst), ("SGST", sgst), ("IGST", igst), ("Cess", cess)] {
+            for (name, v) in [
+                ("CGST", cgst),
+                ("SGST", sgst),
+                ("IGST", igst),
+                ("Cess", cess),
+            ] {
                 if v != 0 {
                     taxes.push(kv(name, fmt_money(v)));
                 }
@@ -407,8 +462,20 @@ pub fn render(ui: &AppWindow) {
     let customer = with(|s| s.cart.customer.clone());
     match customer {
         Some(c) => {
-            co.set_customer_name(if c.name.is_empty() { c.phone.as_str().into() } else { c.name.as_str().into() });
-            co.set_customer_sub(format!("{} · Khata ₹{} · {} points", c.phone, fmt_money(c.khata_balance), c.loyalty_points).into());
+            co.set_customer_name(if c.name.is_empty() {
+                c.phone.as_str().into()
+            } else {
+                c.name.as_str().into()
+            });
+            co.set_customer_sub(
+                format!(
+                    "{} · Khata ₹{} · {} points",
+                    c.phone,
+                    fmt_money(c.khata_balance),
+                    c.loyalty_points
+                )
+                .into(),
+            );
         }
         None => {
             co.set_customer_name("".into());
@@ -425,7 +492,13 @@ fn selected(ui: &AppWindow) -> Option<usize> {
 
 pub fn refresh_held_count(_ui: &AppWindow) {
     let ctx = app::ctx();
-    bg(move |b| b.held_sales(&ctx), |ui, r| ui.global::<Checkout>().set_held_count(r.map(|h| h.len() as i32).unwrap_or(0)));
+    bg(
+        move |b| b.held_sales(&ctx),
+        |ui, r| {
+            ui.global::<Checkout>()
+                .set_held_count(r.map(|h| h.len() as i32).unwrap_or(0))
+        },
+    );
 }
 
 // ---------- Commands ----------
@@ -449,7 +522,13 @@ fn command(ui: &AppWindow, cmd: &str) {
             if with(|s| s.cart.is_empty()) {
                 return;
             }
-            let (d, coupon, gstin) = with(|s| (fmt_discount(s.cart.bill_discount), s.cart.coupon_code.clone(), s.cart.buyer_gstin.clone()));
+            let (d, coupon, gstin) = with(|s| {
+                (
+                    fmt_discount(s.cart.bill_discount),
+                    s.cart.coupon_code.clone(),
+                    s.cart.buyer_gstin.clone(),
+                )
+            });
             open_form(
                 ui,
                 "co-bill-discount",
@@ -457,7 +536,11 @@ fn command(ui: &AppWindow, cmd: &str) {
                 "Bill discount",
                 "Type 5% for a percent or 50 for a rupee amount.",
                 "Apply",
-                vec![f_hint("discount", "Discount", &d, "5% or 50"), f_text("coupon", "Coupon code", &coupon), f_hint("gstin", "Buyer GSTIN", &gstin, "For a B2B tax invoice")],
+                vec![
+                    f_hint("discount", "Discount", &d, "5% or 50"),
+                    f_text("coupon", "Coupon code", &coupon),
+                    f_hint("gstin", "Buyer GSTIN", &gstin, "For a B2B tax invoice"),
+                ],
             );
         }
         "customer" => open_customer_picker(ui),
@@ -470,7 +553,15 @@ fn command(ui: &AppWindow, cmd: &str) {
                 toast(ui, "The bill is empty.", 0);
                 return;
             }
-            open_form(ui, "co-hold", "", "Hold this bill", "", "Hold", vec![f_hint("label", "Label", "", "Example: customer name")]);
+            open_form(
+                ui,
+                "co-hold",
+                "",
+                "Hold this bill",
+                "",
+                "Hold",
+                vec![f_hint("label", "Label", "", "Example: customer name")],
+            );
         }
         "resume" => {
             let ctx = app::ctx();
@@ -479,7 +570,16 @@ fn command(ui: &AppWindow, cmd: &str) {
                 |ui, r| match r {
                     Ok(held) if held.is_empty() => toast(ui, "No held bills.", 0),
                     Ok(held) => {
-                        let rows = held.iter().map(|h| row(&h.id, &[h.label.clone(), app::short_time(&h.at), fmt_money(h.total)], 0)).collect();
+                        let rows = held
+                            .iter()
+                            .map(|h| {
+                                row(
+                                    &h.id,
+                                    &[h.label.clone(), app::short_time(&h.at), fmt_money(h.total)],
+                                    0,
+                                )
+                            })
+                            .collect();
                         with(|s| {
                             s.picker_id = "held".into();
                             s.picker_held = held;
@@ -498,7 +598,9 @@ fn command(ui: &AppWindow, cmd: &str) {
 
 fn open_line_form(ui: &AppWindow) {
     let Some(i) = selected(ui) else { return };
-    let Some(line) = with(|s| s.cart.lines.get(i).cloned()) else { return };
+    let Some(line) = with(|s| s.cart.lines.get(i).cloned()) else {
+        return;
+    };
     let ctx = app::ctx();
     let pid = line.product_id.clone();
     bg(
@@ -510,13 +612,22 @@ fn open_line_form(ui: &AppWindow) {
                 units.extend(line.units.iter().map(|u| u.0.as_str()));
                 fields.push(f_choice("unit", "Unit", line.display_unit(), &units));
             }
-            fields.push(f_hint("discount", "Discount", &fmt_discount(line.discount), "5% or 50"));
+            fields.push(f_hint(
+                "discount",
+                "Discount",
+                &fmt_discount(line.discount),
+                "5% or 50",
+            ));
             let lots: Vec<Lot> = lots.into_iter().filter(|l| l.qty > 0).take(4).collect();
             if !lots.is_empty() {
                 let label = |l: &Lot| format!("{} {}", l.batch_no, l.expiry).trim().to_string();
                 let mut names = vec!["Auto".to_string()];
                 names.extend(lots.iter().map(label));
-                let current = lots.iter().find(|l| Some(&l.id) == line.lot_id.as_ref()).map(label).unwrap_or_else(|| "Auto".into());
+                let current = lots
+                    .iter()
+                    .find(|l| Some(&l.id) == line.lot_id.as_ref())
+                    .map(label)
+                    .unwrap_or_else(|| "Auto".into());
                 let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                 fields.push(f_choice("lot", "Lot", &current, &refs));
             }
@@ -530,18 +641,30 @@ fn open_line_form(ui: &AppWindow) {
 pub fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
     match id {
         "co-line" => {
-            let (Some(qty), Some(discount)) = (parse_qty(&v.get("qty")).filter(|q| *q > 0), parse_discount(&v.get("discount"))) else {
-                form_error(ui, "Enter a quantity larger than 0 and a discount such as 5% or 50.");
+            let (Some(qty), Some(discount)) = (
+                parse_qty(&v.get("qty")).filter(|q| *q > 0),
+                parse_discount(&v.get("discount")),
+            ) else {
+                form_error(
+                    ui,
+                    "Enter a quantity larger than 0 and a discount such as 5% or 50.",
+                );
                 return true;
             };
             let (unit, lot) = (v.get("unit"), v.get("lot"));
             let ok = with(|s| {
-                let Some(i) = s.cart.lines.iter().position(|l| l.key == arg) else { return false };
+                let Some(i) = s.cart.lines.iter().position(|l| l.key == arg) else {
+                    return false;
+                };
                 if !unit.is_empty() {
                     s.cart.set_unit(i, &unit);
                 }
                 if !lot.is_empty() {
-                    let found = s.lots.iter().find(|l| format!("{} {}", l.batch_no, l.expiry).trim() == lot).map(|l| l.id.clone());
+                    let found = s
+                        .lots
+                        .iter()
+                        .find(|l| format!("{} {}", l.batch_no, l.expiry).trim() == lot)
+                        .map(|l| l.id.clone());
                     s.cart.lines[i].lot_id = found;
                 }
                 s.cart.lines[i].discount = discount;
@@ -585,7 +708,11 @@ pub fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
             );
         }
         "co-rx" => {
-            let rx = Prescription { patient_name: v.get("patient"), doctor_name: v.get("doctor"), doctor_reg_no: v.get("reg") };
+            let rx = Prescription {
+                patient_name: v.get("patient"),
+                doctor_name: v.get("doctor"),
+                doctor_reg_no: v.get("reg"),
+            };
             if rx.patient_name.is_empty() || rx.doctor_name.is_empty() {
                 form_error(ui, "Enter the patient name and the doctor name.");
                 return true;
@@ -615,7 +742,12 @@ pub fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
             );
         }
         "co-new-customer" => {
-            let c = Customer { name: v.get("name"), phone: v.get("phone"), gstin: v.get("gstin").to_uppercase(), ..Customer::default() };
+            let c = Customer {
+                name: v.get("name"),
+                phone: v.get("phone"),
+                gstin: v.get("gstin").to_uppercase(),
+                ..Customer::default()
+            };
             if c.phone.is_empty() && c.name.is_empty() {
                 form_error(ui, "Enter a phone number or a name.");
                 return true;
@@ -641,8 +773,15 @@ pub fn form_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
 /// Asks for a manager PIN when a cashier gives a discount over the limit.
 fn check_discount_limit(ui: &AppWindow) {
     let needs = with(|s| {
-        let is_cashier = s.session.as_ref().map(|x| x.user.role == RoleKind::Cashier).unwrap_or(true);
-        is_cashier && s.cart.approver_id.is_none() && s.cart.discount_over_limit(s.settings.cashier_discount_limit_bps)
+        let is_cashier = s
+            .session
+            .as_ref()
+            .map(|x| x.user.role == RoleKind::Cashier)
+            .unwrap_or(true);
+        is_cashier
+            && s.cart.approver_id.is_none()
+            && s.cart
+                .discount_over_limit(s.settings.cashier_discount_limit_bps)
     });
     if needs {
         open_pin_form(ui, "");
@@ -651,15 +790,33 @@ fn check_discount_limit(ui: &AppWindow) {
 
 fn open_pin_form(ui: &AppWindow, after: &str) {
     with(|s| s.after = after.to_string());
-    open_form(ui, "co-pin", "", "Manager approval", "This discount is over the cashier limit. A manager must enter the PIN.", "Approve", vec![f_pass("pin", "Manager PIN")]);
+    open_form(
+        ui,
+        "co-pin",
+        "",
+        "Manager approval",
+        "This discount is over the cashier limit. A manager must enter the PIN.",
+        "Approve",
+        vec![f_pass("pin", "Manager PIN")],
+    );
 }
 
 // ---------- Customer and held bills ----------
 
-fn open_picker(ui: &AppWindow, title: &str, placeholder: &str, action: &str, rows: Vec<crate::TableRow>) {
+fn open_picker(
+    ui: &AppWindow,
+    title: &str,
+    placeholder: &str,
+    action: &str,
+    rows: Vec<crate::TableRow>,
+) {
     let pk = ui.global::<Picker>();
     pk.set_title(title.into());
-    pk.set_placeholder(if placeholder.is_empty() { "Filter".into() } else { placeholder.into() });
+    pk.set_placeholder(if placeholder.is_empty() {
+        "Filter".into()
+    } else {
+        placeholder.into()
+    });
     pk.set_action_label(action.into());
     pk.set_rows(model(rows));
     pk.set_selected(0);
@@ -672,7 +829,13 @@ fn open_customer_picker(ui: &AppWindow) {
         s.picker_id = "customer".into();
         s.picker_customers.clear();
     });
-    open_picker(ui, "Select a customer", "Phone or name", "New customer", vec![]);
+    open_picker(
+        ui,
+        "Select a customer",
+        "Phone or name",
+        "New customer",
+        vec![],
+    );
     search_customers(ui, String::new());
 }
 
@@ -688,7 +851,20 @@ fn search_customers(_ui: &AppWindow, q: String) {
                 return;
             }
             let list = r.unwrap_or_default();
-            let rows = list.iter().map(|c| row(&c.id, &[c.name.clone(), c.phone.clone(), format!("Khata ₹{}", fmt_money(c.khata_balance))], 0)).collect();
+            let rows = list
+                .iter()
+                .map(|c| {
+                    row(
+                        &c.id,
+                        &[
+                            c.name.clone(),
+                            c.phone.clone(),
+                            format!("Khata ₹{}", fmt_money(c.khata_balance)),
+                        ],
+                        0,
+                    )
+                })
+                .collect();
             with(|s| s.picker_customers = list);
             let pk = ui.global::<Picker>();
             pk.set_rows(model(rows));
@@ -715,7 +891,9 @@ fn picker_chosen(ui: &AppWindow, index: i32) {
             }
         }
         "held" => {
-            let Some(h) = with(|s| s.picker_held.get(i).cloned()) else { return };
+            let Some(h) = with(|s| s.picker_held.get(i).cloned()) else {
+                return;
+            };
             if !with(|s| s.cart.is_empty()) {
                 toast(ui, "Hold or clear the current bill first.", 2);
                 return;
@@ -726,7 +904,7 @@ fn picker_chosen(ui: &AppWindow, index: i32) {
                 move |b| {
                     let cart = b.resume_sale(&ctx, &h.id)?;
                     let customer = match &cart.customer_id {
-                        Some(id) => b.search_customers("", 200).ok().and_then(|l| l.into_iter().find(|c| &c.id == id)),
+                        Some(id) => b.customer(id).ok(),
                         None => None,
                     };
                     Ok::<_, ApiError>((cart, customer))
@@ -769,7 +947,16 @@ fn start_payment(ui: &AppWindow) {
             "Prescription details",
             "This bill has a prescription medicine.",
             "Continue",
-            vec![f_text("patient", "Patient name", ""), f_text("doctor", "Doctor name", ""), f_hint("reg", "Doctor reg. no.", "", "Necessary for Schedule H1 and X")],
+            vec![
+                f_text("patient", "Patient name", ""),
+                f_text("doctor", "Doctor name", ""),
+                f_hint(
+                    "reg",
+                    "Doctor reg. no.",
+                    "",
+                    "Necessary for Schedule H1 and X",
+                ),
+            ],
         );
         return;
     }
@@ -786,6 +973,17 @@ fn start_payment(ui: &AppWindow) {
     }
     with(|s| {
         s.tenders.clear();
+        // Exchange (RET-03): the credit note of the return pays the new bill first.
+        if let Some((no, amount)) = s.exchange_credit.clone() {
+            let use_amount = amount.min(p.grand_total);
+            if use_amount > 0 {
+                s.tenders.push(PaymentInput {
+                    mode: PaymentMode::CreditNote,
+                    amount: use_amount,
+                    reference: no,
+                });
+            }
+        }
         s.pay_mode = PaymentMode::Cash;
         if s.idem_key.is_empty() {
             s.idem_key = uuid::Uuid::now_v7().to_string();
@@ -806,7 +1004,10 @@ fn start_payment(ui: &AppWindow) {
 fn pay_totals() -> (Micros, Micros, Micros) {
     with(|s| {
         let total = s.preview.as_ref().map(|p| p.grand_total).unwrap_or(0);
-        let paid = s.tenders.iter().fold(0i64, |a, t| a.saturating_add(t.amount));
+        let paid = s
+            .tenders
+            .iter()
+            .fold(0i64, |a, t| a.saturating_add(t.amount));
         (total, (total - paid).max(0), (paid - total).max(0))
     })
 }
@@ -817,11 +1018,29 @@ fn render_pay(ui: &AppWindow, reset_amount: bool) {
     pay.set_total(fmt_money(total).into());
     pay.set_remaining(fmt_money(remaining).into());
     pay.set_change(fmt_money(change).into());
-    let tenders: Vec<Tender> = with(|s| s.tenders.iter().map(|t| Tender { mode: mode_name(t.mode).into(), amount: fmt_money(t.amount).into(), reference: t.reference.as_str().into() }).collect());
+    let tenders: Vec<Tender> = with(|s| {
+        s.tenders
+            .iter()
+            .map(|t| Tender {
+                mode: mode_name(t.mode).into(),
+                amount: fmt_money(t.amount).into(),
+                reference: t.reference.as_str().into(),
+            })
+            .collect()
+    });
     pay.set_tenders(model(tenders));
-    pay.set_can_complete(with(|s| s.preview.as_ref().map(|p| p.blockers.is_empty()).unwrap_or(false)));
+    pay.set_can_complete(with(|s| {
+        s.preview
+            .as_ref()
+            .map(|p| p.blockers.is_empty())
+            .unwrap_or(false)
+    }));
     if reset_amount {
-        pay.set_amount(if remaining > 0 { fmt_money(remaining).replace(',', "").into() } else { "".into() });
+        pay.set_amount(if remaining > 0 {
+            fmt_money(remaining).replace(',', "").into()
+        } else {
+            "".into()
+        });
     }
 }
 
@@ -829,12 +1048,24 @@ fn set_mode_ui(ui: &AppWindow, mode: PaymentMode) {
     let pay = ui.global::<Pay>();
     pay.set_mode(mode_name(mode).into());
     let (label, hint) = match mode {
-        PaymentMode::Cash => ("Note (optional)", "Type the cash that the customer gives. The change shows on the right."),
-        PaymentMode::Upi => ("UPI reference (optional)", "The customer scans the QR code. Check the payment on your phone, then add it."),
+        PaymentMode::Cash => (
+            "Note (optional)",
+            "Type the cash that the customer gives. The change shows on the right.",
+        ),
+        PaymentMode::Upi => (
+            "UPI reference (optional)",
+            "The customer scans the QR code. Check the payment on your phone, then add it.",
+        ),
         PaymentMode::Card => ("Card slip number (optional)", ""),
-        PaymentMode::Khata => ("Note (optional)", "The amount goes to the khata of the customer."),
+        PaymentMode::Khata => (
+            "Note (optional)",
+            "The amount goes to the khata of the customer.",
+        ),
         PaymentMode::Voucher => ("Voucher code", "Enter the gift voucher code."),
-        PaymentMode::Loyalty => ("Note (optional)", "Pays with the loyalty points of the customer."),
+        PaymentMode::Loyalty => (
+            "Note (optional)",
+            "Pays with the loyalty points of the customer.",
+        ),
         PaymentMode::CreditNote => ("Credit note number", ""),
     };
     pay.set_reference_label(label.into());
@@ -843,7 +1074,11 @@ fn set_mode_ui(ui: &AppWindow, mode: PaymentMode) {
 }
 
 fn set_mode(ui: &AppWindow, name: &str) {
-    let mode = MODES.iter().find(|m| m.0 == name).map(|m| m.1).unwrap_or_default();
+    let mode = MODES
+        .iter()
+        .find(|m| m.0 == name)
+        .map(|m| m.1)
+        .unwrap_or_default();
     with(|s| s.pay_mode = mode);
     set_mode_ui(ui, mode);
     render_pay(ui, true);
@@ -865,7 +1100,9 @@ fn set_mode(ui: &AppWindow, name: &str) {
                 }
                 None => {
                     pay.set_has_qr(false);
-                    pay.set_hint("The UPI QR code is not available. Set the UPI ID in Settings.".into());
+                    pay.set_hint(
+                        "The UPI QR code is not available. Set the UPI ID in Settings.".into(),
+                    );
                 }
             }
         },
@@ -882,7 +1119,11 @@ pub fn qr_image(text: &str) -> Option<Image> {
     let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(size as u32, size as u32);
     let px = buf.make_mut_slice();
     for p in px.iter_mut() {
-        *p = Rgb8Pixel { r: 255, g: 255, b: 255 };
+        *p = Rgb8Pixel {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
     }
     for y in 0..n {
         for x in 0..n {
@@ -900,7 +1141,9 @@ fn add_tender(ui: &AppWindow) -> Result<(), String> {
     let pay = ui.global::<Pay>();
     pay.set_error("".into());
     let (_, remaining, _) = pay_totals();
-    let amount = parse_money(pay.get_amount().as_str()).filter(|a| *a > 0).ok_or("Enter an amount larger than 0.")?;
+    let amount = parse_money(pay.get_amount().as_str())
+        .filter(|a| *a > 0)
+        .ok_or("Enter an amount larger than 0.")?;
     let (mode, has_customer) = with(|s| (s.pay_mode, s.cart.customer.is_some()));
     let reference = pay.get_reference().trim().to_string();
     if remaining <= 0 {
@@ -915,7 +1158,13 @@ fn add_tender(ui: &AppWindow) -> Result<(), String> {
     if matches!(mode, PaymentMode::Voucher | PaymentMode::CreditNote) && reference.is_empty() {
         return Err("Enter the code.".into());
     }
-    with(|s| s.tenders.push(PaymentInput { mode, amount, reference }));
+    with(|s| {
+        s.tenders.push(PaymentInput {
+            mode,
+            amount,
+            reference,
+        })
+    });
     pay.set_reference("".into());
     render_pay(ui, true);
     Ok(())
@@ -939,7 +1188,14 @@ fn complete(ui: &AppWindow, print: bool) {
         pay.set_error(format!("₹{} is not paid yet.", fmt_money(remaining)).into());
         return;
     }
-    let (ctx, input, tenders, key) = with(|s| (s.ctx.clone(), s.cart.to_input(), s.tenders.clone(), s.idem_key.clone()));
+    let (ctx, input, tenders, key) = with(|s| {
+        (
+            s.ctx.clone(),
+            s.cart.to_input(),
+            s.tenders.clone(),
+            s.idem_key.clone(),
+        )
+    });
     pay.set_busy(true);
     bg(
         move |b| b.complete_sale(&ctx, &input, tenders, &key),
@@ -953,6 +1209,7 @@ fn complete(ui: &AppWindow, print: bool) {
                         s.preview = None;
                         s.tenders.clear();
                         s.idem_key.clear();
+                        s.exchange_credit = None;
                     });
                     close_modal(ui);
                     cart_changed(ui);
@@ -979,11 +1236,22 @@ fn complete(ui: &AppWindow, print: bool) {
 pub fn print_sale(_ui: &AppWindow, sale: Sale) {
     let (prefs, settings, store) = with(|s| (s.prefs.clone(), s.settings.clone(), s.store.clone()));
     let dir = app::data_dir();
+    // The print runs on its own thread. A failure does not change the saved bill.
     app::bg_slow(
-        move || print_wiring::print_sale(&dir, &prefs, &sale, &settings, store.as_ref()),
-        |ui, r| match r {
+        move || {
+            let r = print_wiring::print_sale(&dir, &prefs, &sale, &settings, store.as_ref());
+            (r, sale)
+        },
+        |ui, (r, sale)| match r {
             Ok(msg) => toast(ui, &format!("Receipt: {msg}"), 0),
-            Err(e) => toast(ui, &format!("Print failed: {e}. The bill is saved. Use Bills > Print again."), 2),
+            Err(e) => {
+                let text = format!(
+                    "The bill {} is saved, but the print failed: {e}",
+                    sale.bill_no
+                );
+                with(|s| s.retry_print = Some(sale));
+                app::toast_action(ui, &text, 2, "Retry");
+            }
         },
     );
 }

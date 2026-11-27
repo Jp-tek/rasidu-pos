@@ -45,12 +45,27 @@ pub(crate) fn intra_state() -> ReceiptDoc {
         discount_total: 20 * M,
         taxable_total: 234_064_000,
         taxes: vec![
-            ReceiptTax { rate_bps: 500, taxable: 47_619_000, cgst: 1_190_500, sgst: 1_190_500, ..Default::default() },
-            ReceiptTax { rate_bps: 1800, taxable: 186_441_000, cgst: 16_779_500, sgst: 16_779_500, ..Default::default() },
+            ReceiptTax {
+                rate_bps: 500,
+                taxable: 47_619_000,
+                cgst: 1_190_500,
+                sgst: 1_190_500,
+                ..Default::default()
+            },
+            ReceiptTax {
+                rate_bps: 1800,
+                taxable: 186_441_000,
+                cgst: 16_779_500,
+                sgst: 16_779_500,
+                ..Default::default()
+            },
         ],
         round_off: 0,
         grand_total: 270 * M,
-        payments: vec![ReceiptPayment { mode: "Cash".into(), amount: 500 * M }],
+        payments: vec![ReceiptPayment {
+            mode: "Cash".into(),
+            amount: 500 * M,
+        }],
         change_due: 230 * M,
         savings: 6 * M,
         footer_text: "Thank you! Visit again.".into(),
@@ -80,10 +95,18 @@ fn inter_state() -> ReceiptDoc {
         }],
         subtotal: 7_619_048_000,
         taxable_total: 7_619_048_000,
-        taxes: vec![ReceiptTax { rate_bps: 500, taxable: 7_619_048_000, igst: 380_952_000, ..Default::default() }],
+        taxes: vec![ReceiptTax {
+            rate_bps: 500,
+            taxable: 7_619_048_000,
+            igst: 380_952_000,
+            ..Default::default()
+        }],
         round_off: 0,
         grand_total: 8_000_000_000,
-        payments: vec![ReceiptPayment { mode: "Bank Transfer".into(), amount: 8_000_000_000 }],
+        payments: vec![ReceiptPayment {
+            mode: "Bank Transfer".into(),
+            amount: 8_000_000_000,
+        }],
         ..Default::default()
     }
 }
@@ -112,7 +135,10 @@ fn bill_of_supply() -> ReceiptDoc {
         subtotal: 30 * M,
         round_off: -0,
         grand_total: 30 * M,
-        payments: vec![ReceiptPayment { mode: "UPI".into(), amount: 30 * M }],
+        payments: vec![ReceiptPayment {
+            mode: "UPI".into(),
+            amount: 30 * M,
+        }],
         savings: 1_500_000,
         upi_uri: "upi://pay?pa=gupta@upi&pn=Gupta%20Medicals&am=30.00&cu=INR".into(),
         footer_text: "Composition taxable person, not eligible to collect tax on supplies.".into(),
@@ -122,7 +148,11 @@ fn bill_of_supply() -> ReceiptDoc {
 
 fn assert_width(text: &str, width: PaperWidth) {
     for line in text.lines() {
-        assert!(line.chars().count() <= width.chars(), "line too long ({}): {line:?}", line.len());
+        assert!(
+            line.chars().count() <= width.chars(),
+            "line too long ({}): {line:?}",
+            line.len()
+        );
         assert!(line.is_ascii(), "non-ASCII line: {line:?}");
     }
 }
@@ -132,13 +162,20 @@ struct Lcg(u64);
 
 impl Lcg {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0 >> 33
     }
     fn text(&mut self, max: u64) -> String {
-        let alphabet: Vec<char> = "abcdefghij KLMNOP 0123456789 ₹–é दवा\t\n\"<>^~_".chars().collect();
+        let alphabet: Vec<char> = "abcdefghij KLMNOP 0123456789 ₹–é दवा\t\n\"<>^~_"
+            .chars()
+            .collect();
         let len = self.next() % max;
-        (0..len).map(|_| alphabet[(self.next() as usize) % alphabet.len()]).collect()
+        (0..len)
+            .map(|_| alphabet[(self.next() as usize) % alphabet.len()])
+            .collect()
     }
     fn amount(&mut self) -> i64 {
         (self.next() as i64) * 1_000_003 % 99_999_999_999_999 - 1_000_000_000
@@ -188,7 +225,11 @@ fn random_inputs_never_exceed_width() {
                 unit_price: rng.amount(),
                 discount: rng.amount(),
                 tax_rate_bps: (rng.next() % 4000) as u32,
-                line_total: if round % 7 == 0 { i64::MIN } else { rng.amount() },
+                line_total: if round % 7 == 0 {
+                    i64::MIN
+                } else {
+                    rng.amount()
+                },
             });
             doc.taxes.push(ReceiptTax {
                 rate_bps: (rng.next() % 4000) as u32,
@@ -198,7 +239,14 @@ fn random_inputs_never_exceed_width() {
                 igst: rng.amount(),
                 cess: rng.amount(),
             });
-            doc.payments.push(ReceiptPayment { mode: rng.text(60), amount: if round % 5 == 0 { i64::MAX } else { rng.amount() } });
+            doc.payments.push(ReceiptPayment {
+                mode: rng.text(60),
+                amount: if round % 5 == 0 {
+                    i64::MAX
+                } else {
+                    rng.amount()
+                },
+            });
         }
         for width in [PaperWidth::Mm58, PaperWidth::Mm80] {
             assert_width(&render_receipt_text(&doc, width), width);
@@ -211,7 +259,11 @@ fn random_inputs_never_exceed_width() {
             register_name: rng.text(60),
             cashier: rng.text(60),
             opened_at: rng.text(60),
-            sales_by_mode: vec![ZModeRow { mode: rng.text(70), count: 12, amount: rng.amount() }],
+            sales_by_mode: vec![ZModeRow {
+                mode: rng.text(70),
+                count: 12,
+                amount: rng.amount(),
+            }],
             variance: rng.amount(),
             footer_text: rng.text(100),
             ..Default::default()
@@ -237,7 +289,15 @@ fn escpos_lines_fit_paper() {
 fn totals_are_right_aligned() {
     for width in [PaperWidth::Mm58, PaperWidth::Mm80] {
         let text = render_receipt_text(&intra_state(), width);
-        for label in ["Subtotal", "Discount", "Taxable Value", "Total Tax", "TOTAL", "Cash", "Change"] {
+        for label in [
+            "Subtotal",
+            "Discount",
+            "Taxable Value",
+            "Total Tax",
+            "TOTAL",
+            "Cash",
+            "Change",
+        ] {
             let line = text
                 .lines()
                 .find(|l| l.starts_with(&format!("{label} ")))
@@ -258,7 +318,19 @@ fn escpos_framing_and_qr() {
     let pos = bytes.windows(uri.len()).position(|w| w == uri).unwrap_or(0);
     assert!(pos > 8);
     let n = uri.len() + 3;
-    assert_eq!(&bytes[pos - 8..pos], &[0x1D, 0x28, 0x6B, (n & 0xFF) as u8, (n >> 8) as u8, 0x31, 0x50, 0x30]);
+    assert_eq!(
+        &bytes[pos - 8..pos],
+        &[
+            0x1D,
+            0x28,
+            0x6B,
+            (n & 0xFF) as u8,
+            (n >> 8) as u8,
+            0x31,
+            0x50,
+            0x30
+        ]
+    );
     // Double-size header is present for the store name.
     assert!(bytes.windows(3).any(|w| w == [0x1D, 0x21, 0x11]));
     // No QR command when no UPI URI is set.
@@ -307,8 +379,16 @@ fn zreport_framing() {
         counted_cash: 16_250 * M,
         variance: -50 * M,
         sales_by_mode: vec![
-            ZModeRow { mode: "Cash".into(), count: 30, amount: 15_000 * M },
-            ZModeRow { mode: "UPI".into(), count: 12, amount: 9_850_500_000 },
+            ZModeRow {
+                mode: "Cash".into(),
+                count: 30,
+                amount: 15_000 * M,
+            },
+            ZModeRow {
+                mode: "UPI".into(),
+                count: 12,
+                amount: 9_850_500_000,
+            },
         ],
         total_sales: 24_850_500_000,
         ..Default::default()
@@ -333,32 +413,49 @@ fn serde_roundtrip_with_defaults() {
 }
 
 fn golden(name: &str, actual: &str) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(name);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(name);
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
         let _ = std::fs::write(&path, actual);
         return;
     }
     let expected = std::fs::read_to_string(&path).unwrap_or_default();
-    assert_eq!(actual, expected, "golden file {name} differs; run with UPDATE_GOLDEN=1 to review");
+    assert_eq!(
+        actual, expected,
+        "golden file {name} differs; run with UPDATE_GOLDEN=1 to review"
+    );
 }
 
 #[test]
 fn golden_intra_state_80() {
-    golden("intra_state_80.txt", &render_receipt_text(&intra_state(), PaperWidth::Mm80));
+    golden(
+        "intra_state_80.txt",
+        &render_receipt_text(&intra_state(), PaperWidth::Mm80),
+    );
 }
 
 #[test]
 fn golden_intra_state_58() {
-    golden("intra_state_58.txt", &render_receipt_text(&intra_state(), PaperWidth::Mm58));
+    golden(
+        "intra_state_58.txt",
+        &render_receipt_text(&intra_state(), PaperWidth::Mm58),
+    );
 }
 
 #[test]
 fn golden_inter_state_80() {
-    golden("inter_state_80.txt", &render_receipt_text(&inter_state(), PaperWidth::Mm80));
+    golden(
+        "inter_state_80.txt",
+        &render_receipt_text(&inter_state(), PaperWidth::Mm80),
+    );
 }
 
 #[test]
 fn golden_bill_of_supply_58() {
-    golden("bill_of_supply_58.txt", &render_receipt_text(&bill_of_supply(), PaperWidth::Mm58));
+    golden(
+        "bill_of_supply_58.txt",
+        &render_receipt_text(&bill_of_supply(), PaperWidth::Mm58),
+    );
 }

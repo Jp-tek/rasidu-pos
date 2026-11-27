@@ -24,14 +24,24 @@ pub fn validate(schedule: &SyncSchedule) -> Result<(), String> {
         SyncSchedule::EveryMinutes(n) if *n < MIN_MINUTES => {
             Err(format!("The minimum interval is {MIN_MINUTES} minutes."))
         }
-        SyncSchedule::EveryMinutes(n) if *n > 60 * 24 * 7 => Err("The maximum interval is 7 days.".into()),
+        SyncSchedule::EveryMinutes(n) if *n > 60 * 24 * 7 => {
+            Err("The maximum interval is 7 days.".into())
+        }
         SyncSchedule::EveryMinutes(_) => Ok(()),
         SyncSchedule::EveryHours(0) => Err("The interval must be 1 hour or more.".into()),
-        SyncSchedule::EveryHours(n) if *n > 24 * 7 => Err("The maximum interval is 168 hours.".into()),
+        SyncSchedule::EveryHours(n) if *n > 24 * 7 => {
+            Err("The maximum interval is 168 hours.".into())
+        }
         SyncSchedule::EveryHours(_) => Ok(()),
-        SyncSchedule::Daily(t) => parse_hhmm(t).map(|_| ()).ok_or_else(|| format!("Time \"{t}\" is not HH:MM.")),
-        SyncSchedule::Weekly(d, _) if *d > 6 => Err("The weekday must be 0 (Monday) to 6 (Sunday).".into()),
-        SyncSchedule::Weekly(_, t) => parse_hhmm(t).map(|_| ()).ok_or_else(|| format!("Time \"{t}\" is not HH:MM.")),
+        SyncSchedule::Daily(t) => parse_hhmm(t)
+            .map(|_| ())
+            .ok_or_else(|| format!("Time \"{t}\" is not HH:MM.")),
+        SyncSchedule::Weekly(d, _) if *d > 6 => {
+            Err("The weekday must be 0 (Monday) to 6 (Sunday).".into())
+        }
+        SyncSchedule::Weekly(_, t) => parse_hhmm(t)
+            .map(|_| ())
+            .ok_or_else(|| format!("Time \"{t}\" is not HH:MM.")),
     }
 }
 
@@ -54,7 +64,12 @@ fn local_instant<Tz: TimeZone>(tz: &Tz, date: NaiveDate, time: NaiveTime) -> Opt
 
 /// Returns the latest scheduled slot at or before `now` for a daily or weekly
 /// schedule. `weekday` is `None` for daily.
-fn latest_slot<Tz: TimeZone>(tz: &Tz, weekday: Option<u8>, time: NaiveTime, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+fn latest_slot<Tz: TimeZone>(
+    tz: &Tz,
+    weekday: Option<u8>,
+    time: NaiveTime,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
     let today = now.with_timezone(tz).date_naive();
     for back in 0..=8 {
         let date = today - Duration::days(back);
@@ -77,7 +92,12 @@ fn latest_slot<Tz: TimeZone>(tz: &Tz, weekday: Option<u8>, time: NaiveTime, now:
 /// - `last_run` is the start time of the last run (OK or failed).
 /// - A slot that the PC missed (the PC was off) runs one time on the next check.
 /// - A clock that moves back before `last_run` makes an interval schedule due.
-pub fn is_due<Tz: TimeZone>(schedule: &SyncSchedule, last_run: Option<DateTime<Utc>>, now: DateTime<Utc>, tz: &Tz) -> bool {
+pub fn is_due<Tz: TimeZone>(
+    schedule: &SyncSchedule,
+    last_run: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> bool {
     let interval = |minutes: i64| match last_run {
         None => true,
         Some(last) if last > now => true,
@@ -88,7 +108,9 @@ pub fn is_due<Tz: TimeZone>(schedule: &SyncSchedule, last_run: Option<DateTime<U
         SyncSchedule::EveryMinutes(n) => interval(i64::from((*n).max(MIN_MINUTES))),
         SyncSchedule::EveryHours(n) => interval(i64::from((*n).max(1)) * 60),
         SyncSchedule::Daily(t) | SyncSchedule::Weekly(_, t) => {
-            let Some(time) = parse_hhmm(t) else { return false };
+            let Some(time) = parse_hhmm(t) else {
+                return false;
+            };
             let weekday = match schedule {
                 SyncSchedule::Weekly(d, _) => Some(*d),
                 _ => None,
@@ -117,7 +139,9 @@ pub fn should_run<Tz: TimeZone>(
     if last_failed {
         return match last_run {
             None => true,
-            Some(last) => last > now || now - last >= Duration::minutes(RETRY_AFTER_FAILURE_MINUTES),
+            Some(last) => {
+                last > now || now - last >= Duration::minutes(RETRY_AFTER_FAILURE_MINUTES)
+            }
         };
     }
     is_due(schedule, last_run, now, tz)
@@ -131,10 +155,13 @@ mod tests {
     use chrono_tz::Asia::Kolkata;
 
     fn utc(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).map(|d| d.with_timezone(&Utc)).unwrap_or_default()
+        DateTime::parse_from_rfc3339(s)
+            .map(|d| d.with_timezone(&Utc))
+            .unwrap_or_default()
     }
     fn ist() -> FixedOffset {
-        FixedOffset::east_opt(5 * 3600 + 1800).unwrap_or(FixedOffset::east_opt(0).unwrap_or_else(|| unreachable!()))
+        FixedOffset::east_opt(5 * 3600 + 1800)
+            .unwrap_or(FixedOffset::east_opt(0).unwrap_or_else(|| unreachable!()))
     }
 
     #[test]
@@ -155,8 +182,19 @@ mod tests {
 
     #[test]
     fn manual_is_never_due() {
-        assert!(!is_due(&SyncSchedule::Manual, None, utc("2026-01-01T00:00:00Z"), &Utc));
-        assert!(!should_run(&SyncSchedule::Manual, None, true, utc("2026-01-01T00:00:00Z"), &Utc));
+        assert!(!is_due(
+            &SyncSchedule::Manual,
+            None,
+            utc("2026-01-01T00:00:00Z"),
+            &Utc
+        ));
+        assert!(!should_run(
+            &SyncSchedule::Manual,
+            None,
+            true,
+            utc("2026-01-01T00:00:00Z"),
+            &Utc
+        ));
     }
 
     #[test]
@@ -168,7 +206,12 @@ mod tests {
         assert!(is_due(&s, Some(last), utc("2026-01-01T10:05:00Z"), &Utc));
         assert!(is_due(&s, Some(last), utc("2026-01-03T10:05:00Z"), &Utc));
         // A value below the minimum acts as 5 minutes.
-        assert!(!is_due(&SyncSchedule::EveryMinutes(1), Some(last), utc("2026-01-01T10:02:00Z"), &Utc));
+        assert!(!is_due(
+            &SyncSchedule::EveryMinutes(1),
+            Some(last),
+            utc("2026-01-01T10:02:00Z"),
+            &Utc
+        ));
     }
 
     #[test]
@@ -182,8 +225,18 @@ mod tests {
     #[test]
     fn clock_moved_back_is_due() {
         let last = utc("2026-01-01T10:00:00Z");
-        assert!(is_due(&SyncSchedule::EveryMinutes(5), Some(last), utc("2026-01-01T09:00:00Z"), &Utc));
-        assert!(is_due(&SyncSchedule::Daily("09:00".into()), Some(last), utc("2026-01-01T09:30:00Z"), &Utc));
+        assert!(is_due(
+            &SyncSchedule::EveryMinutes(5),
+            Some(last),
+            utc("2026-01-01T09:00:00Z"),
+            &Utc
+        ));
+        assert!(is_due(
+            &SyncSchedule::Daily("09:00".into()),
+            Some(last),
+            utc("2026-01-01T09:30:00Z"),
+            &Utc
+        ));
     }
 
     #[test]
@@ -194,12 +247,22 @@ mod tests {
         let last = utc("2026-03-10T15:31:00Z");
         assert!(!is_due(&s, Some(last), utc("2026-03-11T15:29:59Z"), &tz));
         assert!(is_due(&s, Some(last), utc("2026-03-11T15:30:00Z"), &tz));
-        assert!(is_due(&s, Some(last), utc("2026-03-11T15:30:00Z"), &Kolkata));
+        assert!(is_due(
+            &s,
+            Some(last),
+            utc("2026-03-11T15:30:00Z"),
+            &Kolkata
+        ));
     }
 
     #[test]
     fn daily_first_run_without_history_is_due() {
-        assert!(is_due(&SyncSchedule::Daily("21:00".into()), None, utc("2026-03-11T01:00:00Z"), &ist()));
+        assert!(is_due(
+            &SyncSchedule::Daily("21:00".into()),
+            None,
+            utc("2026-03-11T01:00:00Z"),
+            &ist()
+        ));
     }
 
     #[test]
@@ -236,10 +299,25 @@ mod tests {
         // New York: 2026-03-08 02:00 local does not exist (clocks go to 03:00).
         let s = SyncSchedule::Daily("02:30".into());
         let last = utc("2026-03-07T07:30:00Z"); // 02:30 EST on 03-07.
-        // 03:00 EDT = 07:00 UTC on 03-08.
-        assert!(!is_due(&s, Some(last), utc("2026-03-08T06:59:00Z"), &New_York));
-        assert!(is_due(&s, Some(last), utc("2026-03-08T07:00:00Z"), &New_York));
-        assert!(!is_due(&s, Some(utc("2026-03-08T07:00:10Z")), utc("2026-03-08T09:00:00Z"), &New_York));
+                                                // 03:00 EDT = 07:00 UTC on 03-08.
+        assert!(!is_due(
+            &s,
+            Some(last),
+            utc("2026-03-08T06:59:00Z"),
+            &New_York
+        ));
+        assert!(is_due(
+            &s,
+            Some(last),
+            utc("2026-03-08T07:00:00Z"),
+            &New_York
+        ));
+        assert!(!is_due(
+            &s,
+            Some(utc("2026-03-08T07:00:10Z")),
+            utc("2026-03-08T09:00:00Z"),
+            &New_York
+        ));
     }
 
     #[test]
@@ -247,19 +325,52 @@ mod tests {
         // New York: 2026-11-01 01:30 local occurs two times. Use the first (05:30 UTC).
         let s = SyncSchedule::Daily("01:30".into());
         let last = utc("2026-10-31T05:30:00Z");
-        assert!(is_due(&s, Some(last), utc("2026-11-01T05:30:00Z"), &New_York));
+        assert!(is_due(
+            &s,
+            Some(last),
+            utc("2026-11-01T05:30:00Z"),
+            &New_York
+        ));
         let ran = utc("2026-11-01T05:30:20Z");
         // The second 01:30 (06:30 UTC) does not start a new run.
-        assert!(!is_due(&s, Some(ran), utc("2026-11-01T06:31:00Z"), &New_York));
-        assert!(is_due(&s, Some(ran), utc("2026-11-02T06:30:00Z"), &New_York));
+        assert!(!is_due(
+            &s,
+            Some(ran),
+            utc("2026-11-01T06:31:00Z"),
+            &New_York
+        ));
+        assert!(is_due(
+            &s,
+            Some(ran),
+            utc("2026-11-02T06:30:00Z"),
+            &New_York
+        ));
     }
 
     #[test]
     fn failure_retry_waits() {
         let s = SyncSchedule::Daily("09:00".into());
         let last = utc("2026-03-04T09:00:00Z");
-        assert!(!should_run(&s, Some(last), true, utc("2026-03-04T09:04:59Z"), &Utc));
-        assert!(should_run(&s, Some(last), true, utc("2026-03-04T09:05:00Z"), &Utc));
-        assert!(!should_run(&s, Some(last), false, utc("2026-03-04T09:05:00Z"), &Utc));
+        assert!(!should_run(
+            &s,
+            Some(last),
+            true,
+            utc("2026-03-04T09:04:59Z"),
+            &Utc
+        ));
+        assert!(should_run(
+            &s,
+            Some(last),
+            true,
+            utc("2026-03-04T09:05:00Z"),
+            &Utc
+        ));
+        assert!(!should_run(
+            &s,
+            Some(last),
+            false,
+            utc("2026-03-04T09:05:00Z"),
+            &Utc
+        ));
     }
 }

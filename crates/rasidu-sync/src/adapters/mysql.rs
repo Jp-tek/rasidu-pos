@@ -12,7 +12,9 @@ pub struct MyAdapter {
 
 fn err(e: mysql::Error) -> RemoteError {
     match e {
-        mysql::Error::IoError(_) | mysql::Error::DriverError(_) => RemoteError::Transient(e.to_string()),
+        mysql::Error::IoError(_) | mysql::Error::DriverError(_) => {
+            RemoteError::Transient(e.to_string())
+        }
         mysql::Error::MySqlError(_) => RemoteError::Permanent(e.to_string()),
         other => RemoteError::classify(other.to_string()),
     }
@@ -20,13 +22,19 @@ fn err(e: mysql::Error) -> RemoteError {
 
 impl MyAdapter {
     pub fn connect(url: &str, device_id: &str) -> RemoteResult<MyAdapter> {
-        let opts = mysql::Opts::from_url(url).map_err(|e| RemoteError::Permanent(format!("URL: {e}")))?;
+        let opts =
+            mysql::Opts::from_url(url).map_err(|e| RemoteError::Permanent(format!("URL: {e}")))?;
         let conn = mysql::Conn::new(opts).map_err(|e| RemoteError::Transient(e.to_string()))?;
-        Ok(MyAdapter { conn: Mutex::new(conn), device_id: device_id.to_string() })
+        Ok(MyAdapter {
+            conn: Mutex::new(conn),
+            device_id: device_id.to_string(),
+        })
     }
 
     fn conn(&self) -> RemoteResult<std::sync::MutexGuard<'_, mysql::Conn>> {
-        self.conn.lock().map_err(|_| RemoteError::Permanent("lock poisoned".into()))
+        self.conn
+            .lock()
+            .map_err(|_| RemoteError::Permanent("lock poisoned".into()))
     }
 }
 
@@ -53,13 +61,18 @@ impl RemoteAdapter for MyAdapter {
 
     fn apply_batch(&self, changes: &[Change]) -> RemoteResult<()> {
         let mut conn = self.conn()?;
-        let mut tx = conn.start_transaction(mysql::TxOpts::default()).map_err(err)?;
+        let mut tx = conn
+            .start_transaction(mysql::TxOpts::default())
+            .map_err(err)?;
         for c in changes {
             let t = table(&c.entity)?;
             // MySQL evaluates the SET list from left to right. `source_seq` is last,
             // so each IF() compares with the old value.
             let (deleted, data_set) = match c.op {
-                Op::Upsert => (0, "data = IF(source_seq <= VALUES(source_seq), VALUES(data), data),"),
+                Op::Upsert => (
+                    0,
+                    "data = IF(source_seq <= VALUES(source_seq), VALUES(data), data),",
+                ),
                 Op::Delete => (1, ""),
             };
             let sql = format!(
@@ -69,7 +82,16 @@ impl RemoteAdapter for MyAdapter {
                  is_deleted = IF(source_seq <= VALUES(source_seq), VALUES(is_deleted), is_deleted), \
                  source_seq = GREATEST(source_seq, VALUES(source_seq))"
             );
-            tx.exec_drop(sql, (c.row_id.as_str(), c.payload.to_string(), c.at.as_str(), c.seq)).map_err(err)?;
+            tx.exec_drop(
+                sql,
+                (
+                    c.row_id.as_str(),
+                    c.payload.to_string(),
+                    c.at.as_str(),
+                    c.seq,
+                ),
+            )
+            .map_err(err)?;
         }
         tx.exec_drop(
             format!(

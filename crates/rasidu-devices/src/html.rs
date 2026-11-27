@@ -57,7 +57,11 @@ pub fn render_invoice_html_page(doc: &ReceiptDoc, page: PageSize) -> String {
         PageSize::A4 => ("A4", "11pt"),
         PageSize::A5 => ("A5", "9pt"),
     };
-    let title = if doc.title.trim().is_empty() { "INVOICE" } else { doc.title.trim() };
+    let title = if doc.title.trim().is_empty() {
+        "INVOICE"
+    } else {
+        doc.title.trim()
+    };
     let mut h = String::with_capacity(8192);
     let _ = write!(
         h,
@@ -96,18 +100,34 @@ th {{ background: #eee; text-align: left; }}\n\
         let _ = writeln!(h, "<div>Phone: {}</div>", escape_html(&doc.store_phone));
     }
     if !doc.store_gstin.trim().is_empty() {
-        let _ = writeln!(h, "<div><b>GSTIN: {}</b></div>", escape_html(&doc.store_gstin));
+        let _ = writeln!(
+            h,
+            "<div><b>GSTIN: {}</b></div>",
+            escape_html(&doc.store_gstin)
+        );
     }
     for dl in doc.drug_licence_nos.iter().filter(|d| !d.trim().is_empty()) {
         let _ = writeln!(h, "<div>DL No: {}</div>", escape_html(dl));
     }
     if !doc.header_text.trim().is_empty() {
-        let _ = writeln!(h, "<div class=\"muted\">{}</div>", esc_lines(&doc.header_text));
+        let _ = writeln!(
+            h,
+            "<div class=\"muted\">{}</div>",
+            esc_lines(&doc.header_text)
+        );
     }
     h.push_str("</div>\n<div style=\"text-align:right\">\n");
-    let _ = writeln!(h, "<div>Invoice No: <b>{}</b></div>", escape_html(&doc.bill_no));
+    let _ = writeln!(
+        h,
+        "<div>Invoice No: <b>{}</b></div>",
+        escape_html(&doc.bill_no)
+    );
     if !doc.original_bill_no.trim().is_empty() {
-        let _ = writeln!(h, "<div>Against Invoice: {}</div>", escape_html(&doc.original_bill_no));
+        let _ = writeln!(
+            h,
+            "<div>Against Invoice: {}</div>",
+            escape_html(&doc.original_bill_no)
+        );
     }
     let _ = writeln!(h, "<div>Date: {}</div>", escape_html(&doc.date_time));
     if !doc.cashier.trim().is_empty() {
@@ -146,13 +166,25 @@ th {{ background: #eee; text-align: left; }}\n\
     );
     for (i, line) in doc.lines.iter().enumerate() {
         let batch_exp = match (line.batch.trim().is_empty(), line.expiry.trim().is_empty()) {
-            (false, false) => format!("{} / {}", escape_html(&line.batch), escape_html(&line.expiry)),
+            (false, false) => format!(
+                "{} / {}",
+                escape_html(&line.batch),
+                escape_html(&line.expiry)
+            ),
             (false, true) => escape_html(&line.batch),
             (true, false) => escape_html(&line.expiry),
             (true, true) => String::new(),
         };
-        let mrp = if line.mrp > 0 { format_money(line.mrp) } else { String::new() };
-        let disc = if line.discount != 0 { format_money(line.discount) } else { String::new() };
+        let mrp = if line.mrp > 0 {
+            format_money(line.mrp)
+        } else {
+            String::new()
+        };
+        let disc = if line.discount != 0 {
+            format_money(line.discount)
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             h,
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{} {}</td>\
@@ -218,7 +250,10 @@ th {{ background: #eee; text-align: left; }}\n\
     }
     if !doc.taxes.is_empty() {
         row("Taxable Value", money(doc.taxable_total), "");
-        let tax: i64 = doc.taxes.iter().fold(0i64, |a, t| a.saturating_add(t.total()));
+        let tax: i64 = doc
+            .taxes
+            .iter()
+            .fold(0i64, |a, t| a.saturating_add(t.total()));
         row("Total Tax", money(tax), "");
     }
     if doc.round_off != 0 {
@@ -241,7 +276,11 @@ th {{ background: #eee; text-align: left; }}\n\
         escape_html(&doc.store_name)
     );
     if !doc.footer_text.trim().is_empty() {
-        let _ = writeln!(h, "<div class=\"foot\">{}</div>", esc_lines(&doc.footer_text));
+        let _ = writeln!(
+            h,
+            "<div class=\"foot\">{}</div>",
+            esc_lines(&doc.footer_text)
+        );
     }
     h.push_str(
         "<p class=\"noprint\" style=\"text-align:center\">\

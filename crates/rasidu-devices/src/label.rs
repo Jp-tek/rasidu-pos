@@ -40,8 +40,16 @@ struct Geometry {
 }
 
 fn geometry(doc: &LabelDoc) -> Geometry {
-    let width_mm = if doc.width_mm == 0 { 50 } else { doc.width_mm.clamp(10, 200) };
-    let height_mm = if doc.height_mm == 0 { 25 } else { doc.height_mm.clamp(10, 300) };
+    let width_mm = if doc.width_mm == 0 {
+        50
+    } else {
+        doc.width_mm.clamp(10, 200)
+    };
+    let height_mm = if doc.height_mm == 0 {
+        25
+    } else {
+        doc.height_mm.clamp(10, 300)
+    };
     Geometry {
         w: width_mm * DOTS_PER_MM,
         h: height_mm * DOTS_PER_MM,
@@ -145,13 +153,22 @@ pub fn render_label_tspl(doc: &LabelDoc) -> Vec<u8> {
     }
     if doc.price > 0 {
         let text = format!("Rs.{}", format_money(doc.price));
-        let _ = write!(s, "TEXT {MARGIN},{price_y},\"3\",0,1,1,{}\r\n", tspl_quote(&text));
+        let _ = write!(
+            s,
+            "TEXT {MARGIN},{price_y},\"3\",0,1,1,{}\r\n",
+            tspl_quote(&text)
+        );
     }
     if doc.mrp > 0 {
         let text = format!("MRP Rs.{}", format_money(doc.mrp));
         let len = u32::try_from(text.len()).unwrap_or(0);
         let x = g.w.saturating_sub(MARGIN + len * 12).max(MARGIN);
-        let _ = write!(s, "TEXT {x},{},\"2\",0,1,1,{}\r\n", price_y + 4, tspl_quote(&text));
+        let _ = write!(
+            s,
+            "TEXT {x},{},\"2\",0,1,1,{}\r\n",
+            price_y + 4,
+            tspl_quote(&text)
+        );
     }
     let _ = write!(s, "PRINT {},1\r\n", g.copies);
     s.into_bytes()
@@ -206,7 +223,11 @@ pub fn render_label_zpl(doc: &LabelDoc) -> Vec<u8> {
     }
     if doc.price > 0 {
         let text = format!("Rs.{}", format_money(doc.price));
-        let _ = writeln!(s, "^FO{MARGIN},{price_y}^A0N,28,26^FH_^FD{}^FS", zpl_field(&text));
+        let _ = writeln!(
+            s,
+            "^FO{MARGIN},{price_y}^A0N,28,26^FH_^FD{}^FS",
+            zpl_field(&text)
+        );
     }
     if doc.mrp > 0 {
         let text = format!("MRP Rs.{}", format_money(doc.mrp));
@@ -256,7 +277,10 @@ mod tests {
         assert!(out.starts_with("^XA\n"));
         assert!(out.ends_with("^PQ3\n^XZ\n"));
         assert!(out.contains("_5ESpecial_7E"), "{out}");
-        assert!(out.contains("blend_5F1") || out.contains("blend_5F"), "{out}");
+        assert!(
+            out.contains("blend_5F1") || out.contains("blend_5F"),
+            "{out}"
+        );
         // Field data has no raw caret or tilde.
         for line in out.lines() {
             if let Some(pos) = line.find("^FD") {

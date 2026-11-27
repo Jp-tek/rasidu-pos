@@ -8,20 +8,33 @@ use rusqlite::{params, Connection};
 
 fn hasher() -> ApiResult<Argon2<'static>> {
     // Debug builds use a low cost so the tests are fast. The hash text holds its parameters.
-    let p = if cfg!(debug_assertions) { Params::new(64, 1, 1, None) } else { Params::new(19_456, 2, 1, None) };
-    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, p.map_err(internal)?))
+    let p = if cfg!(debug_assertions) {
+        Params::new(64, 1, 1, None)
+    } else {
+        Params::new(19_456, 2, 1, None)
+    };
+    Ok(Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        p.map_err(internal)?,
+    ))
 }
 
 /// Makes an argon2 hash of a password or PIN.
 pub(crate) fn hash_secret(secret: &str) -> ApiResult<String> {
     let salt = SaltString::encode_b64(uuid::Uuid::new_v4().as_bytes()).map_err(internal)?;
-    Ok(hasher()?.hash_password(secret.as_bytes(), &salt).map_err(internal)?.to_string())
+    Ok(hasher()?
+        .hash_password(secret.as_bytes(), &salt)
+        .map_err(internal)?
+        .to_string())
 }
 
 /// Checks a secret against a stored hash. An empty or bad hash gives false.
 pub(crate) fn verify_secret(hash: &str, secret: &str) -> bool {
     match PasswordHash::new(hash) {
-        Ok(parsed) => Argon2::default().verify_password(secret.as_bytes(), &parsed).is_ok(),
+        Ok(parsed) => Argon2::default()
+            .verify_password(secret.as_bytes(), &parsed)
+            .is_ok(),
         Err(_) => false,
     }
 }
@@ -43,22 +56,40 @@ fn load_user(conn: &Connection, id: &str) -> ApiResult<User> {
         },
     ))?;
     let mut user = row.ok_or_else(|| ApiError::NotFound(format!("user {id}")))?;
-    user.store_ids = query_all(conn, "SELECT store_id FROM user_store WHERE user_id=?1 ORDER BY created_at", [id], |r| r.get(0))?;
+    user.store_ids = query_all(
+        conn,
+        "SELECT store_id FROM user_store WHERE user_id=?1 ORDER BY created_at",
+        [id],
+        |r| r.get(0),
+    )?;
     Ok(user)
 }
 
 fn session(user: User) -> Session {
-    let permissions = perm::permissions(user.role).iter().map(|p| p.to_string()).collect();
+    let permissions = perm::permissions(user.role)
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
     Session { user, permissions }
 }
 
 pub(crate) fn is_onboarded(db: &Db) -> ApiResult<bool> {
-    db.with_conn(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM org_setting WHERE id='org')", [], |r| r.get(0)).map_err(internal))
+    db.with_conn(|c| {
+        c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM org_setting WHERE id='org')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(internal)
+    })
 }
 
 fn profile_flags(profile: BusinessProfile) -> FeatureFlags {
     match profile {
-        BusinessProfile::General => FeatureFlags { mrp_enforced: true, ..FeatureFlags::default() },
+        BusinessProfile::General => FeatureFlags {
+            mrp_enforced: true,
+            ..FeatureFlags::default()
+        },
         BusinessProfile::Grocery => FeatureFlags {
             expiry_tracking: true,
             weighed_items: true,
@@ -83,16 +114,26 @@ fn valid_pin(pin: &str) -> bool {
 
 pub(crate) fn onboard(db: &Db, input: OnboardingInput) -> ApiResult<Session> {
     if input.org_name.trim().is_empty() || input.store.name.trim().is_empty() {
-        return Err(ApiError::Validation("Enter the business name and the store name.".into()));
+        return Err(ApiError::Validation(
+            "Enter the business name and the store name.".into(),
+        ));
     }
     if input.owner_username.trim().is_empty() || input.owner_password.len() < 4 {
-        return Err(ApiError::Validation("Enter a user name and a password of 4 characters or more.".into()));
+        return Err(ApiError::Validation(
+            "Enter a user name and a password of 4 characters or more.".into(),
+        ));
     }
     if !input.owner_pin.is_empty() && !valid_pin(&input.owner_pin) {
-        return Err(ApiError::Validation("The PIN must have 4 to 6 digits.".into()));
+        return Err(ApiError::Validation(
+            "The PIN must have 4 to 6 digits.".into(),
+        ));
     }
     let password_hash = hash_secret(&input.owner_password)?;
-    let pin_hash = if input.owner_pin.is_empty() { String::new() } else { hash_secret(&input.owner_pin)? };
+    let pin_hash = if input.owner_pin.is_empty() {
+        String::new()
+    } else {
+        hash_secret(&input.owner_pin)?
+    };
     db.with_tx(|tx| {
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM org_setting WHERE id='org')", [], |r| r.get(0)).map_err(internal)?;
         if exists {
@@ -167,19 +208,118 @@ pub(crate) fn onboard(db: &Db, input: OnboardingInput) -> ApiResult<Session> {
 }
 
 /// Demo row: name, price in rupees, GST bps, unit, is weighed, schedule, barcode, generic name.
-type DemoRow = (&'static str, i64, u32, &'static str, bool, &'static str, &'static str, &'static str);
+type DemoRow = (
+    &'static str,
+    i64,
+    u32,
+    &'static str,
+    bool,
+    &'static str,
+    &'static str,
+    &'static str,
+);
 
 const DEMO_GENERAL: &[DemoRow] = &[
-    ("Ball Pen Blue", 10, 1800, "pcs", false, "", "8901000000011", ""),
-    ("Notebook 200 Pages", 60, 1800, "pcs", false, "", "8901000000028", ""),
-    ("Bath Soap 100 g", 35, 1800, "pcs", false, "", "8901000000035", ""),
-    ("Toothpaste 150 g", 95, 1800, "pcs", false, "", "8901000000042", ""),
-    ("Shampoo 180 ml", 180, 1800, "pcs", false, "", "8901000000059", ""),
-    ("Hand Wash 200 ml", 99, 1800, "pcs", false, "", "8901000000066", ""),
-    ("Battery AA Pack of 4", 120, 1800, "pack", false, "", "8901000000073", ""),
-    ("LED Bulb 9 W", 110, 1800, "pcs", false, "", "8901000000080", ""),
-    ("Detergent Powder 1 kg", 140, 1800, "pcs", false, "", "8901000000097", ""),
-    ("Dish Wash Bar", 20, 1800, "pcs", false, "", "8901000000103", ""),
+    (
+        "Ball Pen Blue",
+        10,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000011",
+        "",
+    ),
+    (
+        "Notebook 200 Pages",
+        60,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000028",
+        "",
+    ),
+    (
+        "Bath Soap 100 g",
+        35,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000035",
+        "",
+    ),
+    (
+        "Toothpaste 150 g",
+        95,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000042",
+        "",
+    ),
+    (
+        "Shampoo 180 ml",
+        180,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000059",
+        "",
+    ),
+    (
+        "Hand Wash 200 ml",
+        99,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000066",
+        "",
+    ),
+    (
+        "Battery AA Pack of 4",
+        120,
+        1800,
+        "pack",
+        false,
+        "",
+        "8901000000073",
+        "",
+    ),
+    (
+        "LED Bulb 9 W",
+        110,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000080",
+        "",
+    ),
+    (
+        "Detergent Powder 1 kg",
+        140,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000097",
+        "",
+    ),
+    (
+        "Dish Wash Bar",
+        20,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8901000000103",
+        "",
+    ),
 ];
 const DEMO_GROCERY: &[DemoRow] = &[
     ("Sona Masoori Rice", 62, 0, "kg", true, "", "", ""),
@@ -188,48 +328,313 @@ const DEMO_GROCERY: &[DemoRow] = &[
     ("Onion", 40, 0, "kg", true, "", "", ""),
     ("Potato", 32, 0, "kg", true, "", "", ""),
     ("Tomato", 30, 0, "kg", true, "", "", ""),
-    ("Sunflower Oil 1 l", 155, 500, "pcs", false, "", "8902000000010", ""),
-    ("Wheat Atta 5 kg", 260, 0, "pcs", false, "", "8902000000027", ""),
+    (
+        "Sunflower Oil 1 l",
+        155,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000010",
+        "",
+    ),
+    (
+        "Wheat Atta 5 kg",
+        260,
+        0,
+        "pcs",
+        false,
+        "",
+        "8902000000027",
+        "",
+    ),
     ("Salt 1 kg", 28, 0, "pcs", false, "", "8902000000034", ""),
     ("Tea 250 g", 140, 500, "pcs", false, "", "8902000000041", ""),
     ("Milk 500 ml", 30, 0, "pcs", false, "", "8902000000058", ""),
-    ("Butter 100 g", 60, 500, "pcs", false, "", "8902000000065", ""),
-    ("Biscuits 100 g", 20, 500, "pcs", false, "", "8902000000072", ""),
-    ("Instant Noodles 70 g", 14, 500, "pcs", false, "", "8902000000089", ""),
-    ("Cola 750 ml", 45, 4000, "pcs", false, "", "8902000000096", ""),
-    ("Turmeric Powder 100 g", 38, 500, "pcs", false, "", "8902000000102", ""),
-    ("Ghee 500 ml", 340, 500, "pcs", false, "", "8902000000119", ""),
-    ("Namkeen 200 g", 55, 500, "pcs", false, "", "8902000000126", ""),
+    (
+        "Butter 100 g",
+        60,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000065",
+        "",
+    ),
+    (
+        "Biscuits 100 g",
+        20,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000072",
+        "",
+    ),
+    (
+        "Instant Noodles 70 g",
+        14,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000089",
+        "",
+    ),
+    (
+        "Cola 750 ml",
+        45,
+        4000,
+        "pcs",
+        false,
+        "",
+        "8902000000096",
+        "",
+    ),
+    (
+        "Turmeric Powder 100 g",
+        38,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000102",
+        "",
+    ),
+    (
+        "Ghee 500 ml",
+        340,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000119",
+        "",
+    ),
+    (
+        "Namkeen 200 g",
+        55,
+        500,
+        "pcs",
+        false,
+        "",
+        "8902000000126",
+        "",
+    ),
     ("Jaggery", 70, 0, "kg", true, "", "", ""),
     ("Groundnut", 150, 0, "kg", true, "", "", ""),
 ];
 const DEMO_PHARMACY: &[DemoRow] = &[
-    ("Paracetamol 500 mg", 2, 500, "tab", false, "", "8903000000019", "Paracetamol"),
-    ("Cetirizine 10 mg", 3, 500, "tab", false, "", "8903000000026", "Cetirizine"),
-    ("Amoxicillin 500 mg", 8, 500, "tab", false, "H", "8903000000033", "Amoxicillin"),
-    ("Azithromycin 500 mg", 24, 500, "tab", false, "H", "8903000000040", "Azithromycin"),
-    ("Pantoprazole 40 mg", 9, 500, "tab", false, "H", "8903000000057", "Pantoprazole"),
-    ("Metformin 500 mg", 3, 500, "tab", false, "H", "8903000000064", "Metformin"),
-    ("Amlodipine 5 mg", 4, 500, "tab", false, "H", "8903000000071", "Amlodipine"),
-    ("Atorvastatin 10 mg", 7, 500, "tab", false, "H", "8903000000088", "Atorvastatin"),
-    ("Alprazolam 0.25 mg", 3, 500, "tab", false, "H1", "8903000000095", "Alprazolam"),
-    ("Tramadol 50 mg", 9, 500, "tab", false, "H1", "8903000000101", "Tramadol"),
-    ("ORS Sachet", 22, 500, "pcs", false, "", "8903000000118", "Oral Rehydration Salts"),
-    ("Cough Syrup 100 ml", 110, 500, "pcs", false, "", "8903000000125", "Dextromethorphan"),
-    ("Vitamin C 500 mg", 3, 500, "tab", false, "", "8903000000132", "Ascorbic Acid"),
-    ("Antiseptic Liquid 100 ml", 75, 1800, "pcs", false, "", "8903000000149", "Chloroxylenol"),
-    ("Bandage Roll", 30, 500, "pcs", false, "", "8903000000156", ""),
-    ("Digital Thermometer", 220, 500, "pcs", false, "", "8903000000163", ""),
-    ("Ibuprofen 400 mg", 2, 500, "tab", false, "", "8903000000170", "Ibuprofen"),
-    ("Insulin Injection 10 ml", 160, 500, "pcs", false, "H", "8903000000187", "Human Insulin"),
-    ("Eye Drops 10 ml", 85, 500, "pcs", false, "H", "8903000000194", "Moxifloxacin"),
-    ("Pain Relief Gel 30 g", 120, 500, "pcs", false, "", "8903000000200", "Diclofenac"),
+    (
+        "Paracetamol 500 mg",
+        2,
+        500,
+        "tab",
+        false,
+        "",
+        "8903000000019",
+        "Paracetamol",
+    ),
+    (
+        "Cetirizine 10 mg",
+        3,
+        500,
+        "tab",
+        false,
+        "",
+        "8903000000026",
+        "Cetirizine",
+    ),
+    (
+        "Amoxicillin 500 mg",
+        8,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000033",
+        "Amoxicillin",
+    ),
+    (
+        "Azithromycin 500 mg",
+        24,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000040",
+        "Azithromycin",
+    ),
+    (
+        "Pantoprazole 40 mg",
+        9,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000057",
+        "Pantoprazole",
+    ),
+    (
+        "Metformin 500 mg",
+        3,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000064",
+        "Metformin",
+    ),
+    (
+        "Amlodipine 5 mg",
+        4,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000071",
+        "Amlodipine",
+    ),
+    (
+        "Atorvastatin 10 mg",
+        7,
+        500,
+        "tab",
+        false,
+        "H",
+        "8903000000088",
+        "Atorvastatin",
+    ),
+    (
+        "Alprazolam 0.25 mg",
+        3,
+        500,
+        "tab",
+        false,
+        "H1",
+        "8903000000095",
+        "Alprazolam",
+    ),
+    (
+        "Tramadol 50 mg",
+        9,
+        500,
+        "tab",
+        false,
+        "H1",
+        "8903000000101",
+        "Tramadol",
+    ),
+    (
+        "ORS Sachet",
+        22,
+        500,
+        "pcs",
+        false,
+        "",
+        "8903000000118",
+        "Oral Rehydration Salts",
+    ),
+    (
+        "Cough Syrup 100 ml",
+        110,
+        500,
+        "pcs",
+        false,
+        "",
+        "8903000000125",
+        "Dextromethorphan",
+    ),
+    (
+        "Vitamin C 500 mg",
+        3,
+        500,
+        "tab",
+        false,
+        "",
+        "8903000000132",
+        "Ascorbic Acid",
+    ),
+    (
+        "Antiseptic Liquid 100 ml",
+        75,
+        1800,
+        "pcs",
+        false,
+        "",
+        "8903000000149",
+        "Chloroxylenol",
+    ),
+    (
+        "Bandage Roll",
+        30,
+        500,
+        "pcs",
+        false,
+        "",
+        "8903000000156",
+        "",
+    ),
+    (
+        "Digital Thermometer",
+        220,
+        500,
+        "pcs",
+        false,
+        "",
+        "8903000000163",
+        "",
+    ),
+    (
+        "Ibuprofen 400 mg",
+        2,
+        500,
+        "tab",
+        false,
+        "",
+        "8903000000170",
+        "Ibuprofen",
+    ),
+    (
+        "Insulin Injection 10 ml",
+        160,
+        500,
+        "pcs",
+        false,
+        "H",
+        "8903000000187",
+        "Human Insulin",
+    ),
+    (
+        "Eye Drops 10 ml",
+        85,
+        500,
+        "pcs",
+        false,
+        "H",
+        "8903000000194",
+        "Moxifloxacin",
+    ),
+    (
+        "Pain Relief Gel 30 g",
+        120,
+        500,
+        "pcs",
+        false,
+        "",
+        "8903000000200",
+        "Diclofenac",
+    ),
 ];
 
 fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResult<()> {
     let at = now();
     let today = db::local_date(&settings.timezone);
-    let next_year: i32 = today.get(..4).and_then(|y| y.parse::<i32>().ok()).unwrap_or(2026) + 1;
+    let next_year: i32 = today
+        .get(..4)
+        .and_then(|y| y.parse::<i32>().ok())
+        .unwrap_or(2026)
+        + 1;
     let expiry = format!("{next_year}{}", today.get(4..).unwrap_or("-12-31"));
     let (rows, category): (&[DemoRow], &str) = match settings.profile {
         BusinessProfile::General => (&[], "General"),
@@ -242,10 +647,17 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
             continue;
         }
         let category_id = new_id();
-        tx.execute("INSERT INTO category(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)", params![category_id, category, at]).map_err(internal)?;
+        tx.execute(
+            "INSERT INTO category(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)",
+            params![category_id, category, at],
+        )
+        .map_err(internal)?;
         for &(name, rupees, rate_bps, unit, is_weighed, schedule, barcode, generic) in rows {
-            let tax_rate_id: Option<String> =
-                opt(tx.query_row("SELECT id FROM tax_rate WHERE rate_bps=?1 AND cess_bps=0 LIMIT 1", [rate_bps], |r| r.get(0)))?;
+            let tax_rate_id: Option<String> = opt(tx.query_row(
+                "SELECT id FROM tax_rate WHERE rate_bps=?1 AND cess_bps=0 LIMIT 1",
+                [rate_bps],
+                |r| r.get(0),
+            ))?;
             let product_id = new_id();
             let price = rupees * MICROS_PER_RUPEE;
             plu += 1;
@@ -272,20 +684,35 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
             }
             let tracked = settings.flags.expiry_tracking && !is_weighed && category != "General";
             let lot_id = new_id();
-            let cost = rasidu_core::money::mul_div_round(price, 8_000, 10_000 + i64::from(rate_bps));
+            let cost =
+                rasidu_core::money::mul_div_round(price, 8_000, 10_000 + i64::from(rate_bps));
             tx.execute(
                 "INSERT INTO lot(id,store_id,product_id,batch_no,expiry,cost,mrp,price,qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7,0,?8,?8)",
                 params![lot_id, ctx.store_id, product_id, if tracked { "B001" } else { "" }, if tracked { expiry.as_str() } else { "" }, cost, price, at],
             )
             .map_err(internal)?;
-            db::move_stock(tx, ctx, &lot_id, 100_000, "OPENING", "", "DEMO", "Demo data")?;
+            db::move_stock(
+                tx,
+                ctx,
+                &lot_id,
+                100_000,
+                "OPENING",
+                "",
+                "DEMO",
+                "Demo data",
+            )?;
         }
     }
     Ok(())
 }
 
-fn active_user_by(conn: &Connection, column: &str, value: &str) -> ApiResult<Option<(String, String, String)>> {
-    let sql = format!("SELECT id,password_hash,pin_hash FROM user WHERE {column}=?1 AND is_active=1");
+fn active_user_by(
+    conn: &Connection,
+    column: &str,
+    value: &str,
+) -> ApiResult<Option<(String, String, String)>> {
+    let sql =
+        format!("SELECT id,password_hash,pin_hash FROM user WHERE {column}=?1 AND is_active=1");
     opt(conn.query_row(&sql, [value], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))
 }
 
@@ -293,8 +720,12 @@ pub(crate) fn login(db: &Db, username: &str, password: &str) -> ApiResult<Sessio
     db.with_conn(|c| {
         let row = active_user_by(c, "username", username.trim())?;
         match row {
-            Some((id, hash, _)) if verify_secret(&hash, password) => Ok(session(load_user(c, &id)?)),
-            _ => Err(ApiError::PermissionDenied("Wrong user name or password.".into())),
+            Some((id, hash, _)) if verify_secret(&hash, password) => {
+                Ok(session(load_user(c, &id)?))
+            }
+            _ => Err(ApiError::PermissionDenied(
+                "Wrong user name or password.".into(),
+            )),
         }
     })
 }
@@ -303,7 +734,9 @@ pub(crate) fn login_pin(db: &Db, user_id: &Id, pin: &str) -> ApiResult<Session> 
     db.with_conn(|c| {
         let row = active_user_by(c, "id", user_id)?;
         match row {
-            Some((id, _, pin_hash)) if !pin_hash.is_empty() && verify_secret(&pin_hash, pin) => Ok(session(load_user(c, &id)?)),
+            Some((id, _, pin_hash)) if !pin_hash.is_empty() && verify_secret(&pin_hash, pin) => {
+                Ok(session(load_user(c, &id)?))
+            }
             _ => Err(ApiError::PermissionDenied("Wrong PIN.".into())),
         }
     })
@@ -335,8 +768,13 @@ pub(crate) fn save_settings(db: &Db, ctx: &Ctx, settings: OrgSettings) -> ApiRes
     if settings.org_name.trim().is_empty() {
         return Err(ApiError::Validation("Enter the business name.".into()));
     }
-    if !(1..=12).contains(&settings.fy_start_month) || settings.rounding_step_micros < 0 || settings.cashier_discount_limit_bps > 10_000 {
-        return Err(ApiError::Validation("A setting value is out of range.".into()));
+    if !(1..=12).contains(&settings.fy_start_month)
+        || settings.rounding_step_micros < 0
+        || settings.cashier_discount_limit_bps > 10_000
+    {
+        return Err(ApiError::Validation(
+            "A setting value is out of range.".into(),
+        ));
     }
     if db::tz_offset_minutes(&settings.timezone).is_none() {
         return Err(ApiError::Validation(
@@ -345,9 +783,17 @@ pub(crate) fn save_settings(db: &Db, ctx: &Ctx, settings: OrgSettings) -> ApiRes
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::ADMIN_MANAGE)?;
-        let before: String = tx.query_row("SELECT value FROM org_setting WHERE id='org'", [], |r| r.get(0)).map_err(internal)?;
+        let before: String = tx
+            .query_row("SELECT value FROM org_setting WHERE id='org'", [], |r| {
+                r.get(0)
+            })
+            .map_err(internal)?;
         let after = serde_json::to_string(&settings).map_err(internal)?;
-        tx.execute("UPDATE org_setting SET value=?1, updated_at=?2 WHERE id='org'", params![after, now()]).map_err(internal)?;
+        tx.execute(
+            "UPDATE org_setting SET value=?1, updated_at=?2 WHERE id='org'",
+            params![after, now()],
+        )
+        .map_err(internal)?;
         audit(tx, ctx, "org", "org", "update", &before, &after)
     })
 }
@@ -365,16 +811,32 @@ fn store_from_row(r: &rusqlite::Row) -> rusqlite::Result<Store> {
         is_active: r.get(8)?,
     })
 }
-const STORE_COLS: &str = "id,name,address,state_code,gstin,drug_licence_nos,phone,bill_prefix,is_active";
+const STORE_COLS: &str =
+    "id,name,address,state_code,gstin,drug_licence_nos,phone,bill_prefix,is_active";
 
 pub(crate) fn load_store(conn: &Connection, id: &str) -> ApiResult<Store> {
-    opt(conn.query_row(&format!("SELECT {STORE_COLS} FROM store WHERE id=?1"), [id], store_from_row))?
-        .ok_or_else(|| ApiError::NotFound(format!("store {id}")))
+    opt(conn.query_row(
+        &format!("SELECT {STORE_COLS} FROM store WHERE id=?1"),
+        [id],
+        store_from_row,
+    ))?
+    .ok_or_else(|| ApiError::NotFound(format!("store {id}")))
 }
 
 fn write_store(tx: &Connection, s: &Store, is_new: bool) -> ApiResult<()> {
     let at = now();
-    let p = params![s.id, s.name.trim(), s.address, s.state_code.trim(), s.gstin.trim(), s.drug_licence_nos, s.phone, s.bill_prefix.trim(), s.is_active, at];
+    let p = params![
+        s.id,
+        s.name.trim(),
+        s.address,
+        s.state_code.trim(),
+        s.gstin.trim(),
+        s.drug_licence_nos,
+        s.phone,
+        s.bill_prefix.trim(),
+        s.is_active,
+        at
+    ];
     let sql = if is_new {
         "INSERT INTO store(id,name,address,state_code,gstin,drug_licence_nos,phone,bill_prefix,is_active,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)"
     } else {
@@ -385,7 +847,14 @@ fn write_store(tx: &Connection, s: &Store, is_new: bool) -> ApiResult<()> {
 }
 
 pub(crate) fn stores(db: &Db) -> ApiResult<Vec<Store>> {
-    db.with_conn(|c| query_all(c, &format!("SELECT {STORE_COLS} FROM store ORDER BY created_at"), [], store_from_row))
+    db.with_conn(|c| {
+        query_all(
+            c,
+            &format!("SELECT {STORE_COLS} FROM store ORDER BY created_at"),
+            [],
+            store_from_row,
+        )
+    })
 }
 
 pub(crate) fn save_store(db: &Db, ctx: &Ctx, mut store: Store) -> ApiResult<Store> {
@@ -415,15 +884,27 @@ pub(crate) fn save_store(db: &Db, ctx: &Ctx, mut store: Store) -> ApiResult<Stor
 
 pub(crate) fn registers(db: &Db, store_id: &Id) -> ApiResult<Vec<Register>> {
     db.with_conn(|c| {
-        query_all(c, "SELECT id,store_id,name,is_active FROM register WHERE store_id=?1 ORDER BY created_at", [store_id], |r| {
-            Ok(Register { id: r.get(0)?, store_id: r.get(1)?, name: r.get(2)?, is_active: r.get(3)? })
-        })
+        query_all(
+            c,
+            "SELECT id,store_id,name,is_active FROM register WHERE store_id=?1 ORDER BY created_at",
+            [store_id],
+            |r| {
+                Ok(Register {
+                    id: r.get(0)?,
+                    store_id: r.get(1)?,
+                    name: r.get(2)?,
+                    is_active: r.get(3)?,
+                })
+            },
+        )
     })
 }
 
 pub(crate) fn save_register(db: &Db, ctx: &Ctx, mut register: Register) -> ApiResult<Register> {
     if register.name.trim().is_empty() || register.store_id.is_empty() {
-        return Err(ApiError::Validation("Enter the register name and the store.".into()));
+        return Err(ApiError::Validation(
+            "Enter the register name and the store.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::ADMIN_MANAGE)?;
@@ -451,23 +932,31 @@ pub(crate) fn save_register(db: &Db, ctx: &Ctx, mut register: Register) -> ApiRe
 
 pub(crate) fn users(db: &Db) -> ApiResult<Vec<User>> {
     db.with_conn(|c| {
-        let ids: Vec<String> = query_all(c, "SELECT id FROM user ORDER BY created_at", [], |r| r.get(0))?;
+        let ids: Vec<String> = query_all(c, "SELECT id FROM user ORDER BY created_at", [], |r| {
+            r.get(0)
+        })?;
         ids.iter().map(|id| load_user(c, id)).collect()
     })
 }
 
 pub(crate) fn save_user(db: &Db, ctx: &Ctx, input: UserInput) -> ApiResult<User> {
     if input.name.trim().is_empty() || input.username.trim().is_empty() {
-        return Err(ApiError::Validation("Enter the name and the user name.".into()));
+        return Err(ApiError::Validation(
+            "Enter the name and the user name.".into(),
+        ));
     }
     if let Some(p) = &input.password {
         if p.len() < 4 {
-            return Err(ApiError::Validation("The password must have 4 characters or more.".into()));
+            return Err(ApiError::Validation(
+                "The password must have 4 characters or more.".into(),
+            ));
         }
     }
     if let Some(p) = &input.pin {
         if !p.is_empty() && !valid_pin(p) {
-            return Err(ApiError::Validation("The PIN must have 4 to 6 digits.".into()));
+            return Err(ApiError::Validation(
+                "The PIN must have 4 to 6 digits.".into(),
+            ));
         }
     }
     let password_hash = input.password.as_deref().map(hash_secret).transpose()?;

@@ -4,7 +4,9 @@ use crate::escpos;
 use crate::text::{columns, key_value, pad, wrap, Align};
 
 /// Paper width of a thermal receipt printer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum PaperWidth {
     /// 58 mm paper: 32 characters in font A.
     Mm58,
@@ -48,10 +50,22 @@ pub(crate) struct Style {
 }
 
 impl Style {
-    pub const NORMAL: Style = Style { bold: false, size: Size::Normal };
-    pub const BOLD: Style = Style { bold: true, size: Size::Normal };
-    pub const TALL_BOLD: Style = Style { bold: true, size: Size::Tall };
-    pub const DOUBLE_BOLD: Style = Style { bold: true, size: Size::Double };
+    pub const NORMAL: Style = Style {
+        bold: false,
+        size: Size::Normal,
+    };
+    pub const BOLD: Style = Style {
+        bold: true,
+        size: Size::Normal,
+    };
+    pub const TALL_BOLD: Style = Style {
+        bold: true,
+        size: Size::Tall,
+    };
+    pub const DOUBLE_BOLD: Style = Style {
+        bold: true,
+        size: Size::Double,
+    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +84,10 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub fn new(width: PaperWidth) -> Self {
-        Layout { width: width.chars(), blocks: Vec::new() }
+        Layout {
+            width: width.chars(),
+            blocks: Vec::new(),
+        }
     }
 
     pub fn width(&self) -> usize {

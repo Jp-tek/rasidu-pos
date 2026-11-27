@@ -46,9 +46,9 @@ export component AppWindow inherits Window {
     }
 
     Timer {
-        interval: 3.5s;
+        interval: Shell.toast-action != "" ? 12s : 3.5s;
         running: Shell.toast-text != "";
-        triggered => { Shell.toast-text = ""; }
+        triggered => { Shell.toast-text = ""; Shell.toast-action = ""; }
     }
 
     FocusScope {
@@ -133,6 +133,8 @@ export component AppWindow inherits Window {
             y: parent.height - self.height - Theme.s6;
             text: Shell.toast-text;
             tone: Shell.toast-tone;
+            action: Shell.toast-action;
+            action-clicked => { Shell.toast-action-clicked(); }
         }
     }
 }

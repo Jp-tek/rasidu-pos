@@ -6,9 +6,18 @@ use rusqlite::{params, Connection};
 
 pub(crate) fn categories(db: &Db) -> ApiResult<Vec<Category>> {
     db.with_conn(|c| {
-        query_all(c, "SELECT id,name,parent_id FROM category ORDER BY name COLLATE NOCASE", [], |r| {
-            Ok(Category { id: r.get(0)?, name: r.get(1)?, parent_id: r.get(2)? })
-        })
+        query_all(
+            c,
+            "SELECT id,name,parent_id FROM category ORDER BY name COLLATE NOCASE",
+            [],
+            |r| {
+                Ok(Category {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    parent_id: r.get(2)?,
+                })
+            },
+        )
     })
 }
 
@@ -35,7 +44,19 @@ pub(crate) fn save_category(db: &Db, ctx: &Ctx, mut category: Category) -> ApiRe
 }
 
 pub(crate) fn brands(db: &Db) -> ApiResult<Vec<Brand>> {
-    db.with_conn(|c| query_all(c, "SELECT id,name FROM brand ORDER BY name COLLATE NOCASE", [], |r| Ok(Brand { id: r.get(0)?, name: r.get(1)? })))
+    db.with_conn(|c| {
+        query_all(
+            c,
+            "SELECT id,name FROM brand ORDER BY name COLLATE NOCASE",
+            [],
+            |r| {
+                Ok(Brand {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                })
+            },
+        )
+    })
 }
 
 pub(crate) fn save_brand(db: &Db, ctx: &Ctx, mut brand: Brand) -> ApiResult<Brand> {
@@ -59,15 +80,28 @@ pub(crate) fn save_brand(db: &Db, ctx: &Ctx, mut brand: Brand) -> ApiResult<Bran
 
 pub(crate) fn tax_rates(db: &Db) -> ApiResult<Vec<TaxRate>> {
     db.with_conn(|c| {
-        query_all(c, "SELECT id,name,rate_bps,cess_bps,is_active FROM tax_rate ORDER BY rate_bps,cess_bps", [], |r| {
-            Ok(TaxRate { id: r.get(0)?, name: r.get(1)?, rate_bps: r.get(2)?, cess_bps: r.get(3)?, is_active: r.get(4)? })
-        })
+        query_all(
+            c,
+            "SELECT id,name,rate_bps,cess_bps,is_active FROM tax_rate ORDER BY rate_bps,cess_bps",
+            [],
+            |r| {
+                Ok(TaxRate {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    rate_bps: r.get(2)?,
+                    cess_bps: r.get(3)?,
+                    is_active: r.get(4)?,
+                })
+            },
+        )
     })
 }
 
 pub(crate) fn save_tax_rate(db: &Db, ctx: &Ctx, mut rate: TaxRate) -> ApiResult<TaxRate> {
     if rate.name.trim().is_empty() || rate.rate_bps > 10_000 || rate.cess_bps > 50_000 {
-        return Err(ApiError::Validation("Enter a name and a correct rate.".into()));
+        return Err(ApiError::Validation(
+            "Enter a name and a correct rate.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::CATALOG_EDIT)?;
@@ -117,13 +151,18 @@ fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
         rack: r.get(17)?,
         is_active: r.get(18)?,
         stock: r.get(19)?,
-        barcodes: barcodes.map(|b| b.split('\u{1f}').map(str::to_string).collect()).unwrap_or_default(),
+        barcodes: barcodes
+            .map(|b| b.split('\u{1f}').map(str::to_string).collect())
+            .unwrap_or_default(),
         conversions: conversions
             .map(|c| {
                 c.split('\u{1f}')
                     .filter_map(|item| {
                         let (unit, qty) = item.split_once('\u{1e}')?;
-                        Some(UnitConversion { unit: unit.to_string(), base_qty: qty.parse().ok()? })
+                        Some(UnitConversion {
+                            unit: unit.to_string(),
+                            base_qty: qty.parse().ok()?,
+                        })
                     })
                     .collect()
             })
@@ -132,12 +171,20 @@ fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
 }
 
 pub(crate) fn product_by_id(conn: &Connection, store_id: &str, id: &str) -> ApiResult<Product> {
-    opt(conn.query_row(&format!("{PRODUCT_SELECT} WHERE p.id=?2"), params![store_id, id], product_from_row))?
-        .ok_or_else(|| ApiError::NotFound(format!("product {id}")))
+    opt(conn.query_row(
+        &format!("{PRODUCT_SELECT} WHERE p.id=?2"),
+        params![store_id, id],
+        product_from_row,
+    ))?
+    .ok_or_else(|| ApiError::NotFound(format!("product {id}")))
 }
 
 /// Exact match on a barcode, then on the SKU. Active products only.
-pub(crate) fn product_by_code(conn: &Connection, store_id: &str, code: &str) -> ApiResult<Option<Product>> {
+pub(crate) fn product_by_code(
+    conn: &Connection,
+    store_id: &str,
+    code: &str,
+) -> ApiResult<Option<Product>> {
     let by_barcode = opt(conn.query_row(
         &format!("{PRODUCT_SELECT} JOIN product_barcode b ON b.product_id=p.id WHERE b.barcode=?2 AND p.is_active=1"),
         params![store_id, code],
@@ -153,7 +200,11 @@ pub(crate) fn product_by_code(conn: &Connection, store_id: &str, code: &str) -> 
     ))
 }
 
-pub(crate) fn product_by_plu(conn: &Connection, store_id: &str, plu: &str) -> ApiResult<Option<Product>> {
+pub(crate) fn product_by_plu(
+    conn: &Connection,
+    store_id: &str,
+    plu: &str,
+) -> ApiResult<Option<Product>> {
     let trimmed = plu.trim_start_matches('0');
     opt(conn.query_row(
         &format!("{PRODUCT_SELECT} WHERE p.plu<>'' AND (p.plu=?2 OR ltrim(p.plu,'0')=?3) AND p.is_active=1 LIMIT 1"),
@@ -173,14 +224,23 @@ fn fts_query(text: &str) -> String {
 
 /// Product search. All lookups use an index:
 /// barcode prefix (range on the unique barcode index), then the FTS5 index on name, generic name, and SKU.
-pub(crate) fn search(conn: &Connection, store_id: &str, query: &str, limit: u32, offset: u32, active_only: bool) -> ApiResult<Vec<Product>> {
+pub(crate) fn search(
+    conn: &Connection,
+    store_id: &str,
+    query: &str,
+    limit: u32,
+    offset: u32,
+    active_only: bool,
+) -> ApiResult<Vec<Product>> {
     let q = query.trim();
     let limit = if limit == 0 { 50 } else { limit.min(500) };
     let active = if active_only { "p.is_active=1" } else { "1=1" };
     if q.is_empty() {
         return query_all(
             conn,
-            &format!("{PRODUCT_SELECT} WHERE {active} ORDER BY p.name COLLATE NOCASE LIMIT ?2 OFFSET ?3"),
+            &format!(
+                "{PRODUCT_SELECT} WHERE {active} ORDER BY p.name COLLATE NOCASE LIMIT ?2 OFFSET ?3"
+            ),
             params![store_id, limit, offset],
             product_from_row,
         );
@@ -216,7 +276,13 @@ pub(crate) fn search(conn: &Connection, store_id: &str, query: &str, limit: u32,
     Ok(out)
 }
 
-pub(crate) fn search_products(db: &Db, ctx: &Ctx, query: &str, limit: u32, offset: u32) -> ApiResult<Vec<Product>> {
+pub(crate) fn search_products(
+    db: &Db,
+    ctx: &Ctx,
+    query: &str,
+    limit: u32,
+    offset: u32,
+) -> ApiResult<Vec<Product>> {
     db.with_conn(|c| search(c, &ctx.store_id, query, limit, offset, false))
 }
 
@@ -230,10 +296,18 @@ pub(crate) fn save_product(db: &Db, ctx: &Ctx, mut product: Product) -> ApiResul
         return Err(ApiError::Validation("Enter the product name.".into()));
     }
     if product.price < 0 || product.mrp < 0 || product.reorder_level < 0 {
-        return Err(ApiError::Validation("The price, the MRP, and the reorder level cannot be negative.".into()));
+        return Err(ApiError::Validation(
+            "The price, the MRP, and the reorder level cannot be negative.".into(),
+        ));
     }
-    if product.conversions.iter().any(|c| c.unit.trim().is_empty() || c.base_qty <= 0) {
-        return Err(ApiError::Validation("Each pack unit needs a name and a quantity above zero.".into()));
+    if product
+        .conversions
+        .iter()
+        .any(|c| c.unit.trim().is_empty() || c.base_qty <= 0)
+    {
+        return Err(ApiError::Validation(
+            "Each pack unit needs a name and a quantity above zero.".into(),
+        ));
     }
     if product.base_unit.trim().is_empty() {
         product.base_unit = "pcs".into();
@@ -323,7 +397,11 @@ mod tests {
     #[test]
     fn search_is_fast_with_50k_products() {
         let db = Db::open_in_memory().unwrap();
-        let ctx = Ctx { user_id: "u".into(), store_id: "s1".into(), register_id: None };
+        let ctx = Ctx {
+            user_id: "u".into(),
+            store_id: "s1".into(),
+            register_id: None,
+        };
         db.with_tx(|tx| {
             tx.execute_batch(
                 "INSERT INTO store(id,name,created_at,updated_at) VALUES('s1','S','t','t');
@@ -350,22 +428,68 @@ mod tests {
             assert_eq!(n, expect, "{label}");
             assert!(ms <= limit_ms, "{label} took {ms} ms");
         };
-        let find = |q: &str, limit: u32| db.with_conn(|c| search(c, "s1", q, limit, 0, true)).unwrap();
+        let find = |q: &str, limit: u32| {
+            db.with_conn(|c| search(c, "s1", q, limit, 0, true))
+                .unwrap()
+        };
         timed("rare word 'zebra'", &|| find("zebra", 20).len(), 1);
-        timed("common prefix 'para' (6,250 matches)", &|| find("para", 20).len(), 20);
+        timed(
+            "common prefix 'para' (6,250 matches)",
+            &|| find("para", 20).len(),
+            20,
+        );
         timed("two words 'rice gold'", &|| find("rice gold", 20).len(), 20);
-        timed("one letter 'b' (18,750 matches)", &|| find("b", 20).len(), 20);
+        timed(
+            "one letter 'b' (18,750 matches)",
+            &|| find("b", 20).len(),
+            20,
+        );
         timed("generic name 'acetam'", &|| find("acetam", 20).len(), 20);
         timed("SKU prefix 'SKU0499'", &|| find("SKU0499", 200).len(), 100);
-        timed("barcode prefix '89010000499'", &|| find("89010000499", 200).len(), 100);
+        timed(
+            "barcode prefix '89010000499'",
+            &|| find("89010000499", 200).len(),
+            100,
+        );
         timed("empty query, first page", &|| find("", 50).len(), 50);
         timed("no match", &|| find("qqqq", 20).len(), 0);
-        timed("exact barcode scan", &|| crate::checkout::scan(&db, &ctx, "3*8901000049999").unwrap().products.len(), 1);
-        timed("exact SKU scan", &|| crate::checkout::scan(&db, &ctx, "sku025000").unwrap().products.len(), 1);
-        timed("scan fallback to search", &|| crate::checkout::scan(&db, &ctx, "atta family").unwrap().products.len(), 20);
+        timed(
+            "exact barcode scan",
+            &|| {
+                crate::checkout::scan(&db, &ctx, "3*8901000049999")
+                    .unwrap()
+                    .products
+                    .len()
+            },
+            1,
+        );
+        timed(
+            "exact SKU scan",
+            &|| {
+                crate::checkout::scan(&db, &ctx, "sku025000")
+                    .unwrap()
+                    .products
+                    .len()
+            },
+            1,
+        );
+        timed(
+            "scan fallback to search",
+            &|| {
+                crate::checkout::scan(&db, &ctx, "atta family")
+                    .unwrap()
+                    .products
+                    .len()
+            },
+            20,
+        );
         // The save path keeps the index current.
         assert_eq!(find("zebra", 5)[0].sku, "ZCT-1");
-        db.with_tx(|tx| tx.execute("UPDATE product SET name='Okapi Tape' WHERE id='x1'", []).map_err(crate::db::internal)).unwrap();
+        db.with_tx(|tx| {
+            tx.execute("UPDATE product SET name='Okapi Tape' WHERE id='x1'", [])
+                .map_err(crate::db::internal)
+        })
+        .unwrap();
         assert!(find("zebra", 5).is_empty());
         assert_eq!(find("okapi", 5).len(), 1);
     }

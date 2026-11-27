@@ -52,8 +52,14 @@ fn load_customer(conn: &Connection, id: &str) -> ApiResult<Customer> {
 }
 
 fn loyalty_settings(conn: &Connection) -> ApiResult<LoyaltySettings> {
-    let json: Option<String> = opt(conn.query_row("SELECT value FROM org_setting WHERE id='loyalty'", [], |r| r.get(0)))?;
-    Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    let json: Option<String> = opt(conn.query_row(
+        "SELECT value FROM org_setting WHERE id='loyalty'",
+        [],
+        |r| r.get(0),
+    ))?;
+    Ok(json
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default())
 }
 
 fn load_offers(conn: &Connection) -> ApiResult<Vec<Offer>> {
@@ -83,15 +89,25 @@ fn load_offers(conn: &Connection) -> ApiResult<Vec<Offer>> {
     )
 }
 
-fn list_price(conn: &Connection, list_id: Option<&str>, product_id: &str) -> ApiResult<Option<Micros>> {
+fn list_price(
+    conn: &Connection,
+    list_id: Option<&str>,
+    product_id: &str,
+) -> ApiResult<Option<Micros>> {
     match list_id {
-        Some(l) => opt(conn.query_row("SELECT price FROM price_list_item WHERE price_list_id=?1 AND product_id=?2", params![l, product_id], |r| r.get(0))),
+        Some(l) => opt(conn.query_row(
+            "SELECT price FROM price_list_item WHERE price_list_id=?1 AND product_id=?2",
+            params![l, product_id],
+            |r| r.get(0),
+        )),
         None => Ok(None),
     }
 }
 
 /// Coupon row: id, discount kind, discount value, minimum bill, valid from, valid to, maximum uses, uses.
 type CouponRow = (String, String, i64, i64, String, String, i64, i64);
+/// Sale row for a void: status, store id, shift id, bill number, customer id.
+type VoidSaleRow = (String, String, Option<String>, String, Option<String>);
 /// Sale row for a return: status, store id, bill number, customer id, is inter-state, grand total.
 type ReturnSaleRow = (String, String, String, Option<String>, bool, i64);
 
@@ -134,12 +150,20 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
         store.state_code.clone()
     };
     let is_inter_state = gst::is_inter_state(&store.state_code, &place_of_supply);
-    let store_list: Option<String> =
-        opt(conn.query_row("SELECT id FROM price_list WHERE store_id=?1 AND is_active=1 ORDER BY created_at LIMIT 1", [&ctx.store_id], |r| r.get(0)))?;
-    let customer_list: Option<String> = match customer.as_ref().and_then(|c| c.price_list_id.clone()) {
-        Some(l) => opt(conn.query_row("SELECT id FROM price_list WHERE id=?1 AND is_active=1", [&l], |r| r.get(0)))?,
-        None => None,
-    };
+    let store_list: Option<String> = opt(conn.query_row(
+        "SELECT id FROM price_list WHERE store_id=?1 AND is_active=1 ORDER BY created_at LIMIT 1",
+        [&ctx.store_id],
+        |r| r.get(0),
+    ))?;
+    let customer_list: Option<String> =
+        match customer.as_ref().and_then(|c| c.price_list_id.clone()) {
+            Some(l) => opt(conn.query_row(
+                "SELECT id FROM price_list WHERE id=?1 AND is_active=1",
+                [&l],
+                |r| r.get(0),
+            ))?,
+            None => None,
+        };
 
     let mut blockers: Vec<String> = Vec::new();
     let mut has_stock_blocker = false;
@@ -150,14 +174,21 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
 
     for line in &cart.lines {
         if line.qty <= 0 {
-            return Err(ApiError::Validation("The quantity of each line must be above zero.".into()));
+            return Err(ApiError::Validation(
+                "The quantity of each line must be above zero.".into(),
+            ));
         }
         let product = catalog::product_by_id(conn, &ctx.store_id, &line.product_id)?;
         if !product.is_active {
             blockers.push(format!("{} is not active.", product.name));
         }
         let (rate_bps, cess_bps): (u32, u32) = match &product.tax_rate_id {
-            Some(t) => opt(conn.query_row("SELECT rate_bps,cess_bps FROM tax_rate WHERE id=?1", [t], |r| Ok((r.get(0)?, r.get(1)?))))?.unwrap_or((0, 0)),
+            Some(t) => opt(conn.query_row(
+                "SELECT rate_bps,cess_bps FROM tax_rate WHERE id=?1",
+                [t],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ))?
+            .unwrap_or((0, 0)),
             None => (0, 0),
         };
         let schedule = product.schedule.trim().to_uppercase();
@@ -173,21 +204,36 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
             Some(lot_id) if !lot_id.is_empty() => {
                 let lot = lot_by_id(conn, lot_id)?;
                 if lot.product_id != product.id || lot.store_id != ctx.store_id {
-                    return Err(ApiError::Validation(format!("The lot does not belong to {}.", product.name)));
+                    return Err(ApiError::Validation(format!(
+                        "The lot does not belong to {}.",
+                        product.name
+                    )));
                 }
                 if !lot.expiry.is_empty() && lot.expiry < today {
-                    blockers.push(format!("{}: batch {} is expired ({}).", product.name, lot.batch_no, lot.expiry));
+                    blockers.push(format!(
+                        "{}: batch {} is expired ({}).",
+                        product.name, lot.batch_no, lot.expiry
+                    ));
                 }
                 let free = lot.qty - allocated.get(&lot.id).copied().unwrap_or(0);
                 if free < line.qty && !settings.allow_negative_stock {
                     has_stock_blocker = true;
-                    blockers.push(format!("{}: only {} {} in stock.", product.name, format_qty(free.max(0)), product.base_unit));
+                    blockers.push(format!(
+                        "{}: only {} {} in stock.",
+                        product.name,
+                        format_qty(free.max(0)),
+                        product.base_unit
+                    ));
                 }
                 parts.push((lot, line.qty));
             }
             _ => {
                 let all = lots_fefo(conn, &ctx.store_id, &product.id)?;
-                let usable: Vec<Lot> = all.iter().filter(|l| l.expiry.is_empty() || l.expiry >= today).cloned().collect();
+                let usable: Vec<Lot> = all
+                    .iter()
+                    .filter(|l| l.expiry.is_empty() || l.expiry >= today)
+                    .cloned()
+                    .collect();
                 let mut need = line.qty;
                 for lot in &usable {
                     if need == 0 {
@@ -208,7 +254,12 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
                         if usable.is_empty() && !all.is_empty() {
                             blockers.push(format!("{}: all batches are expired.", product.name));
                         } else {
-                            blockers.push(format!("{}: only {} {} in stock.", product.name, format_qty(available), product.base_unit));
+                            blockers.push(format!(
+                                "{}: only {} {} in stock.",
+                                product.name,
+                                format_qty(available),
+                                product.base_unit
+                            ));
                         }
                     }
                     // Put the remainder on a lot so the preview shows the full line.
@@ -240,7 +291,14 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
         for (i, (lot, qty)) in parts.into_iter().enumerate() {
             *allocated.entry(lot.id.clone()).or_insert(0) += qty;
             let mrp = if lot.mrp > 0 { lot.mrp } else { product.mrp };
-            let unit_price = pricing::resolve_price(customer_price, store_price, lot.price, product.price, mrp, settings.flags.mrp_enforced);
+            let unit_price = pricing::resolve_price(
+                customer_price,
+                store_price,
+                lot.price,
+                product.price,
+                mrp,
+                settings.flags.mrp_enforced,
+            );
             let mut warnings = Vec::new();
             if let Some(exp) = day_number(&lot.expiry) {
                 let left = exp - today_no;
@@ -250,14 +308,22 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
             }
             let discount = match line.discount {
                 Discount::Amount(a) => {
-                    let share = if i + 1 == part_count { amount_left } else { mul_div_round(a.max(0), qty, line.qty).min(amount_left) };
+                    let share = if i + 1 == part_count {
+                        amount_left
+                    } else {
+                        mul_div_round(a.max(0), qty, line.qty).min(amount_left)
+                    };
                     amount_left -= share;
                     Discount::Amount(share)
                 }
                 other => other,
             };
             lines.push(LineIn {
-                key: if i == 0 { line.key.clone() } else { format!("{}#{}", line.key, i + 1) },
+                key: if i == 0 {
+                    line.key.clone()
+                } else {
+                    format!("{}#{}", line.key, i + 1)
+                },
                 product_id: product.id.clone(),
                 lot_id: lot.id.clone(),
                 name: product.name.clone(),
@@ -265,7 +331,11 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
                 batch_no: lot.batch_no.clone(),
                 expiry: lot.expiry.clone(),
                 qty,
-                unit: if line.unit.is_empty() { product.base_unit.clone() } else { line.unit.clone() },
+                unit: if line.unit.is_empty() {
+                    product.base_unit.clone()
+                } else {
+                    line.unit.clone()
+                },
                 mrp,
                 unit_price,
                 tax_rate_bps: rate_bps,
@@ -275,7 +345,11 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
                 discount,
                 warnings,
             });
-            extras.push(LineExtra { cost: lot.cost, schedule: schedule.clone(), cess_bps });
+            extras.push(LineExtra {
+                cost: lot.cost,
+                schedule: schedule.clone(),
+                cess_bps,
+            });
         }
     }
 
@@ -301,7 +375,11 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
                     "AMOUNT" => Discount::Amount(value),
                     _ => Discount::None,
                 };
-                coupon = Some(CouponIn { code: code.to_string(), discount, min_bill });
+                coupon = Some(CouponIn {
+                    code: code.to_string(),
+                    discount,
+                    min_bill,
+                });
                 coupon_id = Some(id);
             }
             _ => blockers.push(format!("The coupon {code} is not valid.")),
@@ -326,20 +404,33 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
     if priced.manual_discount > 0 {
         let role = db::role_of(conn, &ctx.user_id)?;
         let limit = bps_of(priced.preview.subtotal, settings.cashier_discount_limit_bps);
-        if !perm::has_permission(role, perm::SALE_DISCOUNT_OVER_LIMIT) && priced.manual_discount > limit {
+        if !perm::has_permission(role, perm::SALE_DISCOUNT_OVER_LIMIT)
+            && priced.manual_discount > limit
+        {
             let approved = match &cart.approver_id {
-                Some(a) => db::role_of(conn, a).map(|r| perm::has_permission(r, perm::SALE_DISCOUNT_OVER_LIMIT)).unwrap_or(false),
+                Some(a) => db::role_of(conn, a)
+                    .map(|r| perm::has_permission(r, perm::SALE_DISCOUNT_OVER_LIMIT))
+                    .unwrap_or(false),
                 None => false,
             };
             if !approved {
-                blockers.push("The discount is above the cashier limit. A manager must approve it.".into());
+                blockers.push(
+                    "The discount is above the cashier limit. A manager must approve it.".into(),
+                );
             }
         }
     }
     if needs_prescription {
-        let ok = cart.prescription.as_ref().map(|p| !p.patient_name.trim().is_empty() && !p.doctor_name.trim().is_empty()).unwrap_or(false);
+        let ok = cart
+            .prescription
+            .as_ref()
+            .map(|p| !p.patient_name.trim().is_empty() && !p.doctor_name.trim().is_empty())
+            .unwrap_or(false);
         if !ok {
-            blockers.push("Enter the prescription data (patient and doctor) for the scheduled medicines.".into());
+            blockers.push(
+                "Enter the prescription data (patient and doctor) for the scheduled medicines."
+                    .into(),
+            );
         }
     }
     if needs_customer && customer.is_none() {
@@ -349,7 +440,17 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
     preview.needs_prescription = needs_prescription;
     preview.needs_customer = needs_customer;
     preview.blockers = blockers;
-    Ok(Built { preview, extras, settings, store, customer, coupon_id, place_of_supply, today, has_stock_blocker })
+    Ok(Built {
+        preview,
+        extras,
+        settings,
+        store,
+        customer,
+        coupon_id,
+        place_of_supply,
+        today,
+        has_stock_blocker,
+    })
 }
 
 // ---------- Scan and preview ----------
@@ -357,12 +458,20 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
 pub(crate) fn scan(db: &Db, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
     let parsed = scanner::parse_input(input);
     if parsed.code.is_empty() {
-        return Ok(ScanResult { products: Vec::new(), qty: MILLI_PER_UNIT, is_exact: false });
+        return Ok(ScanResult {
+            products: Vec::new(),
+            qty: MILLI_PER_UNIT,
+            is_exact: false,
+        });
     }
     db.with_conn(|c| {
         let qty = parsed.qty.unwrap_or(MILLI_PER_UNIT);
         if let Some(product) = catalog::product_by_code(c, &ctx.store_id, &parsed.code)? {
-            return Ok(ScanResult { products: vec![product], qty, is_exact: true });
+            return Ok(ScanResult {
+                products: vec![product],
+                qty,
+                is_exact: true,
+            });
         }
         if let Some(scale) = scanner::decode_scale_barcode(&parsed.code) {
             if let Some(product) = catalog::product_by_plu(c, &ctx.store_id, &scale.plu)? {
@@ -371,12 +480,20 @@ pub(crate) fn scan(db: &Db, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
                     ScaleValue::Price(p) => scanner::qty_for_price(p, product.price),
                 };
                 if weight > 0 {
-                    return Ok(ScanResult { products: vec![product], qty: weight, is_exact: true });
+                    return Ok(ScanResult {
+                        products: vec![product],
+                        qty: weight,
+                        is_exact: true,
+                    });
                 }
             }
         }
         let products = catalog::search(c, &ctx.store_id, &parsed.code, 20, 0, true)?;
-        Ok(ScanResult { products, qty, is_exact: false })
+        Ok(ScanResult {
+            products,
+            qty,
+            is_exact: false,
+        })
     })
 }
 
@@ -386,7 +503,13 @@ pub(crate) fn preview_cart(db: &Db, ctx: &Ctx, cart: &CartInput) -> ApiResult<Ca
 
 // ---------- Sale ----------
 
-pub(crate) fn complete_sale(db: &Db, ctx: &Ctx, cart: &CartInput, payments: Vec<PaymentInput>, idempotency_key: &str) -> ApiResult<Sale> {
+pub(crate) fn complete_sale(
+    db: &Db,
+    ctx: &Ctx,
+    cart: &CartInput,
+    payments: Vec<PaymentInput>,
+    idempotency_key: &str,
+) -> ApiResult<Sale> {
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::SALE_CREATE)?;
         let key = idempotency_key.trim();
@@ -658,15 +781,37 @@ fn load_sale(conn: &Connection, id: &str) -> ApiResult<Sale> {
         sale.customer = load_customer(conn, &cid).ok();
     }
     sale.preview.needs_prescription = sale.prescription.is_some();
-    sale.preview.lines = query_all(conn, &format!("SELECT {LINE_COLS} FROM sale_line WHERE sale_id=?1 ORDER BY line_no"), [id], priced_line_from_row)?;
-    sale.payments = query_all(conn, "SELECT mode,amount,reference FROM payment WHERE sale_id=?1 AND kind='SALE' ORDER BY rowid", [id], |r| {
-        Ok(PaymentInput { mode: parse_mode(&r.get::<_, String>(0)?), amount: r.get(1)?, reference: r.get(2)? })
-    })?;
+    sale.preview.lines = query_all(
+        conn,
+        &format!("SELECT {LINE_COLS} FROM sale_line WHERE sale_id=?1 ORDER BY line_no"),
+        [id],
+        priced_line_from_row,
+    )?;
+    sale.payments = query_all(
+        conn,
+        "SELECT mode,amount,reference FROM payment WHERE sale_id=?1 AND kind='SALE' ORDER BY rowid",
+        [id],
+        |r| {
+            Ok(PaymentInput {
+                mode: parse_mode(&r.get::<_, String>(0)?),
+                amount: r.get(1)?,
+                reference: r.get(2)?,
+            })
+        },
+    )?;
     // Show the cash that the customer gave: net amount plus the change.
     if sale.change_due > 0 {
-        match sale.payments.iter_mut().find(|x| x.mode == PaymentMode::Cash) {
+        match sale
+            .payments
+            .iter_mut()
+            .find(|x| x.mode == PaymentMode::Cash)
+        {
             Some(cash) => cash.amount += sale.change_due,
-            None => sale.payments.push(PaymentInput { mode: PaymentMode::Cash, amount: sale.change_due, reference: String::new() }),
+            None => sale.payments.push(PaymentInput {
+                mode: PaymentMode::Cash,
+                amount: sale.change_due,
+                reference: String::new(),
+            }),
         }
     }
     Ok(sale)
@@ -700,7 +845,15 @@ pub(crate) fn held_sales(db: &Db, ctx: &Ctx) -> ApiResult<Vec<HeldSale>> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
         rows.into_iter()
-            .map(|(id, label, at, json, total)| Ok(HeldSale { id, label, at, cart: serde_json::from_str(&json).map_err(internal)?, total }))
+            .map(|(id, label, at, json, total)| {
+                Ok(HeldSale {
+                    id,
+                    label,
+                    at,
+                    cart: serde_json::from_str(&json).map_err(internal)?,
+                    total,
+                })
+            })
             .collect()
     })
 }
@@ -708,24 +861,46 @@ pub(crate) fn held_sales(db: &Db, ctx: &Ctx) -> ApiResult<Vec<HeldSale>> {
 pub(crate) fn resume_sale(db: &Db, ctx: &Ctx, held_id: &Id) -> ApiResult<CartInput> {
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::SALE_CREATE)?;
-        let json: Option<String> =
-            opt(tx.query_row("SELECT cart_json FROM held_sale WHERE id=?1 AND store_id=?2", params![held_id, ctx.store_id], |r| r.get(0)))?;
+        let json: Option<String> = opt(tx.query_row(
+            "SELECT cart_json FROM held_sale WHERE id=?1 AND store_id=?2",
+            params![held_id, ctx.store_id],
+            |r| r.get(0),
+        ))?;
         let json = json.ok_or_else(|| ApiError::NotFound("held sale".into()))?;
         let cart: CartInput = serde_json::from_str(&json).map_err(internal)?;
-        tx.execute("DELETE FROM held_sale WHERE id=?1", [held_id]).map_err(internal)?;
+        tx.execute("DELETE FROM held_sale WHERE id=?1", [held_id])
+            .map_err(internal)?;
         Ok(cart)
     })
 }
 
 // ---------- Read ----------
 
+pub(crate) fn customer(db: &Db, id: &Id) -> ApiResult<Customer> {
+    db.with_conn(|c| load_customer(c, id))
+}
+
 pub(crate) fn sale(db: &Db, id: &Id) -> ApiResult<Sale> {
     db.with_conn(|c| load_sale(c, id))
 }
 
-pub(crate) fn search_sales(db: &Db, ctx: &Ctx, query: &str, from: &str, to: &str, limit: u32) -> ApiResult<Vec<SaleSummary>> {
+pub(crate) fn search_sales(
+    db: &Db,
+    ctx: &Ctx,
+    query: &str,
+    from: &str,
+    to: &str,
+    limit: u32,
+) -> ApiResult<Vec<SaleSummary>> {
     let limit = if limit == 0 { 100 } else { limit.min(5000) };
-    let q = format!("%{}%", query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let q = format!(
+        "%{}%",
+        query
+            .trim()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
     db.with_conn(|c| {
         query_all(
             c,
@@ -753,11 +928,13 @@ pub(crate) fn search_sales(db: &Db, ctx: &Ctx, query: &str, from: &str, to: &str
 
 pub(crate) fn void_sale(db: &Db, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiResult<Sale> {
     if reason.trim().is_empty() {
-        return Err(ApiError::Validation("Enter the reason for the cancellation.".into()));
+        return Err(ApiError::Validation(
+            "Enter the reason for the cancellation.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::SALE_VOID)?;
-        let row: Option<(String, String, Option<String>, String, Option<String>)> = opt(tx.query_row(
+        let row: Option<VoidSaleRow> = opt(tx.query_row(
             "SELECT status,store_id,shift_id,bill_no,customer_id FROM sale WHERE id=?1",
             [sale_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
@@ -832,10 +1009,17 @@ pub(crate) fn void_sale(db: &Db, ctx: &Ctx, sale_id: &Id, reason: &str) -> ApiRe
 
 pub(crate) fn return_sale(db: &Db, ctx: &Ctx, input: ReturnInput) -> ApiResult<SaleReturn> {
     if input.lines.is_empty() || input.lines.iter().any(|l| l.qty <= 0) {
-        return Err(ApiError::Validation("Add one line or more with a quantity above zero.".into()));
+        return Err(ApiError::Validation(
+            "Add one line or more with a quantity above zero.".into(),
+        ));
     }
-    if matches!(input.refund_mode, PaymentMode::Voucher | PaymentMode::Loyalty) {
-        return Err(ApiError::Validation("Use cash, UPI, card, khata, or a credit note for the refund.".into()));
+    if matches!(
+        input.refund_mode,
+        PaymentMode::Voucher | PaymentMode::Loyalty
+    ) {
+        return Err(ApiError::Validation(
+            "Use cash, UPI, card, khata, or a credit note for the refund.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::SALE_RETURN)?;
@@ -1031,14 +1215,23 @@ fn give_refund(tx: &Connection, ctx: &Ctx, job: &RefundJob) -> ApiResult<Vec<Pay
             params![new_id(), job.store_id, job.shift_id, job.at, job.sale_id, job.return_id, mode_name(mode), -amount, reference],
         )
         .map_err(internal)?;
-        match refunds.iter_mut().find(|r| r.mode == mode && r.reference == reference) {
+        match refunds
+            .iter_mut()
+            .find(|r| r.mode == mode && r.reference == reference)
+        {
             Some(r) => r.amount += amount,
-            None => refunds.push(PaymentInput { mode, amount, reference: reference.to_string() }),
+            None => refunds.push(PaymentInput {
+                mode,
+                amount,
+                reference: reference.to_string(),
+            }),
         }
         Ok(())
     };
     let khata_credit = |amount: Micros| -> ApiResult<()> {
-        let cid = job.customer_id.ok_or_else(|| ApiError::Validation("The bill has no customer. A khata refund is not possible.".into()))?;
+        let cid = job.customer_id.ok_or_else(|| {
+            ApiError::Validation("The bill has no customer. A khata refund is not possible.".into())
+        })?;
         tx.execute(
             "INSERT INTO khata_entry(id,customer_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
              VALUES(?1,?2,?3,?4,'RETURN',?5,?6,0,?7,?8,?9,?4,?4)",
@@ -1106,8 +1299,15 @@ pub(crate) fn upi_uri(db: &Db, _ctx: &Ctx, amount: Micros, note: &str) -> ApiRes
     db.with_conn(|c| {
         let settings = db::org_settings(c)?;
         if settings.upi_vpa.trim().is_empty() {
-            return Err(ApiError::Validation("Set the UPI ID in the settings first.".into()));
+            return Err(ApiError::Validation(
+                "Set the UPI ID in the settings first.".into(),
+            ));
         }
-        Ok(rasidu_core::upi::upi_uri(settings.upi_vpa.trim(), &settings.org_name, amount, note))
+        Ok(rasidu_core::upi::upi_uri(
+            settings.upi_vpa.trim(),
+            &settings.org_name,
+            amount,
+            note,
+        ))
     })
 }

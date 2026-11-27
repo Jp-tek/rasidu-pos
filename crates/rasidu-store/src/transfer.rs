@@ -34,7 +34,13 @@ fn load(conn: &Connection, id: &str) -> ApiResult<StockTransfer> {
         .map_err(internal)?;
     let rows = st
         .query_map(params![id], |r| {
-            Ok(TransferLine { lot_id: r.get(0)?, product_name: r.get(1)?, batch_no: r.get(2)?, qty: r.get(3)?, received_qty: r.get(4)? })
+            Ok(TransferLine {
+                lot_id: r.get(0)?,
+                product_name: r.get(1)?,
+                batch_no: r.get(2)?,
+                qty: r.get(3)?,
+                received_qty: r.get(4)?,
+            })
         })
         .map_err(internal)?;
     t.lines = rows.collect::<Result<Vec<_>, _>>().map_err(internal)?;
@@ -42,16 +48,26 @@ fn load(conn: &Connection, id: &str) -> ApiResult<StockTransfer> {
 }
 
 /// Sends lots from the store of the context. Stock leaves the sender now.
-pub(crate) fn create_transfer(db: &Db, ctx: &Ctx, to_store_id: &Id, lines: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> {
+pub(crate) fn create_transfer(
+    db: &Db,
+    ctx: &Ctx,
+    to_store_id: &Id,
+    lines: Vec<(Id, Milli)>,
+    note: &str,
+) -> ApiResult<StockTransfer> {
     crate::admin::check(db, ctx, rasidu_core::perm::STOCK_ADJUST)?;
     if lines.is_empty() {
         return Err(ApiError::Validation("add at least one lot".into()));
     }
     if *to_store_id == ctx.store_id {
-        return Err(ApiError::Validation("the receiving store must be a different store".into()));
+        return Err(ApiError::Validation(
+            "the receiving store must be a different store".into(),
+        ));
     }
     if lines.iter().any(|(_, q)| *q <= 0) {
-        return Err(ApiError::Validation("each quantity must be more than zero".into()));
+        return Err(ApiError::Validation(
+            "each quantity must be more than zero".into(),
+        ));
     }
     db.with_tx(|tx| {
         let n: i64 = tx
@@ -128,7 +144,13 @@ pub(crate) fn transfers(db: &Db, ctx: &Ctx, limit: u32) -> ApiResult<Vec<StockTr
 /// Receives a transfer in the receiving store. `received` gives (source lot id, qty).
 /// A lot that is not in `received` counts as received in full.
 /// A short receipt adds a discrepancy line to the note.
-pub(crate) fn receive_transfer(db: &Db, ctx: &Ctx, transfer_id: &Id, received: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> {
+pub(crate) fn receive_transfer(
+    db: &Db,
+    ctx: &Ctx,
+    transfer_id: &Id,
+    received: Vec<(Id, Milli)>,
+    note: &str,
+) -> ApiResult<StockTransfer> {
     crate::admin::check(db, ctx, rasidu_core::perm::STOCK_ADJUST)?;
     db.with_tx(|tx| {
         let before = load(tx, transfer_id)?;

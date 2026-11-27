@@ -75,7 +75,9 @@ pub fn qr_code(data: &[u8], module_size: u8) -> Vec<u8> {
 }
 
 /// The cash drawer connector pin that the printer pulses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum DrawerPin {
     /// Connector pin 2 (the usual drawer).
     #[default]
@@ -116,7 +118,10 @@ mod tests {
         let len = usize::from(cmd[pos + 3]) + 256 * usize::from(cmd[pos + 4]);
         assert_eq!(len, 303);
         assert_eq!(&cmd[pos + 8..pos + 8 + 300], &data[..]);
-        assert_eq!(&cmd[cmd.len() - 8..], &[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]);
+        assert_eq!(
+            &cmd[cmd.len() - 8..],
+            &[0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]
+        );
         assert_eq!(cmd.len(), 9 + 8 + 8 + 8 + 300 + 8);
     }
 

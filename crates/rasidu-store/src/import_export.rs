@@ -56,7 +56,8 @@ fn fields(kind: &str) -> ApiResult<&'static [&'static str]> {
 }
 
 fn read(csv_path: &str) -> ApiResult<Vec<Vec<String>>> {
-    let text = std::fs::read_to_string(csv_path).map_err(|e| ApiError::Validation(format!("cannot read the file: {e}")))?;
+    let text = std::fs::read_to_string(csv_path)
+        .map_err(|e| ApiError::Validation(format!("cannot read the file: {e}")))?;
     let rows = parse_csv(&text);
     if rows.is_empty() {
         return Err(ApiError::Validation("the file is empty".into()));
@@ -65,7 +66,10 @@ fn read(csv_path: &str) -> ApiResult<Vec<Vec<String>>> {
 }
 
 fn norm(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase()
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
 }
 
 pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<ImportPreview> {
@@ -79,7 +83,10 @@ pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<I
             let key = norm(t);
             let idx = headers.iter().position(|h| {
                 let h = norm(h);
-                h == key || (key == "phone" && h.contains("mobile")) || (key == "price" && h.contains("selling")) || (!h.is_empty() && h.starts_with(&key))
+                h == key
+                    || (key == "phone" && h.contains("mobile"))
+                    || (key == "price" && h.contains("selling"))
+                    || (!h.is_empty() && h.starts_with(&key))
             });
             (t.trim_end_matches('*').to_string(), idx)
         })
@@ -94,10 +101,16 @@ pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<I
 
 /// Parses a rupee amount such as "1,234.50" or "₹ 99" into micros, without floating point.
 pub(crate) fn parse_money(s: &str) -> Option<Micros> {
-    if !s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | ' ' | '₹')) {
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | ' ' | '₹'))
+    {
         return None;
     }
-    let t: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+    let t: String = s
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+        .collect();
     if t.is_empty() {
         return Some(0);
     }
@@ -113,7 +126,13 @@ pub(crate) fn parse_money(s: &str) -> Option<Micros> {
     Some(if neg { -v } else { v })
 }
 
-pub(crate) fn import_run(db: &Db, ctx: &Ctx, kind: &str, csv_path: &str, mapping: Vec<(String, Option<usize>)>) -> ApiResult<ImportResult> {
+pub(crate) fn import_run(
+    db: &Db,
+    ctx: &Ctx,
+    kind: &str,
+    csv_path: &str,
+    mapping: Vec<(String, Option<usize>)>,
+) -> ApiResult<ImportResult> {
     let targets = fields(kind)?;
     let perm = match kind {
         "customers" | "suppliers" => rasidu_core::perm::PARTY_EDIT,
@@ -125,7 +144,9 @@ pub(crate) fn import_run(db: &Db, ctx: &Ctx, kind: &str, csv_path: &str, mapping
     for t in targets.iter().filter(|t| t.ends_with('*')) {
         let name = t.trim_end_matches('*');
         if !mapping.iter().any(|(f, i)| f == name && i.is_some()) {
-            return Err(ApiError::Validation(format!("map a column to the required field '{name}'")));
+            return Err(ApiError::Validation(format!(
+                "map a column to the required field '{name}'"
+            )));
         }
     }
     if kind == "opening_stock" {
@@ -143,7 +164,11 @@ pub(crate) fn import_run(db: &Db, ctx: &Ctx, kind: &str, csv_path: &str, mapping
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default()
         };
-        let money = |f: &str| parse_money(&get(f)).ok_or_else(|| ApiError::Validation(format!("'{}' is not a valid amount for {f}", get(f))));
+        let money = |f: &str| {
+            parse_money(&get(f)).ok_or_else(|| {
+                ApiError::Validation(format!("'{}' is not a valid amount for {f}", get(f)))
+            })
+        };
         let out: ApiResult<()> = (|| match kind {
             "customers" => {
                 let c = Customer {
@@ -179,10 +204,18 @@ pub(crate) fn import_run(db: &Db, ctx: &Ctx, kind: &str, csv_path: &str, mapping
                     price = mrp;
                 }
                 if mrp > 0 && price > mrp {
-                    return Err(ApiError::Validation("the price is more than the MRP".into()));
+                    return Err(ApiError::Validation(
+                        "the price is more than the MRP".into(),
+                    ));
                 }
-                let reorder = parse_money(&get("reorder_level")).map(|m| m / 1000).unwrap_or(0);
-                let unit = if get("base_unit").is_empty() { "pcs".to_string() } else { get("base_unit") };
+                let reorder = parse_money(&get("reorder_level"))
+                    .map(|m| m / 1000)
+                    .unwrap_or(0);
+                let unit = if get("base_unit").is_empty() {
+                    "pcs".to_string()
+                } else {
+                    get("base_unit")
+                };
                 let barcode = get("barcode");
                 db.with_tx(|tx| {
                     let at = now();
@@ -225,7 +258,12 @@ pub(crate) fn import_run(db: &Db, ctx: &Ctx, kind: &str, csv_path: &str, mapping
 
 /// Imports opening stock. Each good row becomes one line of one opening-stock purchase.
 /// S1's `save_purchase` writes the purchase, lots, and OPENING movements.
-fn import_opening_stock(db: &Db, ctx: &Ctx, rows: &[Vec<String>], mapping: &[(String, Option<usize>)]) -> ApiResult<ImportResult> {
+fn import_opening_stock(
+    db: &Db,
+    ctx: &Ctx,
+    rows: &[Vec<String>],
+    mapping: &[(String, Option<usize>)],
+) -> ApiResult<ImportResult> {
     let mut result = ImportResult::default();
     let mut lines = Vec::new();
     let mut line_rows = Vec::new();
@@ -249,8 +287,14 @@ fn import_opening_stock(db: &Db, ctx: &Ctx, rows: &[Vec<String>], mapping: &[(St
             let qty_text = get("qty").replace(',', "");
             let qty = rasidu_core::money::parse_decimal(&qty_text, MILLI_PER_UNIT)
                 .filter(|q| *q > 0)
-                .ok_or_else(|| ApiError::Validation(format!("'{qty_text}' is not a valid quantity")))?;
-            let money = |f: &str| parse_money(&get(f)).filter(|m| *m >= 0).ok_or_else(|| ApiError::Validation(format!("'{}' is not a valid amount for {f}", get(f))));
+                .ok_or_else(|| {
+                    ApiError::Validation(format!("'{qty_text}' is not a valid quantity"))
+                })?;
+            let money = |f: &str| {
+                parse_money(&get(f)).filter(|m| *m >= 0).ok_or_else(|| {
+                    ApiError::Validation(format!("'{}' is not a valid amount for {f}", get(f)))
+                })
+            };
             let expiry = get("expiry");
             Ok(PurchaseLineInput {
                 product_id,
@@ -279,7 +323,12 @@ fn import_opening_stock(db: &Db, ctx: &Ctx, rows: &[Vec<String>], mapping: &[(St
         return Ok(result);
     }
     let count = lines.len() as u32;
-    let input = PurchaseInput { supplier_id: None, invoice_no: "OPENING".into(), lines, ..Default::default() };
+    let input = PurchaseInput {
+        supplier_id: None,
+        invoice_no: "OPENING".into(),
+        lines,
+        ..Default::default()
+    };
     match crate::purchase::save_purchase(db, ctx, input) {
         Ok(_) => result.imported += count,
         Err(e) => {
@@ -412,7 +461,13 @@ fn item_list(rows: &[TaxRow]) -> serde_json::Value {
 /// B2C Large limit for an inter-state invoice: 1 lakh rupees.
 const B2CL_LIMIT: Micros = 100_000 * MICROS_PER_RUPEE;
 
-pub(crate) fn export_gstr1_json(db: &Db, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+pub(crate) fn export_gstr1_json(
+    db: &Db,
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    path: &str,
+) -> ApiResult<()> {
     crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
     let (f, t) = date_bounds(from, to);
     let text = db.with_conn(|conn| {
@@ -611,7 +666,11 @@ fn tally_ledger(out: &mut String, ledger: &str, debit: Micros) {
     if debit == 0 {
         return;
     }
-    let (deemed, amount) = if debit > 0 { ("Yes", -debit) } else { ("No", -debit) };
+    let (deemed, amount) = if debit > 0 {
+        ("Yes", -debit)
+    } else {
+        ("No", -debit)
+    };
     out.push_str(&format!(
         "     <ALLLEDGERENTRIES.LIST>\n      <LEDGERNAME>{}</LEDGERNAME>\n      <ISDEEMEDPOSITIVE>{deemed}</ISDEEMEDPOSITIVE>\n      <AMOUNT>{}</AMOUNT>\n     </ALLLEDGERENTRIES.LIST>\n",
         xml_escape(ledger),
@@ -620,7 +679,15 @@ fn tally_ledger(out: &mut String, ledger: &str, debit: Micros) {
 }
 
 /// Writes one voucher. `entries` = (ledger, debit amount); credits are negative.
-fn tally_voucher(out: &mut String, kind: &str, date: &str, number: &str, party: &str, narration: &str, entries: &[(String, Micros)]) {
+fn tally_voucher(
+    out: &mut String,
+    kind: &str,
+    date: &str,
+    number: &str,
+    party: &str,
+    narration: &str,
+    entries: &[(String, Micros)],
+) {
     out.push_str(&format!(
         "   <TALLYMESSAGE xmlns:UDF=\"TallyUDF\">\n    <VOUCHER VCHTYPE=\"{k}\" ACTION=\"Create\">\n     <DATE>{d}</DATE>\n     <VOUCHERTYPENAME>{k}</VOUCHERTYPENAME>\n     <VOUCHERNUMBER>{n}</VOUCHERNUMBER>\n     <PARTYLEDGERNAME>{p}</PARTYLEDGERNAME>\n     <NARRATION>{r}</NARRATION>\n",
         k = xml_escape(kind),
@@ -636,10 +703,20 @@ fn tally_voucher(out: &mut String, kind: &str, date: &str, number: &str, party: 
 }
 
 fn mode_ledger(mode: &str) -> String {
-    if mode == "Cash" { "Cash".into() } else { "Bank".into() }
+    if mode == "Cash" {
+        "Cash".into()
+    } else {
+        "Bank".into()
+    }
 }
 
-pub(crate) fn export_tally_xml(db: &Db, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+pub(crate) fn export_tally_xml(
+    db: &Db,
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    path: &str,
+) -> ApiResult<()> {
     crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
     let (f, t) = date_bounds(from, to);
     let body = db.with_conn(|conn| {
