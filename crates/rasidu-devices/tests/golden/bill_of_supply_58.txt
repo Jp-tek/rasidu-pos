@@ -1,0 +1,32 @@
+         Gupta Medicals
+     GSTIN: 09AAAPG1234K1Z2
+       DL No: UP-20B-1234
+       DL No: UP-21B-1235
+--------------------------------
+         BILL OF SUPPLY
+Bill No: M-118  27-11-2026 18:45
+Patient: R. K. Verma
+Doctor: Dr. S. Khan
+--------------------------------
+Item/Qty        Rate      Amount
+--------------------------------
+1. Paracetamol 650 mg Tablet
+   Batch:PC2411 Exp:10/27
+   MRP:2.10
+15 tab          2.00       30.00
+--------------------------------
+Items: 1
+Subtotal                   30.00
+================================
+TOTAL                   Rs.30.00
+================================
+UPI                        30.00
+
+    You saved Rs.1.50 on MRP
+
+            [UPI QR]
+      Scan to pay with UPI
+
+Composition taxable person, not
+   eligible to collect tax on
+           supplies.

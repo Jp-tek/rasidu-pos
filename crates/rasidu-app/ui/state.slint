@@ -1,0 +1,148 @@
+// Shared data types and globals. Rust fills the properties and handles the callbacks.
+
+export struct TableColumn { title: string, weight: float, right: bool }
+// tone: 0 normal, 1 muted, 2 danger, 3 success.
+export struct TableRow { id: string, cells: [string], tone: int }
+export struct ActionDef { id: string, label: string, kind: string, key: string }
+export struct KV { label: string, value: string }
+// kind: "text" | "password" | "bool" | "choice" | "info".
+export struct FormField { key: string, label: string, value: string, kind: string, options: [string], hint: string }
+export struct CartRow { key: string, name: string, sub: string, qty: string, unit: string, price: string, discount: string, total: string, warn: bool }
+export struct Tender { mode: string, amount: string, reference: string }
+
+export global Shell {
+    // "loading" | "onboarding" | "login" | "main" | "fatal"
+    in-out property <string> view: "loading";
+    in-out property <string> page: "home";
+    // "" | "form" | "picker" | "payment"
+    in-out property <string> modal: "";
+    in property <string> store-name;
+    in property <string> user-name;
+    in property <string> shift-text: "No shift";
+    in property <bool> shift-open;
+    in property <string> sync-text: "Sync off";
+    in property <string> fatal-text;
+    in-out property <string> toast-text;
+    in-out property <int> toast-tone;
+    callback navigate(string);
+    callback toggle-theme();
+    callback logout();
+    callback escape();
+}
+
+export global Auth {
+    in property <bool> busy;
+    in property <string> error;
+    in property <[TableRow]> users;
+    callback onboard(string, string, string, string, string, string, string, string, string, bool);
+    callback login(string, string);
+    callback login-pin(string, string);
+}
+
+export global Page {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> message;
+    in property <[string]> tabs;
+    in-out property <int> tab;
+    in property <bool> show-search;
+    in property <string> search-placeholder: "Search";
+    in property <bool> show-dates;
+    in-out property <string> query;
+    in-out property <string> date-from;
+    in-out property <string> date-to;
+    in property <[ActionDef]> actions;
+    in property <[KV]> stats;
+    in property <[TableColumn]> columns;
+    in property <float> total-weight: 1;
+    in property <[TableRow]> rows;
+    in property <[string]> totals;
+    in-out property <int> selected: -1;
+    in property <bool> has-more;
+    in property <bool> show-detail;
+    in property <string> detail-title;
+    in property <[KV]> detail-kv;
+    in property <[ActionDef]> detail-actions;
+    in property <[TableColumn]> detail-columns;
+    in property <float> detail-total-weight: 1;
+    in property <[TableRow]> detail-rows;
+    callback tab-changed(int);
+    callback search(string);
+    callback action(string);
+    callback row-selected(int);
+    callback row-activated(int);
+    callback detail-action(string);
+    callback load-more();
+}
+
+export global Form {
+    in property <string> title;
+    in property <string> note;
+    in property <string> submit-label: "Save";
+    in property <string> error;
+    in property <bool> busy;
+    in property <[FormField]> fields;
+    callback field-changed(int, string);
+    callback submit();
+    callback cancel();
+}
+
+export global Picker {
+    in property <string> title;
+    in property <string> placeholder: "Search";
+    in property <string> action-label;
+    in property <[TableRow]> rows;
+    in-out property <int> selected;
+    callback search(string);
+    callback chosen(int);
+    callback action(string);
+    callback cancel();
+}
+
+export global Checkout {
+    in property <[CartRow]> lines;
+    in-out property <int> selected: -1;
+    in property <[TableRow]> results;
+    in-out property <int> result-selected;
+    in-out property <string> input;
+    in property <string> customer-name;
+    in property <string> customer-sub;
+    in property <string> subtotal;
+    in property <string> discount;
+    in property <string> taxable;
+    in property <[KV]> taxes;
+    in property <string> round-off;
+    in property <string> total: "0.00";
+    in property <string> item-count: "0 items";
+    in property <string> blockers;
+    in property <string> offers;
+    in property <int> held-count;
+    callback input-edited(string);
+    callback input-accepted(string);
+    callback result-clicked(int);
+    // "pay" | "hold" | "resume" | "customer" | "complete" | "line" | "bill-discount" | "remove" | "clear" | "plus" | "minus" | "open-shift" | "clear-customer"
+    callback command(string);
+}
+
+export global Pay {
+    in property <string> total;
+    in property <string> remaining;
+    in property <string> change;
+    in property <bool> can-complete;
+    in property <[Tender]> tenders;
+    in property <[string]> modes;
+    in property <string> mode: "Cash";
+    in-out property <string> amount;
+    in-out property <string> reference;
+    in property <string> reference-label: "Reference";
+    in property <image> qr;
+    in property <bool> has-qr;
+    in property <string> hint;
+    in property <string> error;
+    in property <bool> busy;
+    callback set-mode(string);
+    callback add-tender();
+    callback remove-tender(int);
+    callback complete(bool);
+    callback cancel();
+}

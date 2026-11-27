@@ -1,0 +1,60 @@
+// Modal and Toast.
+import { Theme } from "../theme.slint";
+import { Heading, Muted } from "base.slint";
+
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    in property <length> card-width: 480px;
+    background: Theme.overlay;
+    // This TouchArea stops clicks on the page below.
+    TouchArea { }
+    Rectangle {
+        width: min(root.card-width, root.width - 2 * Theme.s6);
+        height: min(lay.preferred-height, root.height - 2 * Theme.s6);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.popover;
+        border-radius: Theme.radius-container;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #0000004D;
+        clip: true;
+        lay := VerticalLayout {
+            padding: Theme.s5;
+            spacing: Theme.s3;
+            Heading { text: root.title; }
+            if root.note != "": Muted {
+                text: root.note;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+            @children
+        }
+    }
+}
+
+// tone: 0 neutral, 2 error, 3 success.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <int> tone;
+    width: min(t.preferred-width + 2 * Theme.s4, 640px);
+    height: 44px;
+    border-radius: Theme.radius-element;
+    background: tone == 2 ? Theme.error : tone == 3 ? Theme.success : Theme.inverted;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: #00000040;
+    t := Text {
+        x: Theme.s4;
+        width: parent.width - 2 * Theme.s4;
+        text: root.text;
+        color: root.tone == 2 ? Theme.on-error : root.tone == 3 ? #FFFFFF : Theme.text-on-inverted;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}

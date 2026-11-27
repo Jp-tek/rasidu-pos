@@ -1,0 +1,223 @@
+// Checkout screen (SELL-01 to SELL-14). The universal input keeps the focus.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Checkout, Shell } from "state.slint";
+import { Btn, Card, Heading, Muted, Label, KeyChip, Tag } from "components/base.slint";
+import { TextField } from "components/inputs.slint";
+
+component TotalRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: 22px;
+    Muted { text: root.label; font-size: Theme.font-base; }
+    Label { text: root.value; horizontal-alignment: right; }
+}
+
+export component CheckoutView inherits Rectangle {
+    public function focus-scan() { scan.focus-input(); }
+    init => { scan.focus-input(); }
+    FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (Shell.modal != "") { return reject; }
+            if (e.text == Key.DownArrow) {
+                if (Checkout.results.length > 0) {
+                    Checkout.result-selected = min(Checkout.result-selected + 1, Checkout.results.length - 1);
+                } else if (Checkout.selected < Checkout.lines.length - 1) {
+                    Checkout.selected += 1;
+                }
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                if (Checkout.results.length > 0) {
+                    Checkout.result-selected = max(Checkout.result-selected - 1, 0);
+                } else if (Checkout.selected > 0) {
+                    Checkout.selected -= 1;
+                }
+                return accept;
+            }
+            if (Checkout.input == "" && (e.text == "+" || e.text == "=")) { Checkout.command("plus"); return accept; }
+            if (Checkout.input == "" && e.text == "-") { Checkout.command("minus"); return accept; }
+            return reject;
+        }
+        key-pressed(e) => {
+            if (Shell.modal != "") { return reject; }
+            if (e.text == Key.F2) { Checkout.command("pay"); return accept; }
+            if (e.text == Key.F3) { Checkout.command("resume"); return accept; }
+            if (e.text == Key.F4) { Checkout.command("hold"); return accept; }
+            if (e.text == Key.F6) { Checkout.command("customer"); return accept; }
+            if (e.text == Key.F7) { Checkout.command("line"); return accept; }
+            if (e.text == Key.F8) { Checkout.command("bill-discount"); return accept; }
+            if (e.text == Key.F9) { Checkout.command("complete"); return accept; }
+            if (e.text == Key.Escape) {
+                if (Checkout.input != "") {
+                    Checkout.input = "";
+                    Checkout.input-edited("");
+                } else {
+                    Checkout.command("remove");
+                }
+                return accept;
+            }
+            return reject;
+        }
+        HorizontalLayout {
+            padding: Theme.s4;
+            spacing: Theme.s4;
+            // Left: input, results, cart.
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                scan := TextField {
+                    large: true;
+                    text <=> Checkout.input;
+                    placeholder: "Scan a barcode, or type a name, SKU or 3*code. Press Enter to add.";
+                    edited(t) => { Checkout.input-edited(t); }
+                    accepted(t) => { Checkout.input-accepted(t); }
+                }
+                if !Shell.shift-open: Rectangle {
+                    height: 44px;
+                    border-radius: Theme.radius-element;
+                    background: Theme.warning-muted;
+                    HorizontalLayout {
+                        padding-left: Theme.s3;
+                        padding-right: Theme.s1;
+                        spacing: Theme.s3;
+                        Text { text: "No open shift. Open a shift before you make a bill."; color: Theme.text-warning; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Btn { text: "Open shift"; clicked => { Checkout.command("open-shift"); } } }
+                    }
+                }
+                if Checkout.results.length > 0: Card {
+                    height: min(Checkout.results.length * 40px + 2px, 242px);
+                    clip: true;
+                    ListView {
+                        for r[i] in Checkout.results: Rectangle {
+                            height: 40px;
+                            background: i == Checkout.result-selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                            rta := TouchArea { clicked => { Checkout.result-clicked(i); } }
+                            HorizontalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3;
+                                spacing: Theme.s3;
+                                Label { text: r.cells[0]; horizontal-stretch: 3; }
+                                Muted { text: r.cells[1]; horizontal-stretch: 2; }
+                                Muted { text: r.cells[2]; width: 110px; horizontal-alignment: right; color: r.tone == 2 ? Theme.error : Theme.text-secondary; }
+                                Label { text: r.cells[3]; width: 100px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                            }
+                        }
+                    }
+                }
+                Card {
+                    vertical-stretch: 1;
+                    clip: true;
+                    VerticalLayout {
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.muted;
+                            HorizontalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3 + 14px;
+                                spacing: Theme.s2;
+                                Muted { text: "Item"; horizontal-stretch: 1; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Qty"; width: 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Price"; width: 90px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Disc."; width: 80px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                Muted { text: "Total"; width: 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                            }
+                        }
+                        if Checkout.lines.length == 0: Rectangle {
+                            Muted { text: "The bill is empty. Scan or search to add items."; font-size: Theme.font-base; horizontal-alignment: center; }
+                        }
+                        if Checkout.lines.length > 0: ListView {
+                            for l[i] in Checkout.lines: Rectangle {
+                                height: 48px;
+                                background: i == Checkout.selected ? Theme.accent-muted : lta.has-hover ? Theme.overlay-hover : transparent;
+                                lta := TouchArea {
+                                    clicked => { Checkout.selected = i; }
+                                    double-clicked => { Checkout.selected = i; Checkout.command("line"); }
+                                }
+                                Rectangle {
+                                    visible: i == Checkout.selected;
+                                    x: 0; width: 3px;
+                                    background: Theme.accent;
+                                }
+                                HorizontalLayout {
+                                    padding-left: Theme.s3;
+                                    padding-right: Theme.s3;
+                                    spacing: Theme.s2;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Label { text: l.name; font-weight: Theme.weight-medium; }
+                                        Muted { text: l.sub; color: l.warn ? Theme.error : Theme.text-secondary; }
+                                    }
+                                    Label { text: l.qty + " " + l.unit; width: 90px; horizontal-alignment: right; }
+                                    Label { text: l.price; width: 90px; horizontal-alignment: right; }
+                                    Label { text: l.discount; width: 80px; horizontal-alignment: right; color: Theme.text-secondary; }
+                                    Label { text: l.total; width: 110px; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                                }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Btn { text: "Edit line"; key-hint: "F7"; clicked => { Checkout.command("line"); } }
+                    Btn { text: "Remove line"; key-hint: "Esc"; clicked => { Checkout.command("remove"); } }
+                    Btn { text: "Bill discount"; key-hint: "F8"; clicked => { Checkout.command("bill-discount"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Muted { text: "+ / − change quantity   ↑ ↓ select"; horizontal-stretch: 0; }
+                }
+            }
+            // Right: customer, totals, actions.
+            VerticalLayout {
+                width: 340px;
+                spacing: Theme.s3;
+                Card {
+                    height: 64px;
+                    HorizontalLayout {
+                        padding: Theme.s3;
+                        spacing: Theme.s2;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Label { text: Checkout.customer-name == "" ? "Walk-in customer" : Checkout.customer-name; font-weight: Theme.weight-medium; }
+                            Muted { text: Checkout.customer-name == "" ? "No customer" : Checkout.customer-sub; }
+                        }
+                        VerticalLayout { alignment: center; Btn { text: "Customer"; key-hint: "F6"; clicked => { Checkout.command("customer"); } } }
+                    }
+                }
+                Card {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: Theme.s4;
+                        spacing: Theme.s1;
+                        Muted { text: Checkout.item-count; }
+                        Rectangle { height: Theme.s2; }
+                        TotalRow { label: "Subtotal"; value: Checkout.subtotal; }
+                        TotalRow { label: "Discount"; value: Checkout.discount; }
+                        TotalRow { label: "Taxable"; value: Checkout.taxable; }
+                        for t in Checkout.taxes: TotalRow { label: t.label; value: t.value; }
+                        TotalRow { label: "Round-off"; value: Checkout.round-off; }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        HorizontalLayout {
+                            height: 52px;
+                            Label { text: "Total"; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; }
+                            Text { text: "₹" + Checkout.total; color: Theme.text-primary; font-size: Theme.font-4xl; font-weight: Theme.weight-semibold; horizontal-alignment: right; vertical-alignment: center; }
+                        }
+                        if Checkout.offers != "": Text { text: Checkout.offers; color: Theme.text-success; font-size: Theme.font-sm; wrap: word-wrap; }
+                        if Checkout.blockers != "": Text { text: Checkout.blockers; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+                Btn { text: "Payment"; kind: "primary"; large: true; key-hint: "F2"; clicked => { Checkout.command("pay"); } }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Btn { text: "Hold"; key-hint: "F4"; horizontal-stretch: 1; clicked => { Checkout.command("hold"); } }
+                    Btn { text: Checkout.held-count > 0 ? "Resume (" + Checkout.held-count + ")" : "Resume"; key-hint: "F3"; horizontal-stretch: 1; clicked => { Checkout.command("resume"); } }
+                }
+                Btn { text: "Complete and print"; key-hint: "F9"; clicked => { Checkout.command("complete"); } }
+            }
+        }
+    }
+}

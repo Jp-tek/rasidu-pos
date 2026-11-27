@@ -1,0 +1,138 @@
+// App shell: sidebar, top bar, page host, modal host, toast.
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender } from "state.slint";
+import { Btn, Heading, Muted, Label, SidebarItem, Tag, Card } from "components/base.slint";
+import { Toast } from "components/overlays.slint";
+import { OnboardingView } from "onboarding.slint";
+import { LoginView } from "login.slint";
+import { CheckoutView } from "checkout.slint";
+import { DataPageView } from "data_page.slint";
+import { FormModal, PickerModal, PaymentModal } from "modals.slint";
+
+export { Theme, Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender }
+
+struct NavItem { id: string, label: string, key: string }
+
+export component AppWindow inherits Window {
+    title: "Rasidu";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 1024px;
+    min-height: 640px;
+    background: Theme.body;
+    default-font-size: Theme.font-base;
+
+    private property <[NavItem]> nav: [
+        { id: "home", label: "Home", key: "" },
+        { id: "sell", label: "Sell", key: "F1" },
+        { id: "bills", label: "Bills", key: "" },
+        { id: "products", label: "Products", key: "" },
+        { id: "inventory", label: "Inventory", key: "" },
+        { id: "purchases", label: "Purchases", key: "" },
+        { id: "customers", label: "Customers", key: "" },
+        { id: "suppliers", label: "Suppliers", key: "" },
+        { id: "offers", label: "Offers", key: "" },
+        { id: "reports", label: "Reports", key: "" },
+        { id: "shift", label: "Shift", key: "" },
+        { id: "settings", label: "Settings", key: "" },
+    ];
+
+    // Puts the focus on the main input of the current page.
+    public function refocus() {
+        if (Shell.view == "main" && Shell.modal == "") {
+            if (Shell.page == "sell") { checkout.focus-scan(); } else { datapage.focus-first(); }
+        }
+    }
+
+    Timer {
+        interval: 3.5s;
+        running: Shell.toast-text != "";
+        triggered => { Shell.toast-text = ""; }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Escape && Shell.modal != "") { Shell.escape(); return accept; }
+            if (e.text == Key.F1 && Shell.view == "main" && Shell.modal == "") { Shell.navigate("sell"); return accept; }
+            return reject;
+        }
+
+        if Shell.view == "loading": Muted { text: "Loading…"; font-size: Theme.font-lg; horizontal-alignment: center; }
+        if Shell.view == "fatal": Card {
+            width: min(560px, parent.width - 48px);
+            height: 200px;
+            VerticalLayout {
+                padding: Theme.s6;
+                spacing: Theme.s3;
+                Heading { text: "Rasidu cannot start"; }
+                Text { text: Shell.fatal-text; color: Theme.text-secondary; wrap: word-wrap; }
+            }
+        }
+        if Shell.view == "onboarding": OnboardingView { }
+        if Shell.view == "login": LoginView { }
+
+        HorizontalLayout {
+            visible: Shell.view == "main";
+            // Sidebar
+            Rectangle {
+                width: 196px;
+                background: Theme.surface;
+                VerticalLayout {
+                    padding: Theme.s3;
+                    spacing: Theme.s0-5;
+                    HorizontalLayout {
+                        height: 40px;
+                        padding-left: Theme.s3;
+                        Heading { text: "Rasidu"; font-size: Theme.font-lg; }
+                    }
+                    for n in root.nav: SidebarItem {
+                        text: n.label;
+                        key-hint: n.key;
+                        active: Shell.page == n.id;
+                        clicked => { Shell.navigate(n.id); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    SidebarItem { text: Theme.dark ? "Light mode" : "Dark mode"; clicked => { Shell.toggle-theme(); } }
+                    SidebarItem { text: "Sign out"; clicked => { Shell.logout(); } }
+                }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                // Top bar
+                Rectangle {
+                    height: 48px;
+                    background: Theme.surface;
+                    HorizontalLayout {
+                        padding-left: Theme.s4;
+                        padding-right: Theme.s4;
+                        spacing: Theme.s3;
+                        Label { text: Shell.store-name; font-weight: Theme.weight-semibold; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Tag { text: Shell.shift-text; tone: Shell.shift-open ? 3 : 4; } }
+                        VerticalLayout { alignment: center; Tag { text: Shell.sync-text; tone: 0; } }
+                        Label { text: Shell.user-name; horizontal-stretch: 0; color: Theme.text-secondary; }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    checkout := CheckoutView { visible: Shell.page == "sell"; }
+                    datapage := DataPageView { visible: Shell.page != "sell"; }
+                }
+            }
+        }
+
+        if Shell.modal == "form": FormModal { }
+        if Shell.modal == "picker": PickerModal { }
+        if Shell.modal == "payment": PaymentModal { }
+
+        if Shell.toast-text != "": Toast {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - Theme.s6;
+            text: Shell.toast-text;
+            tone: Shell.toast-tone;
+        }
+    }
+}

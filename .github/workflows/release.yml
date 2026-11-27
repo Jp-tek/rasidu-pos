@@ -1,0 +1,128 @@
+# Release build for Rasidu POS. It starts when you push a tag such as v0.1.0.
+# GitHub runs this file only after the repository is on GitHub.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: rasidu.exe
+            arch_label: x64
+          - name: windows-arm64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            exe: rasidu.exe
+            arch_label: arm64
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            exe: rasidu
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            exe: rasidu
+          - name: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            exe: rasidu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux system packages for Slint and winit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libgl1-mesa-dev libudev-dev libdbus-1-dev
+
+      - name: Build release
+        run: cargo build --release -p rasidu-app --target ${{ matrix.target }}
+
+      - name: Read version from Cargo
+        id: version
+        shell: bash
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(p["version"] for p in d["packages"] if p["name"]=="rasidu-app"))')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "numver=${v%%[-+]*}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows installer (NSIS)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          makensis -V2 -INPUTCHARSET UTF8 `
+            "-DVERSION=${{ steps.version.outputs.version }}" `
+            "-DNUMVER=${{ steps.version.outputs.numver }}" `
+            "-DARCH_LABEL=${{ matrix.arch_label }}" `
+            "-DSRC_EXE=$PWD\target\${{ matrix.target }}\release\rasidu.exe" `
+            "-DOUT_FILE=$PWD\dist\Rasidu-Setup-${{ matrix.arch_label }}.exe" `
+            packaging\windows\rasidu.nsi
+
+      - name: Collect files
+        shell: bash
+        run: |
+          mkdir -p dist
+          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "dist/rasidu-${{ steps.version.outputs.version }}-${{ matrix.name }}${ext}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rasidu-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          draft: true
+          generate_release_notes: true

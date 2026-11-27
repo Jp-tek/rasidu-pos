@@ -1,0 +1,50 @@
+// Login screen (FND-04): password login and PIN quick-switch.
+import { Theme } from "theme.slint";
+import { Auth } from "state.slint";
+import { Btn, Card, Heading, Muted, Label } from "components/base.slint";
+import { TextField } from "components/inputs.slint";
+
+export component LoginView inherits Rectangle {
+    private property <string> pin-user-id;
+    private property <string> pin-user-name;
+    background: Theme.body;
+    init => { user.focus-input(); }
+    Card {
+        width: min(420px, parent.width - 48px);
+        height: lay.preferred-height;
+        lay := VerticalLayout {
+            padding: Theme.s6;
+            spacing: Theme.s3;
+            Heading { text: "Rasidu"; font-size: Theme.font-2xl; }
+            Muted { text: "Sign in to start."; }
+            user := TextField { placeholder: "Username"; accepted => { pass.focus-input(); } }
+            pass := TextField { placeholder: "Password"; password: true; accepted => { Auth.login(user.text, pass.text); } }
+            Btn { text: Auth.busy ? "Please wait…" : "Sign in"; kind: "primary"; enabled: !Auth.busy; clicked => { Auth.login(user.text, pass.text); } }
+            if Auth.users.length > 0: Muted { text: "Quick switch with PIN"; }
+            if Auth.users.length > 0: HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                for u in Auth.users: Btn {
+                    text: u.cells[0];
+                    kind: root.pin-user-id == u.id ? "primary" : "secondary";
+                    clicked => {
+                        root.pin-user-id = u.id;
+                        root.pin-user-name = u.cells[0];
+                        pin.focus-input();
+                    }
+                }
+            }
+            pin := TextField {
+                visible: root.pin-user-id != "";
+                height: root.pin-user-id != "" ? Theme.size-lg : 0px;
+                placeholder: "PIN for " + root.pin-user-name;
+                password: true;
+                accepted => {
+                    Auth.login-pin(root.pin-user-id, self.text);
+                    self.text = "";
+                }
+            }
+            if Auth.error != "": Text { text: Auth.error; color: Theme.error; wrap: word-wrap; }
+        }
+    }
+}

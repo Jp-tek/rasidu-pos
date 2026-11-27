@@ -1,0 +1,48 @@
+// Onboarding screen (FND-03): organisation, profile, store, owner, PIN, demo data.
+import { Theme } from "theme.slint";
+import { Auth } from "state.slint";
+import { Btn, Card, Heading, Muted, Label } from "components/base.slint";
+import { TextField, Select, Check } from "components/inputs.slint";
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: Theme.s3;
+    Label { text: root.label; width: 150px; }
+    @children
+}
+
+export component OnboardingView inherits Rectangle {
+    private property <string> profile: "General";
+    private property <bool> demo: true;
+    background: Theme.body;
+    init => { org.focus-input(); }
+    function go() {
+        Auth.onboard(org.text, root.profile, store.text, state.text, gstin.text, owner.text, user.text, pass.text, pin.text, root.demo);
+    }
+    Card {
+        width: min(640px, parent.width - 48px);
+        height: min(lay.preferred-height, parent.height - 32px);
+        lay := VerticalLayout {
+            padding: Theme.s6;
+            spacing: Theme.s2;
+            Heading { text: "Set up your shop"; font-size: Theme.font-2xl; }
+            Muted { text: "All data stays on this computer."; }
+            Rectangle { height: Theme.s1; }
+            Row { label: "Business name"; org := TextField { placeholder: "Example: Sri Lakshmi Stores"; } }
+            Row { label: "Business type"; Select { options: ["General", "Grocery", "Pharmacy"]; value: root.profile; selected(v) => { root.profile = v; } } }
+            Row { label: "Store name"; store := TextField { placeholder: "Example: Main store"; } }
+            Row { label: "GST state code"; state := TextField { placeholder: "2 digits. Example: 36"; } }
+            Row { label: "GSTIN (optional)"; gstin := TextField { placeholder: "15 characters"; } }
+            Row { label: "Owner name"; owner := TextField { } }
+            Row { label: "Username"; user := TextField { placeholder: "Example: owner"; } }
+            Row { label: "Password"; pass := TextField { password: true; } }
+            Row { label: "PIN (4 to 6 digits)"; pin := TextField { password: true; placeholder: "For quick switch and approvals"; accepted => { root.go(); } } }
+            Check { text: "Load demo products and customers"; checked: root.demo; toggled(v) => { root.demo = v; } }
+            if Auth.error != "": Text { text: Auth.error; color: Theme.error; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                Btn { text: Auth.busy ? "Please wait…" : "Create shop"; kind: "primary"; enabled: !Auth.busy; clicked => { root.go(); } }
+            }
+        }
+    }
+}

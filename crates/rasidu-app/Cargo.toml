@@ -3,6 +3,7 @@ name = "rasidu-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "rasidu"
@@ -10,9 +11,17 @@ path = "src/main.rs"
 
 [dependencies]
 rasidu-api = { path = "../rasidu-api" }
-rasidu-core = { path = "../rasidu-core" }
 rasidu-store = { path = "../rasidu-store" }
 rasidu-sync = { path = "../rasidu-sync" }
 rasidu-devices = { path = "../rasidu-devices" }
 serde.workspace = true
 serde_json.workspace = true
+# Software renderer + winit: no GPU driver is necessary. This is the best choice for low-end PCs.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+directories = "6"
+qrcode = { version = "0.14", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v7"] }
+
+[build-dependencies]
+slint-build = "1.19"

@@ -1,0 +1,99 @@
+// Design tokens. Port of the Astryx default theme (Meta, MIT licence).
+// Source: https://github.com/meta/astryx/blob/main/packages/core/src/theme/tokens.stylex.ts
+// Raw:    https://raw.githubusercontent.com/meta/astryx/HEAD/packages/core/src/theme/tokens.stylex.ts
+// Each colour token `light-dark(a, b)` becomes `dark ? b : a`.
+// Spacing uses 1rem = 16px. The type scale uses a 14px base with ratio 1.2.
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    // Colour: accent
+    out property <color> accent: dark ? #0171E3 : #0064E0;
+    out property <color> accent-muted: dark ? #0082FB3F : #0082FB33;
+    out property <color> on-accent: #FFFFFF;
+    out property <color> text-accent: dark ? #3E9EFB : #0064E0;
+
+    // Colour: surfaces
+    out property <color> body: dark ? #111112 : #F1F4F7;
+    out property <color> surface: dark ? #1F1F22 : #FFFFFF;
+    out property <color> card: dark ? #1F1F22 : #FFFFFF;
+    out property <color> popover: dark ? #28292C : #FFFFFF;
+    out property <color> muted: dark ? #1111127F : #0536590C;
+    out property <color> neutral: dark ? #DFE2E533 : #0536591A;
+    out property <color> inverted: dark ? #FFFFFF : #0A1317;
+    out property <color> overlay: dark ? #11111299 : #01122866;
+    out property <color> overlay-hover: dark ? #FFFFFF0C : #0536590C;
+    out property <color> overlay-pressed: dark ? #FFFFFF19 : #05365919;
+
+    // Colour: text
+    out property <color> text-primary: dark ? #DFE2E5 : #0A1317;
+    out property <color> text-secondary: dark ? #B0B5BB : #445564;
+    out property <color> text-disabled: dark ? #6F747C : #A4B0BC;
+    out property <color> text-on-inverted: dark ? #0A1317 : #FFFFFF;
+
+    // Colour: borders
+    out property <color> border: dark ? #F2F4F619 : #05365919;
+    out property <color> border-emphasized: dark ? #494D53 : #CCD3DB;
+    out property <color> track: dark ? #5A5E66 : #CCD3DB;
+
+    // Colour: status
+    out property <color> success: #0D8626;
+    out property <color> success-muted: dark ? #0B991F3F : #0B991F33;
+    out property <color> text-success: dark ? #A5F690 : #09441F;
+    out property <color> error: dark ? #F5394F : #E3193B;
+    out property <color> error-muted: dark ? #F5394F3F : #E3193B33;
+    out property <color> on-error: dark ? #0A1317 : #FFFFFF;
+    out property <color> text-error: dark ? #FFB2B8 : #7B0210;
+    out property <color> warning: dark ? #F2C00B : #E9AF08;
+    out property <color> warning-muted: dark ? #E2A4003F : #E2A40033;
+    out property <color> text-warning: dark ? #FBCE03 : #753F07;
+    out property <color> info-muted: dark ? #0082FB3F : #0082FB33;
+    out property <color> text-info: dark ? #AFD7FF : #042F97;
+    out property <color> gray-muted: dark ? #666A724C : #0A131733;
+
+    // Spacing scale (--spacing-N)
+    out property <length> s0-5: 2px;
+    out property <length> s1: 4px;
+    out property <length> s1-5: 6px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s5: 20px;
+    out property <length> s6: 24px;
+    out property <length> s8: 32px;
+    out property <length> s10: 40px;
+    out property <length> s12: 48px;
+
+    // Element sizes (--size-element-*)
+    out property <length> size-sm: 28px;
+    out property <length> size-md: 32px;
+    out property <length> size-lg: 36px;
+
+    // Radii (--radius-*)
+    out property <length> radius-inner: 4px;
+    out property <length> radius-element: 8px;
+    out property <length> radius-container: 12px;
+    out property <length> radius-page: 28px;
+
+    // Border and focus
+    out property <length> border-width: 1px;
+    out property <length> focus-width: 2px;
+    out property <length> focus-offset: 3px;
+
+    // Type scale (--font-size-*)
+    out property <length> font-xs: 10px;
+    out property <length> font-sm: 12px;
+    out property <length> font-base: 14px;
+    out property <length> font-lg: 17px;
+    out property <length> font-xl: 20px;
+    out property <length> font-2xl: 24px;
+    out property <length> font-3xl: 29px;
+    out property <length> font-4xl: 35px;
+    out property <int> weight-normal: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <int> weight-bold: 700;
+
+    // Motion (--duration-fast)
+    out property <duration> duration-fast: 175ms;
+}

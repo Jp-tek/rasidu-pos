@@ -1,0 +1,158 @@
+// Modal host content: generic form, picker, payment dialog.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Form, Picker, Pay } from "state.slint";
+import { Btn, Muted, Label, Tag, KeyChip } from "components/base.slint";
+import { TextField, Select, Check } from "components/inputs.slint";
+import { Modal } from "components/overlays.slint";
+
+export component FormModal inherits Modal {
+    title: Form.title;
+    note: Form.note;
+    for f[i] in Form.fields: HorizontalLayout {
+        spacing: Theme.s3;
+        if f.kind != "bool": Label { text: f.label; width: 150px; }
+        if f.kind == "text" || f.kind == "password": TextField {
+            text: f.value;
+            placeholder: f.hint;
+            password: f.kind == "password";
+            init => { if (i == 0) { self.focus-input(); self.select-all(); } }
+            edited(t) => { Form.field-changed(i, t); }
+            accepted => { Form.submit(); }
+        }
+        if f.kind == "choice": Select {
+            options: f.options;
+            value: f.value;
+            selected(v) => { Form.field-changed(i, v); }
+        }
+        if f.kind == "bool": Check {
+            text: f.label;
+            checked: f.value == "1";
+            toggled(v) => { Form.field-changed(i, v ? "1" : "0"); }
+        }
+        if f.kind == "info": Text { text: f.value; color: Theme.text-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    if Form.error != "": Text { text: Form.error; color: Theme.error; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Btn { text: "Cancel"; key-hint: "Esc"; clicked => { Form.cancel(); } }
+        Btn { text: Form.busy ? "Please wait…" : Form.submit-label; kind: "primary"; key-hint: "Enter"; enabled: !Form.busy; clicked => { Form.submit(); } }
+    }
+}
+
+export component PickerModal inherits Modal {
+    title: Picker.title;
+    card-width: 560px;
+    FocusScope {
+        focus-on-click: false;
+        height: lay.preferred-height;
+        capture-key-pressed(e) => {
+            if (e.text == Key.DownArrow) { Picker.selected = min(Picker.selected + 1, Picker.rows.length - 1); return accept; }
+            if (e.text == Key.UpArrow) { Picker.selected = max(Picker.selected - 1, 0); return accept; }
+            return reject;
+        }
+        lay := VerticalLayout {
+            spacing: Theme.s3;
+            q := TextField {
+                placeholder: Picker.placeholder;
+                init => { self.focus-input(); }
+                edited(t) => { Picker.search(t); }
+                accepted => { Picker.chosen(Picker.selected); }
+            }
+            Rectangle {
+                height: 280px;
+                border-radius: Theme.radius-element;
+                border-width: Theme.border-width;
+                border-color: Theme.border;
+                clip: true;
+                ListView {
+                    for r[i] in Picker.rows: Rectangle {
+                        height: 40px;
+                        background: i == Picker.selected ? Theme.accent-muted : pta.has-hover ? Theme.overlay-hover : transparent;
+                        pta := TouchArea { clicked => { Picker.chosen(i); } }
+                        HorizontalLayout {
+                            padding-left: Theme.s3;
+                            padding-right: Theme.s3;
+                            spacing: Theme.s3;
+                            Label { text: r.cells[0]; horizontal-stretch: 2; }
+                            Muted { text: r.cells[1]; horizontal-stretch: 1; }
+                            Label { text: r.cells[2]; horizontal-stretch: 1; horizontal-alignment: right; }
+                        }
+                    }
+                }
+                if Picker.rows.length == 0: Muted { text: "No results"; horizontal-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                if Picker.action-label != "": Btn { text: Picker.action-label; clicked => { Picker.action(q.text); } }
+                Rectangle { horizontal-stretch: 1; }
+                Btn { text: "Cancel"; key-hint: "Esc"; clicked => { Picker.cancel(); } }
+                Btn { text: "Select"; kind: "primary"; key-hint: "Enter"; clicked => { Picker.chosen(Picker.selected); } }
+            }
+        }
+    }
+}
+
+export component PaymentModal inherits Modal {
+    title: "Payment";
+    card-width: 720px;
+    FocusScope {
+        focus-on-click: false;
+        height: lay.preferred-height;
+        key-pressed(e) => {
+            if (e.text == Key.F9) { Pay.complete(true); return accept; }
+            if (e.text == Key.F2) { Pay.complete(false); return accept; }
+            return reject;
+        }
+        lay := HorizontalLayout {
+            spacing: Theme.s5;
+            VerticalLayout {
+                spacing: Theme.s3;
+                horizontal-stretch: 1;
+                Select { options: Pay.modes; value: Pay.mode; selected(v) => { Pay.set-mode(v); amount.focus-input(); amount.select-all(); } }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    amount := TextField {
+                        large: true;
+                        align-end: true;
+                        text <=> Pay.amount;
+                        placeholder: "Amount";
+                        init => { self.focus-input(); self.select-all(); }
+                        accepted => { Pay.add-tender(); self.select-all(); }
+                    }
+                    Btn { text: "Add"; large: true; key-hint: "Enter"; clicked => { Pay.add-tender(); amount.focus-input(); } }
+                }
+                TextField { text <=> Pay.reference; placeholder: Pay.reference-label; accepted => { Pay.add-tender(); amount.focus-input(); } }
+                if Pay.hint != "": Muted { text: Pay.hint; wrap: word-wrap; overflow: clip; }
+                for t[i] in Pay.tenders: HorizontalLayout {
+                    height: Theme.size-md;
+                    spacing: Theme.s2;
+                    Tag { text: t.mode; tone: 1; }
+                    Muted { text: t.reference; horizontal-stretch: 1; }
+                    Label { text: t.amount; horizontal-alignment: right; font-weight: Theme.weight-semibold; }
+                    Btn { text: "Remove"; kind: "ghost"; height: Theme.size-sm; clicked => { Pay.remove-tender(i); } }
+                }
+                if Pay.error != "": Text { text: Pay.error; color: Theme.error; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+            }
+            VerticalLayout {
+                width: 250px;
+                spacing: Theme.s2;
+                HorizontalLayout { Muted { text: "Bill total"; font-size: Theme.font-base; } Label { text: "₹" + Pay.total; horizontal-alignment: right; font-size: Theme.font-xl; font-weight: Theme.weight-semibold; } }
+                HorizontalLayout { Muted { text: "Balance to pay"; font-size: Theme.font-base; } Label { text: "₹" + Pay.remaining; horizontal-alignment: right; } }
+                HorizontalLayout { Muted { text: "Change due"; font-size: Theme.font-base; } Label { text: "₹" + Pay.change; horizontal-alignment: right; color: Theme.success; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; } }
+                Rectangle {
+                    height: 190px;
+                    border-radius: Theme.radius-element;
+                    background: Pay.has-qr ? white : Theme.muted;
+                    if Pay.has-qr: Image { source: Pay.qr; width: 170px; height: 170px; image-rendering: pixelated; }
+                    if !Pay.has-qr: Muted { text: "Select UPI to show the QR code"; horizontal-alignment: center; }
+                }
+                Btn { text: Pay.busy ? "Please wait…" : "Complete and print"; kind: "primary"; large: true; key-hint: "F9"; enabled: Pay.can-complete && !Pay.busy; clicked => { Pay.complete(true); } }
+                Btn { text: "Complete, no print"; key-hint: "F2"; enabled: Pay.can-complete && !Pay.busy; clicked => { Pay.complete(false); } }
+                Btn { text: "Back to bill"; kind: "ghost"; key-hint: "Esc"; clicked => { Pay.cancel(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,135 @@
+// DataTable: token-based header and rows on a ListView.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TableColumn, TableRow } from "../state.slint";
+
+export component DataTable inherits Rectangle {
+    in property <[TableColumn]> columns;
+    in property <float> total-weight: 1;
+    in property <[TableRow]> rows;
+    in property <[string]> totals;
+    in-out property <int> selected: -1;
+    in property <bool> has-more;
+    in property <length> row-height: 36px;
+    callback row-selected(int);
+    callback row-activated(int);
+    callback load-more();
+    out property <bool> has-focus: fs.has-focus;
+    private property <length> inner: self.width - 2 * Theme.s3 - 14px;
+    public function focus-table() { fs.focus(); }
+    background: Theme.card;
+    border-radius: Theme.radius-container;
+    border-width: fs.has-focus ? Theme.focus-width : Theme.border-width;
+    border-color: fs.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    min-width: 200px;
+    min-height: 120px;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) {
+                if (root.selected < root.rows.length - 1) {
+                    root.selected += 1;
+                    root.row-selected(root.selected);
+                }
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                if (root.selected > 0) {
+                    root.selected -= 1;
+                    root.row-selected(root.selected);
+                }
+                return accept;
+            }
+            if (e.text == Key.Return && root.selected >= 0) {
+                root.row-activated(root.selected);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        Rectangle {
+            height: 34px;
+            background: Theme.muted;
+            HorizontalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                padding-left: Theme.s3;
+                padding-right: Theme.s3 + 14px;
+                for c in root.columns: Text {
+                    width: root.inner * c.weight / root.total-weight;
+                    text: c.title;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: c.right ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        ListView {
+            for r[i] in root.rows: Rectangle {
+                height: root.row-height;
+                background: i == root.selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                rta := TouchArea {
+                    clicked => {
+                        root.selected = i;
+                        fs.focus();
+                        root.row-selected(i);
+                    }
+                    double-clicked => { root.row-activated(i); }
+                }
+                HorizontalLayout {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s3;
+                    for cell[j] in r.cells: Text {
+                        width: root.inner * root.columns[j].weight / root.total-weight;
+                        text: cell;
+                        color: r.tone == 1 ? Theme.text-secondary : r.tone == 2 ? Theme.error : r.tone == 3 ? Theme.success : Theme.text-primary;
+                        horizontal-alignment: root.columns[j].right ? right : left;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+        }
+        if root.has-more: Rectangle {
+            height: 40px;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.load-more(); }
+            }
+            Text {
+                text: "Load more";
+                color: Theme.text-accent;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.totals.length > 0: Rectangle {
+            height: 36px;
+            background: Theme.muted;
+            HorizontalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                padding-left: Theme.s3;
+                padding-right: Theme.s3 + 14px;
+                for t[j] in root.totals: Text {
+                    width: root.inner * root.columns[j].weight / root.total-weight;
+                    text: t;
+                    color: Theme.text-primary;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: root.columns[j].right ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

@@ -568,6 +568,10 @@ pub struct SaleReturn {
     pub refund_mode: PaymentMode,
     pub total: Micros,
     pub lines: Vec<PricedLine>,
+    /// How the refund was given. Value that the customer paid with khata, a voucher, or points
+    /// goes back to that tender first. The remainder goes to `refund_mode`.
+    #[serde(default)]
+    pub refunds: Vec<PaymentInput>,
 }
 
 // ---------- Offers, price lists, loyalty, vouchers ----------

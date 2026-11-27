@@ -1,1 +1,92 @@
-fn main() {}
+//! Rasidu local: desktop app entry point.
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
+slint::include_modules!();
+
+mod app;
+mod auth;
+mod cart;
+mod checkout;
+mod money;
+mod pages;
+mod prefs;
+mod print_wiring;
+#[cfg(test)]
+mod smoke_test;
+mod sync_wiring;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rasidu_api::Backend;
+use slint::ComponentHandle;
+
+/// Finds the data directory. `RASIDU_DATA_DIR` overrides the OS app-data directory.
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("RASIDU_DATA_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    directories::ProjectDirs::from("in", "Rasidu", "Rasidu")
+        .map(|d| d.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("rasidu-data"))
+}
+
+/// Writes each panic to `panic.log` in the data directory.
+fn install_panic_hook(dir: PathBuf) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("panic.log")) {
+            let _ = writeln!(f, "[{}] {info}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+        }
+        default(info);
+    }));
+}
+
+fn main() {
+    let dir = data_dir();
+    let dir_error = std::fs::create_dir_all(&dir).err().map(|e| format!("Cannot make the data folder {}: {e}", dir.display()));
+    install_panic_hook(dir.clone());
+
+    let ui = match AppWindow::new() {
+        Ok(ui) => ui,
+        Err(e) => {
+            eprintln!("Cannot start the window: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let db_path = dir.join("rasidu.db");
+    let mut fatal = dir_error;
+    let backend: Arc<dyn Backend> = match rasidu_store::SqliteBackend::open(&db_path) {
+        Ok(b) => Arc::new(b),
+        Err(e) => {
+            fatal.get_or_insert(format!("Cannot open the database {}: {e}", db_path.display()));
+            Arc::new(app::NullBackend)
+        }
+    };
+    let (sync, sync_is_real) = sync_wiring::make_sync(&db_path, &dir.join("rasidu-sync.db"));
+    app::init(backend, sync, sync_is_real, dir.clone(), ui.as_weak());
+
+    let prefs = prefs::load(&dir);
+    ui.global::<Theme>().set_dark(prefs.dark);
+    app::with(|s| s.prefs = prefs);
+
+    auth::wire(&ui);
+    checkout::wire(&ui);
+    pages::wire(&ui);
+
+    let shell = ui.global::<Shell>();
+    match fatal {
+        Some(text) => {
+            shell.set_fatal_text(text.into());
+            shell.set_view("fatal".into());
+        }
+        None => auth::start(&ui),
+    }
+
+    if let Err(e) = ui.run() {
+        eprintln!("Event loop error: {e}");
+    }
+    sync_wiring::stop();
+}

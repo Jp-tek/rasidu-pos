@@ -1,0 +1,157 @@
+// Input components: TextField, Select (segmented), Check.
+import { Theme } from "../theme.slint";
+
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    in property <bool> enabled: true;
+    in property <bool> large: false;
+    in property <bool> align-end: false;
+    out property <bool> has-focus: ti.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    public function focus-input() { ti.focus(); }
+    public function select-all() { ti.select-all(); }
+    height: large ? 44px : Theme.size-lg;
+    min-width: 60px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-element;
+    border-width: ti.has-focus ? Theme.focus-width : Theme.border-width;
+    border-color: ti.has-focus ? Theme.accent : Theme.border-emphasized;
+    background: enabled ? Theme.surface : Theme.muted;
+    Rectangle {
+        x: Theme.s3;
+        width: parent.width - 2 * Theme.s3;
+        clip: true;
+        Text {
+            visible: ti.text == "";
+            text: root.placeholder;
+            color: Theme.text-disabled;
+            font-size: ti.font-size;
+            vertical-alignment: center;
+            horizontal-alignment: root.align-end ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            width: 100%;
+            height: 100%;
+        }
+        ti := TextInput {
+            width: 100%;
+            height: 100%;
+            enabled: root.enabled;
+            single-line: true;
+            vertical-alignment: center;
+            horizontal-alignment: root.align-end ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            color: Theme.text-primary;
+            font-size: root.large ? Theme.font-lg : Theme.font-base;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            input-type: root.password ? InputType.password : InputType.text;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+        }
+    }
+}
+
+// Segmented select. Left and Right keys change the value.
+export component Select inherits Rectangle {
+    in property <[string]> options;
+    in property <string> value;
+    callback selected(string);
+    private property <int> index: 0;
+    height: Theme.size-lg;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-element;
+    background: Theme.neutral;
+    border-width: fs.has-focus ? Theme.focus-width : 0;
+    border-color: Theme.accent;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == " ") {
+                root.index = Math.mod(root.index + 1, max(1, root.options.length));
+                root.selected(root.options[root.index]);
+                return accept;
+            }
+            if (e.text == Key.LeftArrow) {
+                root.index = Math.mod(root.index + root.options.length - 1, max(1, root.options.length));
+                root.selected(root.options[root.index]);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            border-radius: Theme.radius-element - 2px;
+            background: o == root.value ? Theme.surface : transparent;
+            min-width: ot.preferred-width + 16px;
+            ot := Text {
+                text: o;
+                color: o == root.value ? Theme.text-primary : Theme.text-secondary;
+                font-weight: o == root.value ? Theme.weight-semibold : Theme.weight-normal;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                width: 100%;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.index = i;
+                    root.selected(o);
+                }
+            }
+        }
+    }
+}
+
+export component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: Theme.size-lg;
+    horizontal-stretch: 1;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.checked); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius-inner;
+                border-width: fs.has-focus ? Theme.focus-width : Theme.border-width;
+                border-color: fs.has-focus || root.checked ? Theme.accent : Theme.border-emphasized;
+                background: root.checked ? Theme.accent : Theme.surface;
+                Text {
+                    visible: root.checked;
+                    text: "✓";
+                    color: Theme.on-accent;
+                    font-weight: Theme.weight-bold;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}

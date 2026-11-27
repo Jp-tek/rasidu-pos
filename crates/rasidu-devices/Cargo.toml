@@ -3,8 +3,18 @@ name = "rasidu-devices"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Receipt, label and report rendering plus raw printer transport for Rasidu POS."
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+] }

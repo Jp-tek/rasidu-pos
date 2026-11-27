@@ -1,1 +1,44 @@
-//! rasidu-devices
+//! rasidu-devices: printers and other point-of-sale devices.
+//!
+//! This crate has no dependency on other workspace crates. It takes plain
+//! structs and gives bytes or text:
+//!
+//! - Thermal receipts in ESC/POS for 58 mm and 80 mm paper (HW-01), with a
+//!   plain text preview of the same layout.
+//! - A printable A4/A5 HTML invoice for the print fallback (HW-02).
+//! - The cash drawer kick through the receipt printer (HW-03).
+//! - Barcode and shelf labels in TSPL and ZPL (HW-05).
+//! - The shift close (Z) report.
+//! - Raw transport to system printers, network printers and device paths.
+//!
+//! Money is in micros (1 INR = 1_000_000). Quantity is in milli units
+//! (1 unit = 1000). The crate does not use floating point numbers for money.
+
+#![forbid(unsafe_op_in_unsafe_fn)]
+
+mod error;
+mod escpos;
+mod html;
+mod label;
+mod layout;
+mod receipt;
+pub mod text;
+mod transport;
+mod zreport;
+
+pub use error::DeviceError;
+pub use escpos::{drawer_kick_bytes, drawer_kick_bytes_for, qr_code as escpos_qr_code, DrawerPin};
+pub use html::{escape_html, render_invoice_html, render_invoice_html_page, PageSize};
+pub use label::{clean_barcode, is_ean13, render_label_tspl, render_label_zpl, LabelDoc};
+pub use layout::PaperWidth;
+pub use receipt::{
+    render_receipt_escpos, render_receipt_text, ReceiptDoc, ReceiptLine, ReceiptPayment,
+    ReceiptTax,
+};
+pub use transport::{
+    list_system_printers, open_html_for_print, send_raw, PrinterTarget, DEFAULT_RAW_PORT,
+};
+pub use zreport::{render_zreport_escpos, render_zreport_text, ZModeRow, ZReport};
+
+#[cfg(test)]
+mod tests;
