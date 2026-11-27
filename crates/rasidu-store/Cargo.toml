@@ -1,0 +1,13 @@
+[package]
+name = "rasidu-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rasidu-api = { path = "../rasidu-api" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rasidu-core = { path = "../rasidu-core" }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
