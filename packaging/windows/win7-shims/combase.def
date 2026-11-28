@@ -1,0 +1,8 @@
+; combase.dll for Windows 7.
+; Windows 7 has no combase.dll. The Slint UI library imports two functions
+; from it. Windows 7 has both functions in ole32.dll, so this DLL forwards them.
+; Windows 8 and later load the system combase.dll (a known DLL) and ignore this file.
+LIBRARY combase
+EXPORTS
+    CoTaskMemFree=ole32.CoTaskMemFree
+    CoCreateFreeThreadedMarshaler=ole32.CoCreateFreeThreadedMarshaler

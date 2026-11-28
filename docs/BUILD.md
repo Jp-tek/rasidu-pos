@@ -141,3 +141,17 @@ To start CI:
 2. Add it as the `origin` remote.
 3. Push the branch.
 4. Push a tag such as `v0.1.0` to start a release build.
+
+## Windows 7 build
+
+Stable Rust makes programs for Windows 10 and later. On Windows 7 such a program stops with
+"GetSystemTimePreciseAsFileTime could not be located in kernel32.dll".
+
+1. Run `scripts/package-windows7.sh`.
+2. The script uses nightly Rust and the `x86_64-win7-windows-msvc` target with `-Zbuild-std`.
+3. It links the C runtime statically, so Windows 7 needs no VC++ redistributable.
+4. It adds `combase.dll` and `api-ms-win-core-winrt-error-l1-1-0.dll` next to `rasidu.exe`.
+   Windows 7 does not have these files. Windows 8 and later ignore the copies.
+5. The output is `dist/Rasidu-Setup-x64-win7.exe`.
+
+This build ran under Wine only. It is not verified on a real Windows 7 PC.

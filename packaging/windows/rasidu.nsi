@@ -62,6 +62,11 @@ Section "Install"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${SRC_EXE}"
+  ; The Windows 7 build adds two compatibility DLLs next to the program.
+  !ifdef EXTRA_DIR
+    File "${EXTRA_DIR}\combase.dll"
+    File "${EXTRA_DIR}\api-ms-win-core-winrt-error-l1-1-0.dll"
+  !endif
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
@@ -86,6 +91,8 @@ Section "Uninstall"
   ; Do not remove the app data. The shop database stays for a later install.
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$INSTDIR\combase.dll"
+  Delete "$INSTDIR\api-ms-win-core-winrt-error-l1-1-0.dll"
   RMDir "$INSTDIR"
 
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
