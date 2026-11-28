@@ -202,7 +202,7 @@ export component HomeScreen inherits Rectangle {
 
         // Numbers of the day: one strip, not four cards.
         if HomeState.error == "": Surface {
-            height: Theme.compact ? 68px : 82px;
+            height: (Theme.compact ? 68px : 82px) * max(1.0, Theme.font-scale);
             HorizontalLayout {
                 padding: 4px;
                 for s[i] in HomeState.stats: HorizontalLayout {
@@ -276,7 +276,7 @@ export component HomeScreen inherits Rectangle {
         // Items that need attention, and the top products.
         if HomeState.error == "": HorizontalLayout {
             spacing: Theme.gap;
-            height: (Theme.compact ? 44px : 56px) + 3 * (Theme.compact ? 40px : 46px) + Theme.card-padding;
+            height: ((Theme.compact ? 44px : 56px) + 3 * (Theme.compact ? 40px : 46px)) * max(1.0, Theme.font-scale) + Theme.card-padding;
             Card {
                 title: "Needs attention";
                 icon: "circle-alert";
@@ -287,7 +287,7 @@ export component HomeScreen inherits Rectangle {
                     padding-right: Theme.card-padding - Theme.s2;
                     alignment: start;
                     for a in HomeState.alerts: ClickRow {
-                        height: Theme.compact ? 40px : 46px;
+                        height: (Theme.compact ? 40px : 46px) * max(1.0, Theme.font-scale);
                         label: a.title + ". " + a.text;
                         clicked => { HomeState.open(a.id); }
                         HorizontalLayout {
@@ -334,7 +334,7 @@ export component HomeScreen inherits Rectangle {
                     alignment: start;
                     spacing: Theme.s1;
                     for t in HomeState.top: Rectangle {
-                        height: Theme.compact ? 22px : 26px;
+                        height: (Theme.compact ? 22px : 26px) * max(1.0, Theme.font-scale);
                         accessible-role: AccessibleRole.text;
                         accessible-label: t.name + ": " + t.amount;
                         // The bar shows the share of the best seller.

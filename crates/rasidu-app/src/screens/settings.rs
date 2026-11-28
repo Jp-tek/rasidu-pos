@@ -1325,7 +1325,16 @@ fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
 pub fn dev(ui: &AppWindow, step: &str) {
     match step {
         "roles" => ui.global::<SettingsState>().set_users_tab("roles".into()),
-        other => action(ui, other, ""),
+        // `density=Compact`, `font=Larger`, `motion=on`, `theme=dark`: Appearance changes.
+        // `lock=2026-11-01` sets the books lock date and saves it.
+        other => match other.split_once('=') {
+            Some(("lock", date)) => {
+                ui.global::<SettingsState>().set_books_lock(date.into());
+                action(ui, "books-lock", "");
+            }
+            Some((key, value)) => appearance(ui, key, value),
+            None => action(ui, other, ""),
+        },
     }
 }
 

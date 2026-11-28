@@ -43,6 +43,11 @@ export component CustomerDisplay inherits Window {
     }
 
     VerticalLayout {
+        // Fixed position: the window does not take its minimum size from this layout (no binding loop).
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
         // Header
         Rectangle {
             height: 72px;
@@ -220,7 +225,7 @@ export component CustomerDisplay inherits Window {
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
-                                width: min(240px, root.side-w - 64px);
+                                width: max(120px, min(240px, root.height - 460px));
                                 height: self.width;
                                 border-radius: Theme.radius-element;
                                 background: Theme.qr-background;

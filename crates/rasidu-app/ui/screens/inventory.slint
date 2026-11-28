@@ -217,6 +217,8 @@ component TransferView inherits VerticalLayout {
     }
     if InventoryState.view != "show": HorizontalLayout {
         z: 5;
+        vertical-stretch: 0;
+        height: Theme.size-lg + 24px;
         spacing: Theme.s3;
         if InventoryState.view == "send": Field {
             label: "To store";

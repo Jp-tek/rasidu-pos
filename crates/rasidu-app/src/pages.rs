@@ -142,7 +142,11 @@ pub fn navigate_legacy(ui: &AppWindow, page: &str) {
     // `shell::navigate_with` gives a search text. Bills then show all dates.
     let param = crate::shell::take_param().unwrap_or_default();
     p.set_query(param.as_str().into());
-    p.set_date_from(if param.is_empty() { month_start().into() } else { "".into() });
+    p.set_date_from(if param.is_empty() {
+        month_start().into()
+    } else {
+        "".into()
+    });
     p.set_date_to(today().into());
     if page == "sell" {
         crate::checkout::refresh_held_count(ui);
@@ -167,8 +171,14 @@ pub fn refresh_sync_badge(ui: &AppWindow) {
             // State: 0 off, 1 on, 2 pending changes, 3 problem.
             let (text, state) = match r {
                 Ok(c) if c.iter().any(|c| c.is_enabled) => {
-                    let pending: u64 = c.iter().filter(|c| c.is_enabled).map(|c| c.pending_changes).sum();
-                    let failed = c.iter().any(|c| c.is_enabled && c.last_status.to_lowercase().contains("fail"));
+                    let pending: u64 = c
+                        .iter()
+                        .filter(|c| c.is_enabled)
+                        .map(|c| c.pending_changes)
+                        .sum();
+                    let failed = c
+                        .iter()
+                        .any(|c| c.is_enabled && c.last_status.to_lowercase().contains("fail"));
                     if failed {
                         ("Sync problem".to_string(), 3)
                     } else if pending > 0 {

@@ -273,13 +273,13 @@ component BillsList inherits VerticalLayout {
             accepted(t) => { BillsState.search(t); }
         }
         DateField {
-            width: Theme.compact ? 168px : 188px;
+            width: Theme.compact ? 196px : 210px;
             label: "From date";
             value <=> BillsState.from;
             changed => { BillsState.dates-changed(); }
         }
         DateField {
-            width: Theme.compact ? 168px : 188px;
+            width: Theme.compact ? 196px : 210px;
             label: "To date";
             value <=> BillsState.to;
             changed => { BillsState.dates-changed(); }
@@ -772,7 +772,7 @@ export component BillsScreen inherits Rectangle {
         open: BillsState.detail-open && BillsState.view == "list";
         title: BillsState.d-title;
         subtitle: BillsState.d-sub;
-        panel-width: Theme.compact ? 440px : 500px;
+        panel-width: Theme.compact ? 492px : 500px;
         close => { BillsState.detail-action("close"); }
 
         if BillsState.d-loading: VerticalLayout {

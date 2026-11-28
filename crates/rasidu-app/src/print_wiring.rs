@@ -211,7 +211,12 @@ pub fn revised_title(title: &str, version: u32) -> String {
 }
 
 /// Fills the printer document from a sale. A bill with `version` above 1 shows "Revised (vN)" in the title.
-pub fn receipt_doc_versioned(sale: &Sale, settings: &OrgSettings, store: Option<&Store>, version: u32) -> ReceiptDoc {
+pub fn receipt_doc_versioned(
+    sale: &Sale,
+    settings: &OrgSettings,
+    store: Option<&Store>,
+    version: u32,
+) -> ReceiptDoc {
     let mut doc = receipt_doc(sale, settings, store);
     doc.title = revised_title(&doc.title, version);
     doc
@@ -261,7 +266,11 @@ pub fn print_sale_versioned(
 }
 
 /// Fills the printer document of a credit note from a sale return.
-pub fn credit_note_doc(ret: &SaleReturn, settings: &OrgSettings, store: Option<&Store>) -> ReceiptDoc {
+pub fn credit_note_doc(
+    ret: &SaleReturn,
+    settings: &OrgSettings,
+    store: Option<&Store>,
+) -> ReceiptDoc {
     // The return has the same line shape as a sale. Use the sale document for the store and tax parts.
     let as_sale = Sale {
         bill_no: ret.credit_note_no.clone(),
@@ -269,13 +278,21 @@ pub fn credit_note_doc(ret: &SaleReturn, settings: &OrgSettings, store: Option<&
         preview: rasidu_api::CartPreview {
             lines: ret.lines.clone(),
             taxable_total: ret.lines.iter().map(|l| l.taxable).sum(),
-            subtotal: ret.lines.iter().map(|l| l.total.saturating_add(l.discount)).sum(),
+            subtotal: ret
+                .lines
+                .iter()
+                .map(|l| l.total.saturating_add(l.discount))
+                .sum(),
             discount_total: ret.lines.iter().map(|l| l.discount).sum(),
             grand_total: ret.total,
             ..rasidu_api::CartPreview::default()
         },
         payments: if ret.refunds.is_empty() {
-            vec![rasidu_api::PaymentInput { mode: ret.refund_mode, amount: ret.total, reference: String::new() }]
+            vec![rasidu_api::PaymentInput {
+                mode: ret.refund_mode,
+                amount: ret.total,
+                reference: String::new(),
+            }]
         } else {
             ret.refunds.clone()
         },
@@ -345,7 +362,12 @@ pub fn z_doc(shift: &Shift, store_name: &str, footer: &str) -> ZReport {
                     .find(|c| c.mode == t.mode)
                     .map(|c| c.count)
                     .unwrap_or(0),
-                amount: t.expected,
+                // The expected cash holds the opening cash and the cash movements. The row shows the sales only.
+                amount: if t.mode == PaymentMode::Cash {
+                    t.expected - shift.opening_cash - shift.cash_in + shift.cash_out
+                } else {
+                    t.expected
+                },
             })
             .collect(),
         total_sales: shift.sales_total,

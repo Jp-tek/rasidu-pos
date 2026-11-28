@@ -218,7 +218,9 @@ pub fn menu_rows(infos: &[ReportInfo], pharmacy: bool) -> Vec<(String, String, &
             group = &r.group;
             out.push((String::new(), r.group.clone(), group_icon(&r.group), true));
         }
-        out.push((r.key.clone(), r.title.clone(), "", false));
+        // The menu is narrow. A note in brackets stays in the page title only.
+        let label = r.title.split(" (").next().unwrap_or(&r.title).to_string();
+        out.push((r.key.clone(), label, "", false));
     }
     out
 }
@@ -579,11 +581,27 @@ fn export_save(ui: &AppWindow) {
                 Ok(path) => {
                     let p = std::path::Path::new(&path);
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
-                    let folder = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                    let folder = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     st.set_export_kind("".into());
-                    toast(ui, &format!("Saved {name} in {folder}"), 3);
+                    toast(ui, &format!("Saved {name} in the folder \"{folder}\"."), 3);
                 }
                 Err(e) => st.set_export_error(format!("The file is not saved. {}", err_text(&e)).into()),
+            }
+        },
+    );
+}
+
+/// Debug step: picks the first product that has stock and runs the report. It shows the movement ledger.
+#[cfg(debug_assertions)]
+pub fn dev_pick_product(_ui: &AppWindow) {
+    let cx = ctx();
+    bg(
+        move |b| b.search_products(&cx, "", 20, 0).unwrap_or_default().into_iter().next(),
+        |ui, p| {
+            if let Some(p) = p {
+                ui.global::<ReportsState>().set_product_label(p.name.as_str().into());
+                local(|l| l.product = Some((p.id, p.name)));
+                run(ui);
             }
         },
     );
@@ -765,7 +783,8 @@ mod tests {
     #[test]
     fn chart_uses_the_net_sales() {
         let (bars, top) = chart_bars("sales_by_category", &table());
-        assert_eq!(bars.len(), 4);
+        // The row with no amount has no bar.
+        assert_eq!(bars.len(), 3);
         assert_eq!(bars[0].0, "Soap");
         assert!(bars[0].3 && !bars[1].3);
         assert_eq!(bars[0].2, "10k");

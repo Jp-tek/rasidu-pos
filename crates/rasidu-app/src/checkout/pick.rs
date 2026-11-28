@@ -54,9 +54,15 @@ pub fn rows(route: &PickRoute, ticks: &HashSet<String>) -> Vec<Row> {
             let note = match &stop.location {
                 Some(_) if !l.overflow.is_empty() => format!(
                     "also in {}",
-                    l.overflow.iter().map(|o| place(&o.unit_short_code, &o.bin_code)).collect::<Vec<_>>().join(", ")
+                    l.overflow
+                        .iter()
+                        .map(|o| place(&o.unit_short_code, &o.bin_code))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
-                None if !l.fallback_text.trim().is_empty() => format!("rack text {}", l.fallback_text.trim()),
+                None if !l.fallback_text.trim().is_empty() => {
+                    format!("rack text {}", l.fallback_text.trim())
+                }
                 _ => String::new(),
             };
             out.push(Row {
@@ -71,7 +77,9 @@ pub fn rows(route: &PickRoute, ticks: &HashSet<String>) -> Vec<Row> {
                 located: stop.location.is_some(),
                 first: i == 0,
                 name: l.product_name.clone(),
-                qty: format!("× {} {}", fmt_qty(l.qty), l.unit).trim().to_string(),
+                qty: format!("× {} {}", fmt_qty(l.qty), l.unit)
+                    .trim()
+                    .to_string(),
                 note,
                 ticked: ticks.contains(&l.key),
             });
@@ -91,7 +99,10 @@ pub fn marks(route: &PickRoute, ticks: &HashSet<String>) -> Marks {
     for stop in &route.stops {
         if let Some(loc) = &stop.location {
             let done = !stop.lines.is_empty() && stop.lines.iter().all(|l| ticks.contains(&l.key));
-            marks.insert(loc.bin_id.clone(), (stop.stop_number.to_string(), if done { 2 } else { 1 }));
+            marks.insert(
+                loc.bin_id.clone(),
+                (stop.stop_number.to_string(), if done { 2 } else { 1 }),
+            );
         }
     }
     marks
@@ -101,15 +112,33 @@ pub fn marks(route: &PickRoute, ticks: &HashSet<String>) -> Marks {
 pub fn summary(route: &PickRoute, ticks: &HashSet<String>) -> (String, String) {
     let items: usize = route.stops.iter().map(|s| s.lines.len()).sum();
     let stops = route.stops.iter().filter(|s| s.location.is_some()).count();
-    let picked = route.stops.iter().flat_map(|s| s.lines.iter()).filter(|l| ticks.contains(&l.key)).count();
-    let no_place: usize = route.stops.iter().filter(|s| s.location.is_none()).map(|s| s.lines.len()).sum();
+    let picked = route
+        .stops
+        .iter()
+        .flat_map(|s| s.lines.iter())
+        .filter(|l| ticks.contains(&l.key))
+        .count();
+    let no_place: usize = route
+        .stops
+        .iter()
+        .filter(|s| s.location.is_none())
+        .map(|s| s.lines.len())
+        .sum();
     if items == 0 {
         return ("Pick".to_string(), "No items".to_string());
     }
     let title = format!(
         "Pick · {} · {}",
-        if items == 1 { "1 item".to_string() } else { format!("{items} items") },
-        if stops == 1 { "1 stop".to_string() } else { format!("{stops} stops") },
+        if items == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{items} items")
+        },
+        if stops == 1 {
+            "1 stop".to_string()
+        } else {
+            format!("{stops} stops")
+        },
     );
     let mut progress = format!("{picked} of {items} picked");
     if no_place > 0 {
@@ -122,7 +151,12 @@ pub fn summary(route: &PickRoute, ticks: &HashSet<String>) -> (String, String) {
 pub fn pick_list_lines(route: &PickRoute, store: &str, time: &str, width: usize) -> Vec<String> {
     let width = width.max(24);
     let cut = |s: &str, n: usize| -> String { s.chars().take(n).collect() };
-    let mut out = vec![cut("PICK LIST", width), cut(store, width), cut(time, width), "-".repeat(width)];
+    let mut out = vec![
+        cut("PICK LIST", width),
+        cut(store, width),
+        cut(time, width),
+        "-".repeat(width),
+    ];
     for stop in &route.stops {
         let head = match &stop.location {
             Some(r) => format!(
@@ -136,10 +170,14 @@ pub fn pick_list_lines(route: &PickRoute, store: &str, time: &str, width: usize)
         };
         out.push(cut(&head, width));
         for l in &stop.lines {
-            let qty = format!("x {} {}", fmt_qty(l.qty), l.unit).trim().to_string();
+            let qty = format!("x {} {}", fmt_qty(l.qty), l.unit)
+                .trim()
+                .to_string();
             let room = width.saturating_sub(qty.chars().count() + 5);
             let name = cut(&l.product_name, room);
-            let pad = width.saturating_sub(4 + name.chars().count() + qty.chars().count()).max(1);
+            let pad = width
+                .saturating_sub(4 + name.chars().count() + qty.chars().count())
+                .max(1);
             out.push(format!("[ ] {name}{}{qty}", " ".repeat(pad)));
             if stop.location.is_none() && !l.fallback_text.trim().is_empty() {
                 out.push(cut(&format!("    Rack: {}", l.fallback_text.trim()), width));
@@ -158,7 +196,12 @@ fn render(ui: &AppWindow) {
     let sell = ui.global::<Sell>();
     let (units, list, title, progress) = st(|s| {
         let marks = marks(&s.route, &s.ticks);
-        let units: Vec<CabUnit> = s.route.units.iter().map(|u| cab_unit(u, &[], &marks)).collect();
+        let units: Vec<CabUnit> = s
+            .route
+            .units
+            .iter()
+            .map(|u| cab_unit(u, &[], &marks))
+            .collect();
         let (title, progress) = summary(&s.route, &s.ticks);
         (units, rows(&s.route, &s.ticks), title, progress)
     });
@@ -207,32 +250,40 @@ pub fn refresh(ui: &AppWindow) {
         return;
     }
     TIMER.with(|t| {
-        t.start(TimerMode::SingleShot, Duration::from_millis(180), move || {
-            if st(|s| s.seq) != seq {
-                return;
-            }
-            let (ctx, input) = with(|s| (s.ctx.clone(), s.cart.to_input()));
-            bg(
-                move |b| b.pick_route(&ctx, &input),
-                move |ui, r| {
-                    if st(|s| s.seq) != seq {
-                        return;
-                    }
-                    match r {
-                        Ok(route) => {
-                            st(|s| {
-                                // Remove the ticks of lines that are not in the bill now.
-                                let keys: HashSet<&String> = route.stops.iter().flat_map(|x| x.lines.iter().map(|l| &l.key)).collect();
-                                s.ticks.retain(|k| keys.contains(k));
-                                s.route = route;
-                            });
-                            render(ui);
+        t.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(180),
+            move || {
+                if st(|s| s.seq) != seq {
+                    return;
+                }
+                let (ctx, input) = with(|s| (s.ctx.clone(), s.cart.to_input()));
+                bg(
+                    move |b| b.pick_route(&ctx, &input),
+                    move |ui, r| {
+                        if st(|s| s.seq) != seq {
+                            return;
                         }
-                        Err(e) => app::toast_err(ui, &e),
-                    }
-                },
-            );
-        });
+                        match r {
+                            Ok(route) => {
+                                st(|s| {
+                                    // Remove the ticks of lines that are not in the bill now.
+                                    let keys: HashSet<&String> = route
+                                        .stops
+                                        .iter()
+                                        .flat_map(|x| x.lines.iter().map(|l| &l.key))
+                                        .collect();
+                                    s.ticks.retain(|k| keys.contains(k));
+                                    s.route = route;
+                                });
+                                render(ui);
+                            }
+                            Err(e) => app::toast_err(ui, &e),
+                        }
+                    },
+                );
+            },
+        );
     });
 }
 
@@ -271,7 +322,13 @@ fn close(ui: &AppWindow) {
 }
 
 fn tick(ui: &AppWindow, index: i32) {
-    let Some(row) = st(|s| rows(&s.route, &s.ticks).into_iter().nth(index.max(0) as usize)) else { return };
+    let Some(row) = st(|s| {
+        rows(&s.route, &s.ticks)
+            .into_iter()
+            .nth(index.max(0) as usize)
+    }) else {
+        return;
+    };
     st(|s| {
         if !s.ticks.remove(&row.key) {
             s.ticks.insert(row.key);
@@ -286,7 +343,12 @@ fn print(ui: &AppWindow) {
         toast(ui, "No items to pick.", 0);
         return;
     }
-    let (prefs, store) = with(|s| (s.prefs.clone(), s.store.as_ref().map(|x| x.name.clone()).unwrap_or_default()));
+    let (prefs, store) = with(|s| {
+        (
+            s.prefs.clone(),
+            s.store.as_ref().map(|x| x.name.clone()).unwrap_or_default(),
+        )
+    });
     let width = if prefs.paper == "58" { 32 } else { 42 };
     let time = crate::dates::fmt_date_time(&chrono::Local::now().to_rfc3339());
     let lines = pick_list_lines(&route, &store, &time, width);
@@ -348,23 +410,43 @@ mod tests {
     }
 
     fn line(key: &str, name: &str, qty: Milli) -> PickStopLine {
-        PickStopLine { key: key.into(), product_name: name.into(), qty, unit: "tab".into(), ..PickStopLine::default() }
+        PickStopLine {
+            key: key.into(),
+            product_name: name.into(),
+            qty,
+            unit: "tab".into(),
+            ..PickStopLine::default()
+        }
     }
 
     fn route() -> PickRoute {
         PickRoute {
             units: vec![],
             stops: vec![
-                PickStop { stop_number: 1, location: Some(loc("Cabinet 1", "Cab 1", "b1", "A3")), lines: vec![line("L1", "Dolo 650", 3000)] },
+                PickStop {
+                    stop_number: 1,
+                    location: Some(loc("Cabinet 1", "Cab 1", "b1", "A3")),
+                    lines: vec![line("L1", "Dolo 650", 3000)],
+                },
                 PickStop {
                     stop_number: 2,
                     location: Some(loc("Cabinet 1", "Cab 1", "b2", "B2")),
                     lines: vec![
-                        PickStopLine { overflow: vec![loc("Fridge", "Fri", "b9", "A1")], ..line("L2", "Azithral 500", 1000) },
+                        PickStopLine {
+                            overflow: vec![loc("Fridge", "Fri", "b9", "A1")],
+                            ..line("L2", "Azithral 500", 1000)
+                        },
                         line("L3", "Augmentin 625", 1000),
                     ],
                 },
-                PickStop { stop_number: 3, location: None, lines: vec![PickStopLine { fallback_text: "A5".into(), ..line("L4", "ORS", 2000) }] },
+                PickStop {
+                    stop_number: 3,
+                    location: None,
+                    lines: vec![PickStopLine {
+                        fallback_text: "A5".into(),
+                        ..line("L4", "ORS", 2000)
+                    }],
+                },
             ],
         }
     }
@@ -375,7 +457,15 @@ mod tests {
         ticks.insert("L2".to_string());
         let r = rows(&route(), &ticks);
         assert_eq!(r.len(), 4);
-        assert_eq!((r[0].stop.as_str(), r[0].place.as_str(), r[0].first, r[0].qty.as_str()), ("1", "Cab 1 · A3", true, "× 3 tab"));
+        assert_eq!(
+            (
+                r[0].stop.as_str(),
+                r[0].place.as_str(),
+                r[0].first,
+                r[0].qty.as_str()
+            ),
+            ("1", "Cab 1 · A3", true, "× 3 tab")
+        );
         assert!(r[1].first && r[1].ticked && r[1].note == "also in Fri · A1");
         assert!(!r[2].first && !r[2].ticked);
         assert!(!r[3].located && r[3].place == "No location" && r[3].note == "rack text A5");
@@ -391,7 +481,13 @@ mod tests {
         // One of two lines is ticked: the stop is not complete.
         assert_eq!(m.get("b2"), Some(&("2".to_string(), 1)));
         assert_eq!(m.get("b9"), Some(&(String::new(), 3)));
-        assert_eq!(summary(&route(), &ticks), ("Pick · 4 items · 2 stops".to_string(), "2 of 4 picked · 1 with no location".to_string()));
+        assert_eq!(
+            summary(&route(), &ticks),
+            (
+                "Pick · 4 items · 2 stops".to_string(),
+                "2 of 4 picked · 1 with no location".to_string()
+            )
+        );
         assert_eq!(summary(&PickRoute::default(), &ticks).1, "No items");
     }
 
@@ -401,7 +497,9 @@ mod tests {
         assert!(lines.iter().all(|l| l.chars().count() <= 32), "{lines:?}");
         assert_eq!(lines[0], "PICK LIST");
         assert!(lines.iter().any(|l| l.starts_with(" 1. Cabinet 1 / A3")));
-        assert!(lines.iter().any(|l| l.starts_with("[ ] Dolo 650") && l.ends_with("x 3 tab")));
+        assert!(lines
+            .iter()
+            .any(|l| l.starts_with("[ ] Dolo 650") && l.ends_with("x 3 tab")));
         assert!(lines.iter().any(|l| l.contains("Rack: A5")));
         assert!(lines.last().is_some_and(|l| l.starts_with("4 items")));
     }
@@ -414,7 +512,12 @@ mod tests {
             .onboard(OnboardingInput {
                 org_name: "Demo".into(),
                 profile: BusinessProfile::Pharmacy,
-                store: Store { name: "Main".into(), state_code: "36".into(), is_active: true, ..Store::default() },
+                store: Store {
+                    name: "Main".into(),
+                    state_code: "36".into(),
+                    is_active: true,
+                    ..Store::default()
+                },
                 owner_name: "Asha".into(),
                 owner_username: "owner".into(),
                 owner_password: "secret1".into(),
@@ -423,12 +526,23 @@ mod tests {
             })
             .expect("onboard");
         let store = b.stores().expect("stores").remove(0);
-        let ctx = Ctx { user_id: session.user.id.clone(), store_id: store.id, register_id: None };
+        let ctx = Ctx {
+            user_id: session.user.id.clone(),
+            store_id: store.id,
+            register_id: None,
+        };
         let products = b.search_products(&ctx, "", 200, 0).expect("products");
         let ids: Vec<Id> = products.iter().map(|p| p.id.clone()).collect();
         let locs = b.product_locations(&ctx, ids).expect("locations");
-        let mapped: Vec<&Product> = products.iter().filter(|p| locs.iter().any(|l| l.0 == p.id && !l.1.is_empty())).take(3).collect();
-        let unmapped = products.iter().find(|p| locs.iter().any(|l| l.0 == p.id && l.1.is_empty())).expect("an unmapped demo product");
+        let mapped: Vec<&Product> = products
+            .iter()
+            .filter(|p| locs.iter().any(|l| l.0 == p.id && !l.1.is_empty()))
+            .take(3)
+            .collect();
+        let unmapped = products
+            .iter()
+            .find(|p| locs.iter().any(|l| l.0 == p.id && l.1.is_empty()))
+            .expect("an unmapped demo product");
         assert_eq!(mapped.len(), 3, "the pharmacy demo data maps most products");
 
         let mut cart = Cart::default();
@@ -442,7 +556,9 @@ mod tests {
         // The line without a location is the last row, and it has no stop in a cabinet.
         let last = list.last().expect("rows");
         assert!(!last.located && last.name == unmapped.name);
-        assert!(list[..3].iter().all(|r| r.located && r.place.contains(" · ")));
+        assert!(list[..3]
+            .iter()
+            .all(|r| r.located && r.place.contains(" · ")));
         // Stop numbers start at 1 and do not go down.
         let numbers: Vec<u32> = route.stops.iter().map(|s| s.stop_number).collect();
         assert_eq!(numbers[0], 1);
@@ -452,7 +568,10 @@ mod tests {
         for stop in route.stops.iter().filter(|s| s.location.is_some()) {
             let bin = &stop.location.as_ref().expect("location").bin_id;
             assert_eq!(m.get(bin).map(|x| x.1), Some(1));
-            assert!(route.units.iter().any(|u| u.bins.iter().any(|b| b.id == *bin)));
+            assert!(route
+                .units
+                .iter()
+                .any(|u| u.bins.iter().any(|b| b.id == *bin)));
         }
         let (title, progress) = summary(&route, &HashSet::new());
         assert!(title.starts_with("Pick · 4 items"));

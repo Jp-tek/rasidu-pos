@@ -61,7 +61,9 @@ pub fn fmt_date_time(text: &str) -> String {
 /// Short form for table cells: "27 Nov, 3:46 pm" in the current year, "27 Nov 2025, 3:46 pm" in other years.
 pub fn fmt_short(text: &str) -> String {
     match local_instant(text) {
-        Some(d) if d.year() == Local::now().year() => format!("{}, {}", d.format("%-d %b"), clock(&d)),
+        Some(d) if d.year() == Local::now().year() => {
+            format!("{}, {}", d.format("%-d %b"), clock(&d))
+        }
         Some(d) => format!("{}, {}", d.format("%-d %b %Y"), clock(&d)),
         None => fmt_date(text),
     }
@@ -130,8 +132,16 @@ pub fn preset(name: &str, today: NaiveDate, fy_start_month: u32) -> NaiveDate {
             next.map(|d| d - Duration::days(1)).unwrap_or(today)
         }
         "year-start" => {
-            let m = if (1..=12).contains(&fy_start_month) { fy_start_month } else { 4 };
-            let year = if today.month() >= m { today.year() } else { today.year() - 1 };
+            let m = if (1..=12).contains(&fy_start_month) {
+                fy_start_month
+            } else {
+                4
+            };
+            let year = if today.month() >= m {
+                today.year()
+            } else {
+                today.year() - 1
+            };
             NaiveDate::from_ymd_opt(year, m, 1).unwrap_or(month_start)
         }
         _ => today,
@@ -167,7 +177,9 @@ mod tests {
     #[test]
     fn formats_instants_in_local_time() {
         let text = "2026-11-27T10:16:00Z";
-        let local = DateTime::parse_from_rfc3339(text).expect("instant").with_timezone(&Local);
+        let local = DateTime::parse_from_rfc3339(text)
+            .expect("instant")
+            .with_timezone(&Local);
         assert_eq!(fmt_time(text), local.format("%-I:%M %P").to_string());
         assert!(fmt_date_time(text).contains(", "));
         assert!(!fmt_date_time(text).contains('T'));

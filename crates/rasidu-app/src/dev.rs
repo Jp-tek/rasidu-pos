@@ -108,7 +108,11 @@ fn run(ui: &AppWindow, step: &str) {
         // Shift screen (U3): close flow, cash count, history and cash movement.
         "shift_close" => ui.global::<crate::ShiftState>().invoke_start_close(),
         "shift_next" => ui.global::<crate::ShiftState>().invoke_next(),
-        "shift_cash" => ui.global::<crate::ShiftState>().set_cash_counted(arg.into()),
+        "shift_cash" => ui
+            .global::<crate::ShiftState>()
+            .set_cash_counted(arg.into()),
+        // Shows the manager PIN variant of the variance step. The owner needs no approval, so this sets the flag.
+        "shift_needs_approval" => ui.global::<crate::ShiftState>().set_needs_approval(true),
         "shift_pin" => ui.global::<crate::ShiftState>().set_pin(arg.into()),
         "shift_tab" => ui.global::<crate::ShiftState>().invoke_set_tab(arg.into()),
         "shift_row" => ui.global::<crate::ShiftState>().invoke_history_selected(n),
@@ -128,6 +132,9 @@ fn run(ui: &AppWindow, step: &str) {
         "reports_export" => ui.global::<crate::ReportsState>().invoke_export(arg.into()),
         "reports_sort" => ui.global::<crate::ReportsState>().invoke_sort(n),
         "reports_menu" => ui.global::<crate::ReportsState>().set_menu_open(false),
+        "reports_open" => ui.global::<crate::ReportsState>().invoke_open(arg.into()),
+        "reports_export_save" => ui.global::<crate::ReportsState>().invoke_export_save(),
+        "reports_product" => crate::screens::reports::dev_pick_product(ui),
         "settings" => crate::screens::settings::dev(ui, arg),
         "logout" => ui.global::<Shell>().invoke_logout(),
         // `u2:NAME` runs a debug step of the stock and buying screens (src/screens/u2_kit.rs).

@@ -470,6 +470,8 @@ component ReturnView inherits VerticalLayout {
     }
     HorizontalLayout {
         z: 5;
+        vertical-stretch: 0;
+        height: Theme.size-lg + 24px;
         spacing: Theme.s3;
         Field {
             label: "Supplier";
@@ -489,7 +491,7 @@ component ReturnView inherits VerticalLayout {
         Field {
             label: "Add a product";
             ProductPicker {
-                placeholder: "Scan or search. The lots of the product come into the list.";
+                placeholder: "Scan or search a product";
                 picked(id, name) => { PurchasesState.r-product-picked(id); }
             }
         }

@@ -119,7 +119,7 @@ export component ReportsScreen inherits Rectangle {
     HorizontalLayout {
         // Report menu.
         if ReportsState.menu-open: Rectangle {
-            width: Theme.compact ? 204px : 236px;
+            width: Theme.compact ? 224px : 236px;
             VerticalLayout {
                 padding: Theme.page-padding;
                 padding-right: Theme.s2;
@@ -238,14 +238,14 @@ export component ReportsScreen inherits Rectangle {
                 height: Theme.size-lg;
                 spacing: Theme.s2;
                 DateField {
-                    width: Theme.compact ? 172px : 190px;
+                    width: Theme.compact ? 188px : 210px;
                     label: "From date";
                     value <=> ReportsState.from;
                     changed => { ReportsState.dates-changed(); }
                 }
                 Muted { text: "to"; }
                 DateField {
-                    width: Theme.compact ? 172px : 190px;
+                    width: Theme.compact ? 188px : 210px;
                     label: "To date";
                     value <=> ReportsState.to;
                     changed => { ReportsState.dates-changed(); }
@@ -274,12 +274,6 @@ export component ReportsScreen inherits Rectangle {
                         }
                     }
                 }
-                if ReportsState.needs-product: Btn {
-                    text: ReportsState.product-label;
-                    icon: "package";
-                    accessible-label: "Product of the report: " + ReportsState.product-label;
-                    clicked => { ReportsState.pick-product(); }
-                }
                 Rectangle { horizontal-stretch: 1; }
                 // Buttons to move a wide table. They show only when the table is wider than the window.
                 Rectangle {
@@ -287,6 +281,18 @@ export component ReportsScreen inherits Rectangle {
                     visible: ReportsState.table-width > tablebox.width;
                     IconBtn { x: 0px; y: (parent.height - self.height) / 2; icon: "chevrons-left"; label: "Show the first columns"; tip-side: "left"; clicked => { scroller.content-x = 0px; } }
                     IconBtn { x: Theme.size-md + 2px; y: (parent.height - self.height) / 2; icon: "chevrons-right"; label: "Show the last columns"; tip-side: "left"; clicked => { scroller.content-x = scroller.width - scroller.content-width; } }
+                }
+            }
+
+            // The product of the movement ledger has its own row, so the filter row stays inside the window.
+            if ReportsState.needs-product: HorizontalLayout {
+                height: Theme.size-lg;
+                alignment: start;
+                Btn {
+                    text: ReportsState.product-label;
+                    icon: "package";
+                    accessible-label: "Product of the report: " + ReportsState.product-label;
+                    clicked => { ReportsState.pick-product(); }
                 }
             }
 

@@ -830,7 +830,13 @@ pub(crate) fn export_tally_xml(
 /// Rows: 3.1(a) taxable outward supplies, 3.1(c) nil-rated supplies, 3.2 inter-state supplies to
 /// unregistered persons by place of supply, 4(A)(5) ITC from purchases, 4(B)(2) ITC reversed by debit notes.
 /// ITC split: IGST when the supplier state differs from the store state, else half CGST and half SGST.
-pub(crate) fn export_gstr3b_csv(db: &Db, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+pub(crate) fn export_gstr3b_csv(
+    db: &Db,
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    path: &str,
+) -> ApiResult<()> {
     crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
     let (f, t) = date_bounds(from, to);
     let csv = db.with_conn(|conn| {

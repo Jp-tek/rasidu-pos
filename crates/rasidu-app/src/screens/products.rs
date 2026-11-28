@@ -747,7 +747,7 @@ fn group_action(ui: &AppWindow, kind: &str, action: &str, id: &str) {
                 &format!("Delete the {what} {name}?"),
                 &format!("A {what} that a product or an offer uses cannot go. You get a message in that case."),
                 "Delete",
-                move |ui| {
+                move |_| {
                     let cx = ctx();
                     bg(
                         move |b| if kind == "brand" { b.delete_brand(&cx, &id) } else { b.delete_category(&cx, &id) },

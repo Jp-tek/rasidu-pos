@@ -147,6 +147,8 @@ impl OfferErrors {
 }
 
 /// Checks the offer form. Gives the offer to save, or one error for each bad field.
+// The error value holds one text for each field. It is large, but the call is rare.
+#[allow(clippy::result_large_err)]
 pub fn build_offer(t: &OfferText, base: &Offer) -> Result<Offer, OfferErrors> {
     let mut e = OfferErrors::default();
     let mut o = base.clone();
@@ -356,6 +358,9 @@ pub fn build_loyalty(enabled: bool, per_100: &str, value: &str, min: &str) -> Re
 
 /// A worked example of the loyalty rules: "A ₹1,000 bill earns 10 points worth ₹5."
 pub fn loyalty_example(l: &LoyaltySettings) -> String {
+    if l.points_per_100 == 0 && l.point_value == 0 {
+        return "Turn loyalty on and enter the two values. The example shows here. Example: 1 point for each ₹100, each point worth ₹0.50.".into();
+    }
     let points = i64::from(l.points_per_100) * 10;
     let worth = points.saturating_mul(l.point_value);
     let mut text = format!("A ₹1,000 bill earns {} {} worth {}.", points, if points == 1 { "point" } else { "points" }, rupees_short(worth));
@@ -634,11 +639,11 @@ fn set_specs(ui: &AppWindow) {
     g.set_offers_spec(table_spec(
         ui,
         &[
-            Col::text("Offer", 130.0, 1.4),
-            Col::text("Applies to", 110.0, 1.2),
-            Col::text("Value", 96.0, 0.4),
+            Col::text("Offer", 110.0, 1.4),
+            Col::text("Applies to", 120.0, 1.2),
+            Col::text("Value", 90.0, 0.4),
             Col::num("Min. bill", 70.0),
-            Col::text("Valid", 130.0, 1.0),
+            Col::text("Valid", 196.0, 0.6),
             Col::num("Priority", 56.0),
             Col::text("Stacks", 48.0, 0.0),
             Col::text("Status", 74.0, 0.0),
@@ -648,7 +653,7 @@ fn set_specs(ui: &AppWindow) {
     g.set_items_spec(table_spec(ui, &[Col::text("Product", 180.0, 1.0), Col::num("Price (₹)", 110.0)]));
     g.set_coupons_spec(table_spec(
         ui,
-        &[Col::text("Code", 120.0, 1.0), Col::num("Discount", 80.0), Col::num("Min. bill (₹)", 100.0), Col::text("Used", 100.0, 0.4), Col::text("Valid", 150.0, 1.0), Col::text("Status", 80.0, 0.0)],
+        &[Col::text("Code", 120.0, 1.0), Col::num("Discount", 80.0), Col::num("Min. bill (₹)", 100.0), Col::text("Used", 100.0, 0.4), Col::text("Valid", 196.0, 0.6), Col::text("Status", 80.0, 0.0)],
     ));
     g.set_vouchers_spec(table_spec(
         ui,
@@ -686,8 +691,8 @@ fn fill_targets(ui: &AppWindow) {
     let g = ui.global::<OffersState>();
     let scope = scope_code(g.get_o_scope().as_str());
     let rows: Vec<TableRow> = st(|s| match scope {
-        "CATEGORY" => s.categories.iter().map(|c| row(&c.id, &[c.name.clone()], 0)).collect(),
-        "BRAND" => s.brands.iter().map(|c| row(&c.id, &[c.name.clone()], 0)).collect(),
+        "CATEGORY" => s.categories.iter().map(|c| row(&c.id, std::slice::from_ref(&c.name), 0)).collect(),
+        "BRAND" => s.brands.iter().map(|c| row(&c.id, std::slice::from_ref(&c.name), 0)).collect(),
         _ => Vec::new(),
     });
     g.set_o_targets(model(rows));
@@ -1261,6 +1266,17 @@ pub fn dev_step(ui: &AppWindow, name: &str, arg: &str) {
             action(ui, "offer-save", "");
         }
         "offers_coupon" => action(ui, "coupon-new", ""),
+        "offers_list_select" => {
+            if let Some(id) = st(|s| s.lists.get(n).map(|l| l.id.clone())) {
+                action(ui, "list-select", &id);
+            }
+        }
+        "offers_voucher_new" => action(ui, "voucher-new", ""),
+        "offers_list_edit" => {
+            if let Some(id) = st(|s| s.lists.get(n).map(|l| l.id.clone())) {
+                action(ui, "list-edit", &id);
+            }
+        }
         "offers_voucher" => {
             if let Some(id) = st(|s| s.vouchers.get(n).map(|v| v.id.clone())) {
                 action(ui, "voucher-open", &id);

@@ -583,7 +583,16 @@ fn ageing_rows(conn: &Connection, today: &str) -> ApiResult<Vec<KhataAgeing>> {
          FROM customer c JOIN khata_entry k ON k.customer_id = c.id
          GROUP BY c.id HAVING b > 0 ORDER BY b DESC",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
     )?;
     let mut out = Vec::with_capacity(custs.len());
     for (id, name, phone, limit, bal, last) in custs {

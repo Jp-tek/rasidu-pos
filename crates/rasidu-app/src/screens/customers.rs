@@ -767,7 +767,7 @@ fn open_form(ui: &AppWindow, c: Customer) {
         |ui, lists| {
             let g = ui.global::<CustomersState>();
             let current = g.get_f_price_list().to_string();
-            let rows: Vec<TableRow> = lists.iter().filter(|l| l.is_active || l.id == current).map(|l| row(&l.id, &[l.name.clone()], 0)).collect();
+            let rows: Vec<TableRow> = lists.iter().filter(|l| l.is_active || l.id == current).map(|l| row(&l.id, std::slice::from_ref(&l.name), 0)).collect();
             g.set_price_lists(model(rows));
             st(|s| s.lists = lists);
         },
@@ -1008,6 +1008,24 @@ pub fn dev_step(ui: &AppWindow, name: &str, arg: &str) {
         "customers_add" => action(ui, "add", ""),
         "customers_edit" => action(ui, "edit", ""),
         "customers_collect" => action(ui, "collect", ""),
+        // Writes the statement HTML of the open customer to the file `arg`. It does not open a browser.
+        "customers_statement" => {
+            let Some(c) = st(|s| s.current.clone()) else { return };
+            let (from, to) = (g.get_from().to_string(), g.get_to().to_string());
+            let path = arg.to_string();
+            bg(
+                move |b| {
+                    let l = b.customer_ledger(&c.id, &from, &to)?;
+                    let html = crate::pages::statement_html("Shop", &c, &dates::fmt_date(&from), &dates::fmt_date(&to), &l);
+                    std::fs::write(&path, html).map_err(|e| ApiError::Validation(e.to_string()))?;
+                    Ok(path)
+                },
+                |ui, r: Result<String, ApiError>| match r {
+                    Ok(p) => toast(ui, &format!("Statement file written: {p}"), 3),
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
         // Fills the form with bad values and saves, to show the inline errors.
         "customers_bad" => {
             g.set_f_name("".into());

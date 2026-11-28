@@ -242,7 +242,7 @@ export component SettingsScreen inherits Rectangle {
     HorizontalLayout {
         // Section list with search.
         Rectangle {
-            width: Theme.compact ? 196px : 228px;
+            width: (Theme.compact ? 196px : 228px) * max(1.0, Theme.font-scale);
             VerticalLayout {
                 padding: Theme.page-padding;
                 padding-right: Theme.s2;
@@ -302,7 +302,7 @@ export component SettingsScreen inherits Rectangle {
                     alignment: center;
                     Btn { text: "Add store"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("store-new", ""); } }
                 }
-                if SettingsState.section == "users" && SettingsState.can-edit: VerticalLayout {
+                if SettingsState.section == "users" && SettingsState.users-tab != "roles" && SettingsState.can-edit: VerticalLayout {
                     alignment: center;
                     Btn { text: "Add user"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("user-new", ""); } }
                 }

@@ -172,13 +172,18 @@ export component CheckoutView inherits Rectangle {
             return reject;
         }
 
-        HorizontalLayout {
-            padding: root.pad;
-            spacing: Theme.gap;
+        // The zones have fixed positions, not a layout. A layout would give the view a minimum width
+        // that depends on `root.width`, and that makes a binding loop with the parent layout.
+        Rectangle {
+            width: root.width;
+            height: root.height;
 
             // ---------- Left: scan box, messages, cart ----------
             VerticalLayout {
+                x: root.pad;
+                y: root.pad;
                 width: root.left-w;
+                height: root.height - 2 * root.pad;
                 spacing: Theme.s2;
                 HorizontalLayout {
                     spacing: Theme.s2;
@@ -288,10 +293,10 @@ export component CheckoutView inherits Rectangle {
                                                 Text { text: l.warning; color: Theme.text-error; font-size: Theme.font-sm; vertical-alignment: center; }
                                             }
                                             LocationBadge { text: l.loc; locked: l.loc-locked; muted: l.loc-muted; more: l.loc-more; }
-                                            if l.expiry != "" && l.expiry-tone > 0: Tag { height: 20px; text: l.expiry; tone: l.expiry-tone; icon: "triangle-alert"; }
-                                            if l.batch != "": Text { text: l.batch; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
-                                            if l.expiry != "" && l.expiry-tone == 0: Text { text: l.expiry; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
                                             for o in l.offers: Tag { height: 20px; text: o; tone: 3; icon: "badge-percent"; }
+                                            if l.expiry != "" && l.expiry-tone > 0: Tag { height: 20px; text: l.expiry; tone: l.expiry-tone; icon: "triangle-alert"; }
+                                            if l.batch != "" && !root.tight: Text { text: l.batch; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
+                                            if l.expiry != "" && l.expiry-tone == 0 && !root.tight && l.offers.length == 0: Text { text: l.expiry; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
                                         }
                                     }
                                 }
@@ -348,10 +353,10 @@ export component CheckoutView inherits Rectangle {
                                             selected(v) => { Sell.edit-unit-changed(v); }
                                         }
                                         TextField {
-                                            width: 104px;
+                                            width: 128px;
                                             horizontal-stretch: 0;
                                             label: "Line discount, a percent or an amount";
-                                            placeholder: "Disc. 5% or 50";
+                                            placeholder: "5% or 50";
                                             text <=> Sell.edit-discount;
                                             accepted => { Sell.edit-apply(); }
                                         }
@@ -457,13 +462,19 @@ export component CheckoutView inherits Rectangle {
 
             // ---------- Middle: pick panel, when it docks ----------
             if root.docked: PickPanel {
+                x: root.pad + root.left-w + Theme.gap;
+                y: root.pad;
                 width: root.pick-w;
+                height: root.height - 2 * root.pad;
                 leave => { scan.focus-input(); }
             }
 
             // ---------- Right: customer, totals, actions ----------
             VerticalLayout {
+                x: root.width - root.pad - root.pay-w;
+                y: root.pad;
                 width: root.pay-w;
+                height: root.height - 2 * root.pad;
                 spacing: Theme.s2;
                 Surface {
                     height: Sell.has-customer ? (Theme.compact ? 92px : 104px) : (Theme.compact ? 52px : 60px);

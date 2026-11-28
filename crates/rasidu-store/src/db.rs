@@ -518,10 +518,14 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
         // The old data is there. The new tables work and write to the change_log.
-        let rack: String = conn.query_row("SELECT rack FROM product WHERE id='p1'", [], |r| r.get(0)).unwrap();
+        let rack: String = conn
+            .query_row("SELECT rack FROM product WHERE id='p1'", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(rack, "A1");
         conn.execute_batch(
             "INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u1','s1','Cabinet 1','Cab 1',1,1,'t','t');
@@ -530,7 +534,13 @@ mod tests {
         )
         .unwrap();
         for entity in ["location_unit", "location_bin", "product_location"] {
-            let logged: i64 = conn.query_row("SELECT COUNT(*) FROM change_log WHERE entity=?1 AND op='upsert'", [entity], |r| r.get(0)).unwrap();
+            let logged: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM change_log WHERE entity=?1 AND op='upsert'",
+                    [entity],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(logged, 1, "{entity}");
         }
         // The unique rules of the tables.
@@ -542,7 +552,8 @@ mod tests {
         );
         assert!(two_primary.is_err());
         // A deleted unit frees its short code.
-        conn.execute("UPDATE location_unit SET deleted_at='t' WHERE id='u1'", []).unwrap();
+        conn.execute("UPDATE location_unit SET deleted_at='t' WHERE id='u1'", [])
+            .unwrap();
         conn.execute("INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u3','s1','X','Cab 1',1,1,'t','t')", []).unwrap();
         migrate(&mut conn).unwrap();
     }

@@ -327,19 +327,25 @@ pub(crate) fn search_filtered(
         }
         conds.push(format!("({})", parts.join(" OR ")));
     }
-    const STOCK: &str = "(SELECT COALESCE(SUM(qty),0) FROM lot WHERE product_id=p.id AND store_id=?1)";
+    const STOCK: &str =
+        "(SELECT COALESCE(SUM(qty),0) FROM lot WHERE product_id=p.id AND store_id=?1)";
     match filter.stock_state {
         StockState::All => {}
         StockState::InStock => conds.push(format!("{STOCK} > 0")),
         StockState::Out => conds.push(format!("{STOCK} <= 0")),
-        StockState::Low => conds.push(format!("p.reorder_level > 0 AND {STOCK} > 0 AND {STOCK} <= p.reorder_level")),
+        StockState::Low => conds.push(format!(
+            "p.reorder_level > 0 AND {STOCK} > 0 AND {STOCK} <= p.reorder_level"
+        )),
         StockState::Expiring | StockState::Expired => {
             let settings = db::org_settings(conn)?;
             let today = push(&mut args, Value::Text(db::local_date(&settings.timezone)));
             let range = if filter.stock_state == StockState::Expired {
                 format!("l.expiry < ?{today}")
             } else {
-                let days = push(&mut args, Value::Text(format!("+{} days", settings.near_expiry_days)));
+                let days = push(
+                    &mut args,
+                    Value::Text(format!("+{} days", settings.near_expiry_days)),
+                );
                 format!("l.expiry >= ?{today} AND l.expiry <= date(?{today}, ?{days})")
             };
             conds.push(format!(
@@ -459,8 +465,15 @@ pub(crate) fn save_product(db: &Db, ctx: &Ctx, mut product: Product) -> ApiResul
     if product.base_unit.trim().is_empty() {
         product.base_unit = "pcs".into();
     }
-    if product.barcodes.iter().any(|b| rasidu_core::locations::parse_bin_scan_code(b).is_some() || b.trim().to_uppercase().starts_with(rasidu_core::locations::SCAN_PREFIX)) {
-        return Err(ApiError::Validation("A barcode cannot start with LOC: because bin labels use that prefix.".into()));
+    if product.barcodes.iter().any(|b| {
+        rasidu_core::locations::parse_bin_scan_code(b).is_some()
+            || b.trim()
+                .to_uppercase()
+                .starts_with(rasidu_core::locations::SCAN_PREFIX)
+    }) {
+        return Err(ApiError::Validation(
+            "A barcode cannot start with LOC: because bin labels use that prefix.".into(),
+        ));
     }
     db.with_tx(|tx| {
         require_perm(tx, ctx, perm::CATALOG_EDIT)?;

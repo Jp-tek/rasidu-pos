@@ -12,7 +12,7 @@ use super::products::{state_counts, stock_state};
 use super::purchases::kit::{self, GCol, GRow};
 use crate::app::{bg, can, close_modal, ctx, err_text, f_choice, f_hint, f_text, form_busy, form_error, model, open_form, row, toast, toast_err, with};
 use crate::dates;
-use crate::money::{fmt_money, fmt_qty, parse_qty};
+use crate::money::{fmt_qty, parse_qty};
 use crate::shell::{self, Col as TCol};
 use crate::{AppWindow, InventoryState, LotRow};
 
@@ -739,6 +739,44 @@ pub fn dev_step(ui: &AppWindow, name: &str) -> bool {
                 },
             );
         }
+        // Makes a transfer that comes from a second store, then opens it to receive.
+        "inv-recv" => {
+            let cx = ctx();
+            bg(
+                move |b| {
+                    let branch = b.save_store(&cx, Store { name: "Branch store".into(), state_code: "36".into(), bill_prefix: "BR".into(), is_active: true, ..Store::default() })?;
+                    let from = Ctx { store_id: branch.id.clone(), ..cx.clone() };
+                    let products = b.search_products(&cx, "", 3, 0)?;
+                    let lines = products
+                        .iter()
+                        .map(|p| PurchaseLineInput { product_id: p.id.clone(), batch_no: format!("T{}", p.sku), expiry: "2028-03-31".into(), qty: 30_000, rate: p.price * 6 / 10, mrp: p.mrp, price: p.price, ..PurchaseLineInput::default() })
+                        .collect();
+                    b.save_purchase(&from, PurchaseInput { invoice_no: String::new(), invoice_date: crate::app::today(), lines, ..PurchaseInput::default() })?;
+                    let mut send = Vec::new();
+                    for p in &products {
+                        for l in b.lots(&from, &p.id)? {
+                            if l.qty > 0 {
+                                send.push((l.id, 10_000));
+                            }
+                        }
+                    }
+                    b.create_transfer(&from, &cx.store_id, send, "Weekly top up")
+                },
+                |ui, r| {
+                    if let Err(e) = r {
+                        toast_err(ui, &e);
+                    }
+                    ui.global::<InventoryState>().set_tab("transfers".into());
+                    refresh(ui);
+                    bg(|b| b.stores().unwrap_or_default(), |ui, stores| {
+                        ui.global::<InventoryState>().set_has_stores(true);
+                        st(|s| s.stores = stores);
+                        refresh(ui);
+                    });
+                },
+            );
+        }
+        "inv-recv-open" => g.invoke_t_open(0),
         "inv-transfers" => {
             g.set_tab("transfers".into());
             refresh(ui);

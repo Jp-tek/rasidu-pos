@@ -27,8 +27,19 @@ pub fn is_open() -> bool {
 }
 
 /// One line for the customer: (name, "2 strip × 45.00", total). Pure, for tests.
-pub fn line_text(name: &str, display_qty: i64, unit: &str, unit_price: i64, total: i64) -> (String, String, String) {
-    let detail = format!("{} {} × ₹{}", fmt_qty(display_qty), unit, fmt_money(unit_price));
+pub fn line_text(
+    name: &str,
+    display_qty: i64,
+    unit: &str,
+    unit_price: i64,
+    total: i64,
+) -> (String, String, String) {
+    let detail = format!(
+        "{} {} × ₹{}",
+        fmt_qty(display_qty),
+        unit,
+        fmt_money(unit_price)
+    );
     (name.to_string(), detail, format!("₹{}", fmt_money(total)))
 }
 
@@ -40,17 +51,30 @@ fn lines() -> Vec<DisplayLine> {
             .iter()
             .map(|l| {
                 let pl = preview.and_then(|p| p.lines.iter().find(|pl| pl.key == l.key));
-                let unit_price = line_value(pl.map(|p| p.unit_price).unwrap_or(l.price), l.unit_factor());
+                let unit_price =
+                    line_value(pl.map(|p| p.unit_price).unwrap_or(l.price), l.unit_factor());
                 let total = match preview {
                     Some(p) if pl.is_some() => {
                         let part = format!("{}#", l.key);
-                        p.lines.iter().filter(|x| x.key == l.key || x.key.starts_with(&part)).fold(0i64, |a, x| a.saturating_add(x.total))
+                        p.lines
+                            .iter()
+                            .filter(|x| x.key == l.key || x.key.starts_with(&part))
+                            .fold(0i64, |a, x| a.saturating_add(x.total))
                     }
                     _ => line_value(l.price, l.qty),
                 };
-                let name = if l.name.is_empty() { "…" } else { l.name.as_str() };
-                let (name, detail, total) = line_text(name, l.display_qty(), l.display_unit(), unit_price, total);
-                DisplayLine { name: name.into(), detail: detail.into(), total: total.into() }
+                let name = if l.name.is_empty() {
+                    "…"
+                } else {
+                    l.name.as_str()
+                };
+                let (name, detail, total) =
+                    line_text(name, l.display_qty(), l.display_unit(), unit_price, total);
+                DisplayLine {
+                    name: name.into(),
+                    detail: detail.into(),
+                    total: total.into(),
+                }
             })
             .collect()
     })
@@ -84,7 +108,11 @@ pub fn update(ui: &AppWindow) {
     if !sync_model(&d.get_offers(), &offers) {
         d.set_offers(model(offers));
     }
-    d.set_customer_name(if sell.get_has_customer() { sell.get_customer_name() } else { "".into() });
+    d.set_customer_name(if sell.get_has_customer() {
+        sell.get_customer_name()
+    } else {
+        "".into()
+    });
     // The QR code shows only while the payment dialog shows it.
     let pay = ui.global::<Pay>();
     let has_qr = ui.global::<Shell>().get_modal() == "payment" && pay.get_has_qr();
@@ -93,7 +121,11 @@ pub fn update(ui: &AppWindow) {
     }
     d.set_has_qr(has_qr);
     d.set_qr_amount(pay.get_remaining());
-    let thanks = if empty { THANKS.with(|t| t.borrow().clone()) } else { None };
+    let thanks = if empty {
+        THANKS.with(|t| t.borrow().clone())
+    } else {
+        None
+    };
     let (bill, total, change) = thanks.unwrap_or_default();
     d.set_thanks_bill(bill.into());
     d.set_thanks_total(total.into());
@@ -103,7 +135,15 @@ pub fn update(ui: &AppWindow) {
 /// A sale completed: the display thanks the customer until the next bill starts.
 pub fn sale_done(ui: &AppWindow, bill_no: &str, total: i64, change: i64) {
     THANKS.with(|t| {
-        *t.borrow_mut() = Some((bill_no.to_string(), fmt_money(total), if change > 0 { fmt_money(change) } else { String::new() }))
+        *t.borrow_mut() = Some((
+            bill_no.to_string(),
+            fmt_money(total),
+            if change > 0 {
+                fmt_money(change)
+            } else {
+                String::new()
+            },
+        ))
     });
     update(ui);
 }
@@ -168,7 +208,11 @@ fn open(ui: &AppWindow) {
             }
         });
     });
-    toast(ui, "The customer display is open. Move it to the second screen. F11 fills the screen.", 0);
+    toast(
+        ui,
+        "The customer display is open. Move it to the second screen. F11 fills the screen.",
+        0,
+    );
 }
 
 pub fn toggle(ui: &AppWindow) {
@@ -193,7 +237,9 @@ pub fn wire(ui: &AppWindow) {
 #[cfg(debug_assertions)]
 pub fn snapshot(path: &str) {
     let Some(d) = window() else { return };
-    let Ok(buf) = d.window().take_snapshot() else { return };
+    let Ok(buf) = d.window().take_snapshot() else {
+        return;
+    };
     let (w, h) = (buf.width() as usize, buf.height() as usize);
     let row = (w * 3).div_ceil(4) * 4;
     let size = 54 + row * h;

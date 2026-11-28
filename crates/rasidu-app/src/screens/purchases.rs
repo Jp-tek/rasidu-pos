@@ -1004,7 +1004,7 @@ fn open_detail(ui: &AppWindow, id: Id) {
     g.set_d_title("Purchase".into());
     g.set_d_sub("".into());
     g.set_d_rows(model(vec![]));
-    let narrow = ui.window().size().to_logical(ui.window().scale_factor()).width < 1180.0;
+    let narrow = ui.window().size().to_logical(ui.window().scale_factor()).width < 1400.0;
     let cols = if narrow {
         vec![TCol::text("Product", 112.0, 1.0), TCol::text("Batch", 70.0, 0.0), TCol::text("Expiry", 76.0, 0.0), TCol::num("Qty+free", 64.0), TCol::num("Rate", 72.0), TCol::num("Disc", 44.0), TCol::num("MRP", 72.0), TCol::num("Price", 72.0), TCol::num("Amount", 88.0)]
     } else {

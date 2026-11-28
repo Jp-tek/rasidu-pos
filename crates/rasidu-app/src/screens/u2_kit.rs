@@ -19,7 +19,12 @@ pub fn dev(ui: &AppWindow, name: &str) {
     let _ = super::dev_step(ui, name)
         || crate::screens::products::dev_step(ui, name)
         || crate::screens::inventory::dev_step(ui, name)
-        || crate::screens::stock_take::dev_step(ui, name);
+        || crate::screens::stock_take::dev_step(ui, name)
+        || crate::screens::purchase_orders::dev_step(ui, name)
+        || crate::screens::reorder::dev_step(ui, name)
+        || crate::screens::suppliers::dev_step(ui, name)
+        || crate::screens::expiry_returns::dev_step(ui, name)
+        || crate::screens::labels::dev_step(ui, name);
 }
 
 // ---------- Text ----------
@@ -531,7 +536,7 @@ mod tests {
     fn location_text_shows_the_primary_bin_and_the_count_of_the_others() {
         let a = LocationRef { unit_short_code: "Cab 1".into(), bin_code: "B3".into(), is_primary: true, ..LocationRef::default() };
         let b = LocationRef { unit_short_code: "Fridge".into(), bin_code: "A1".into(), ..LocationRef::default() };
-        assert_eq!(loc_text(&[a.clone()]), ("Cab 1 · B3".to_string(), String::new(), false));
+        assert_eq!(loc_text(std::slice::from_ref(&a)), ("Cab 1 · B3".to_string(), String::new(), false));
         assert_eq!(loc_text(&[a, b]).1, "+1");
         assert_eq!(loc_text(&[]).0, "");
     }

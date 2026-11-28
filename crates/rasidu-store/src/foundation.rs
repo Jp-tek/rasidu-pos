@@ -649,7 +649,11 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
         for &(name, rupees, rate_bps, unit, is_weighed, schedule, barcode, generic) in rows {
             let (hsn, brand, group) = demo_meta(name, unit, category);
             let category_id = demo_named_row(tx, "category", group, &at)?;
-            let brand_id = if brand.is_empty() { None } else { Some(demo_named_row(tx, "brand", brand, &at)?) };
+            let brand_id = if brand.is_empty() {
+                None
+            } else {
+                Some(demo_named_row(tx, "brand", brand, &at)?)
+            };
             let tax_rate_id: Option<String> = opt(tx.query_row(
                 "SELECT id FROM tax_rate WHERE rate_bps=?1 AND cess_bps=0 LIMIT 1",
                 [rate_bps],
@@ -713,12 +717,20 @@ fn load_demo_data(tx: &Connection, ctx: &Ctx, settings: &OrgSettings) -> ApiResu
 
 /// Finds or makes a category or a brand by name. Returns the id.
 fn demo_named_row(tx: &Connection, table: &str, name: &str, at: &str) -> ApiResult<String> {
-    let found: Option<String> = opt(tx.query_row(&format!("SELECT id FROM {table} WHERE name=?1"), [name], |r| r.get(0)))?;
+    let found: Option<String> = opt(tx.query_row(
+        &format!("SELECT id FROM {table} WHERE name=?1"),
+        [name],
+        |r| r.get(0),
+    ))?;
     if let Some(id) = found {
         return Ok(id);
     }
     let id = new_id();
-    tx.execute(&format!("INSERT INTO {table}(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)"), params![id, name, at]).map_err(internal)?;
+    tx.execute(
+        &format!("INSERT INTO {table}(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)"),
+        params![id, name, at],
+    )
+    .map_err(internal)?;
     Ok(id)
 }
 
@@ -746,11 +758,35 @@ fn demo_meta(name: &str, unit: &str, list: &str) -> (&'static str, &'static str,
         }
         "Grocery" => {
             if has(&["Onion", "Potato", "Tomato"]) {
-                (if has(&["Onion"]) { "0703" } else if has(&["Potato"]) { "0701" } else { "0702" }, "", "Vegetables")
+                (
+                    if has(&["Onion"]) {
+                        "0703"
+                    } else if has(&["Potato"]) {
+                        "0701"
+                    } else {
+                        "0702"
+                    },
+                    "",
+                    "Vegetables",
+                )
             } else if has(&["Milk", "Butter", "Ghee"]) {
-                (if has(&["Milk"]) { "0401" } else { "0405" }, "Gokul Dairy", "Dairy")
+                (
+                    if has(&["Milk"]) { "0401" } else { "0405" },
+                    "Gokul Dairy",
+                    "Dairy",
+                )
             } else if has(&["Biscuits", "Noodles", "Namkeen"]) {
-                (if has(&["Biscuits"]) { "1905" } else if has(&["Noodles"]) { "1902" } else { "2106" }, "Swad", "Snacks")
+                (
+                    if has(&["Biscuits"]) {
+                        "1905"
+                    } else if has(&["Noodles"]) {
+                        "1902"
+                    } else {
+                        "2106"
+                    },
+                    "Swad",
+                    "Snacks",
+                )
             } else if has(&["Cola"]) {
                 ("2202", "Fizzo", "Drinks")
             } else if has(&["Tea"]) {

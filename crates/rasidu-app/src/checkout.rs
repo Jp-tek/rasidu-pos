@@ -13,12 +13,14 @@ use rasidu_api::*;
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Timer, TimerMode};
 
 use crate::app::{
-    self, bg, close_modal, err_text, f_hint, f_pass, f_text, form_error, kv, model,
-    open_form, row, toast, toast_err, with, Values,
+    self, bg, close_modal, err_text, f_hint, f_pass, f_text, form_error, kv, model, open_form, row,
+    toast, toast_err, with, Values,
 };
 use crate::money::*;
 use crate::print_wiring::{self, mode_name};
-use crate::{AppWindow, CartRow, Checkout, Pay, Picker, QuickItem, Sell, SellLine, SellResult, Shell, Tender};
+use crate::{
+    AppWindow, CartRow, Checkout, Pay, Picker, QuickItem, Sell, SellLine, SellResult, Shell, Tender,
+};
 
 /// The cart line that the inline editor changes.
 #[derive(Default, Clone)]
@@ -289,8 +291,18 @@ fn input_edited(ui: &AppWindow, text: &str) {
 }
 
 fn show_results(ui: &AppWindow, query: String, r: ScanResult) {
-    let rows: Vec<_> = r.products.iter().take(50).map(|p| row(&p.id, &[p.name.clone()], 0)).collect();
-    let ids: Vec<Id> = r.products.iter().take(RICH_RESULTS).map(|p| p.id.clone()).collect();
+    let rows: Vec<_> = r
+        .products
+        .iter()
+        .take(50)
+        .map(|p| row(&p.id, std::slice::from_ref(&p.name), 0))
+        .collect();
+    let ids: Vec<Id> = r
+        .products
+        .iter()
+        .take(RICH_RESULTS)
+        .map(|p| p.id.clone())
+        .collect();
     with(|s| {
         s.results = r.products;
         s.results_qty = r.qty;
@@ -314,8 +326,14 @@ pub fn result_rows(
     products
         .iter()
         .map(|p| {
-            let b = view::badge(locs.get(&p.id).map(|v| v.as_slice()).unwrap_or(&[]), &p.rack);
-            let (exp, tone) = expiry.get(&p.id).map(|x| view::expiry_state(x, today, near_days)).unwrap_or_default();
+            let b = view::badge(
+                locs.get(&p.id).map(|v| v.as_slice()).unwrap_or(&[]),
+                &p.rack,
+            );
+            let (exp, tone) = expiry
+                .get(&p.id)
+                .map(|x| view::expiry_state(x, today, near_days))
+                .unwrap_or_default();
             let sub = match (p.generic_name.is_empty(), p.sku.is_empty()) {
                 (false, false) => format!("{} · {}", p.generic_name, p.sku),
                 (false, true) => p.generic_name.clone(),
@@ -324,9 +342,17 @@ pub fn result_rows(
             SellResult {
                 name: p.name.as_str().into(),
                 sub: sub.into(),
-                stock: if p.stock <= 0 { "Out of stock".into() } else { format!("{} {}", fmt_qty(p.stock), p.base_unit).into() },
+                stock: if p.stock <= 0 {
+                    "Out of stock".into()
+                } else {
+                    format!("{} {}", fmt_qty(p.stock), p.base_unit).into()
+                },
                 out: p.stock <= 0,
-                mrp: if p.mrp > p.price { fmt_money(p.mrp).into() } else { "".into() },
+                mrp: if p.mrp > p.price {
+                    fmt_money(p.mrp).into()
+                } else {
+                    "".into()
+                },
                 price: fmt_money(p.price).into(),
                 // The panel shows only a problem: near expiry or expired.
                 expiry: if tone > 0 { exp.into() } else { "".into() },
@@ -341,8 +367,21 @@ pub fn result_rows(
 }
 
 fn render_results(ui: &AppWindow) {
-    let (products, near) = with(|s| (s.results.iter().take(50).cloned().collect::<Vec<_>>(), s.settings.near_expiry_days));
-    let rows = ex(|e| result_rows(&products, &e.locs, &e.expiry, crate::dates::today_local(), near));
+    let (products, near) = with(|s| {
+        (
+            s.results.iter().take(50).cloned().collect::<Vec<_>>(),
+            s.settings.near_expiry_days,
+        )
+    });
+    let rows = ex(|e| {
+        result_rows(
+            &products,
+            &e.locs,
+            &e.expiry,
+            crate::dates::today_local(),
+            near,
+        )
+    });
     let sell = ui.global::<Sell>();
     if !app::sync_model(&sell.get_results(), &rows) {
         sell.set_results(model(rows));
@@ -352,9 +391,19 @@ fn render_results(ui: &AppWindow) {
 /// Reads the locations (and the first expiry date) of products that the session did not read before.
 fn load_extras(_ui: &AppWindow, ids: Vec<Id>, with_expiry: bool) {
     let (need_locs, need_expiry) = ex(|e| {
-        let locs: Vec<Id> = ids.iter().filter(|id| !e.locs.contains_key(*id)).cloned().collect();
-        let expiry: Vec<Id> =
-            if with_expiry { ids.iter().filter(|id| !e.expiry.contains_key(*id)).cloned().collect() } else { Vec::new() };
+        let locs: Vec<Id> = ids
+            .iter()
+            .filter(|id| !e.locs.contains_key(*id))
+            .cloned()
+            .collect();
+        let expiry: Vec<Id> = if with_expiry {
+            ids.iter()
+                .filter(|id| !e.expiry.contains_key(*id))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         (locs, expiry)
     });
     if need_locs.is_empty() && need_expiry.is_empty() {
@@ -363,11 +412,18 @@ fn load_extras(_ui: &AppWindow, ids: Vec<Id>, with_expiry: bool) {
     let cx = app::ctx();
     bg(
         move |b| {
-            let locs = if need_locs.is_empty() { Vec::new() } else { b.product_locations(&cx, need_locs).unwrap_or_default() };
+            let locs = if need_locs.is_empty() {
+                Vec::new()
+            } else {
+                b.product_locations(&cx, need_locs).unwrap_or_default()
+            };
             let expiry: Vec<(Id, String)> = need_expiry
                 .into_iter()
                 .map(|id| {
-                    let date = b.lots(&cx, &id).map(|l| view::nearest_expiry(&l)).unwrap_or_default();
+                    let date = b
+                        .lots(&cx, &id)
+                        .map(|l| view::nearest_expiry(&l))
+                        .unwrap_or_default();
                     (id, date)
                 })
                 .collect();
@@ -463,7 +519,11 @@ pub fn cart_changed(ui: &AppWindow) {
     // Keep the bill on disk. A crash or a restart does not lose it.
     with(|s| crate::cart::save_cart(&app::data_dir(), &s.ctx.store_id, &s.ctx.user_id, &s.cart));
     // Location badges of the lines, and the pick route.
-    load_extras(ui, with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect()), false);
+    load_extras(
+        ui,
+        with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect()),
+        false,
+    );
     if empty {
         pick::reset(ui);
         return;
@@ -509,7 +569,8 @@ pub fn cart_changed(ui: &AppWindow) {
                                 with(|s| s.preview = None);
                                 render(ui);
                                 ui.global::<Checkout>().set_blockers(err_text(&e).into());
-                                ui.global::<Sell>().set_blockers(model(vec![err_text(&e).into()]));
+                                ui.global::<Sell>()
+                                    .set_blockers(model(vec![err_text(&e).into()]));
                             }
                         }
                     },
@@ -534,7 +595,11 @@ pub fn render(ui: &AppWindow) {
             // FEFO can split a line over lots. The parts have the keys `key#2`, `key#3`.
             let part = format!("{}#", l.key);
             let parts: Vec<&PricedLine> = match preview {
-                Some(p) if pl.is_some() => p.lines.iter().filter(|x| x.key == l.key || x.key.starts_with(&part)).collect(),
+                Some(p) if pl.is_some() => p
+                    .lines
+                    .iter()
+                    .filter(|x| x.key == l.key || x.key.starts_with(&part))
+                    .collect(),
                 _ => Vec::new(),
             };
             let unit_price = pl.map(|p| p.unit_price).unwrap_or(l.price);
@@ -547,22 +612,49 @@ pub fn render(ui: &AppWindow) {
             let discount = match pl {
                 Some(_) => {
                     let d = parts.iter().fold(0i64, |a, x| a.saturating_add(x.discount));
-                    if d != 0 { fmt_money(d) } else { String::new() }
+                    if d != 0 {
+                        fmt_money(d)
+                    } else {
+                        String::new()
+                    }
                 }
                 None => fmt_discount(l.discount),
             };
-            let saving = parts.iter().fold(0i64, |a, x| a.saturating_add(view::line_saving(x)));
-            let mrp = pl.map(|p| p.mrp).filter(|m| *m > unit_price).map(|m| format!("MRP {}", fmt_money(line_value(m, l.unit_factor()))));
-            let (expiry, expiry_tone) = pl.map(|p| view::expiry_state(&p.expiry, today, near)).unwrap_or_default();
+            let saving = parts
+                .iter()
+                .fold(0i64, |a, x| a.saturating_add(view::line_saving(x)));
+            let mrp = pl
+                .map(|p| p.mrp)
+                .filter(|m| *m > unit_price)
+                .map(|m| format!("MRP {}", fmt_money(line_value(m, l.unit_factor()))));
+            let (expiry, expiry_tone) = pl
+                .map(|p| view::expiry_state(&p.expiry, today, near))
+                .unwrap_or_default();
             let batch = match pl {
                 Some(p) if !p.batch_no.is_empty() => {
-                    if parts.len() > 1 { format!("Batch {} +{}", p.batch_no, parts.len() - 1) } else { format!("Batch {}", p.batch_no) }
+                    if parts.len() > 1 {
+                        format!("Batch {} +{}", p.batch_no, parts.len() - 1)
+                    } else {
+                        format!("Batch {}", p.batch_no)
+                    }
                 }
                 _ => String::new(),
             };
             let warning = pl.map(|p| p.warnings.join(" · ")).unwrap_or_default();
-            let badge = ex(|e| view::badge(e.locs.get(&l.product_id).map(|v| v.as_slice()).unwrap_or(&[]), &l.rack));
-            let name = if l.name.is_empty() { "…" } else { l.name.as_str() };
+            let badge = ex(|e| {
+                view::badge(
+                    e.locs
+                        .get(&l.product_id)
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]),
+                    &l.rack,
+                )
+            });
+            let name = if l.name.is_empty() {
+                "…"
+            } else {
+                l.name.as_str()
+            };
             rows.push(CartRow {
                 key: l.key.as_str().into(),
                 name: name.into(),
@@ -583,11 +675,18 @@ pub fn render(ui: &AppWindow) {
                 discount: discount.into(),
                 total: fmt_money(total).into(),
                 mrp: mrp.unwrap_or_default().into(),
-                save: if saving > 0 { format!("Save {}", fmt_money(saving)).into() } else { "".into() },
+                save: if saving > 0 {
+                    format!("Save {}", fmt_money(saving)).into()
+                } else {
+                    "".into()
+                },
                 batch: batch.into(),
                 expiry: expiry.into(),
                 expiry_tone,
-                offers: model(pl.map(|p| p.offers.iter().map(|o| o.as_str().into()).collect()).unwrap_or_default()),
+                offers: model(
+                    pl.map(|p| p.offers.iter().map(|o| o.as_str().into()).collect())
+                        .unwrap_or_default(),
+                ),
                 warning: warning.into(),
                 loc: badge.text.into(),
                 loc_locked: badge.locked,
@@ -644,9 +743,17 @@ pub fn render(ui: &AppWindow) {
             co.set_blockers(p.blockers.join("\n").into());
             co.set_offers(p.applied_offers.join(", ").into());
             let saving = view::bill_saving(&p);
-            sell.set_savings(if saving > 0 { fmt_money(saving).into() } else { "".into() });
-            sell.set_blockers(model(p.blockers.iter().map(|b| b.as_str().into()).collect()));
-            sell.set_offers(model(p.applied_offers.iter().map(|o| o.as_str().into()).collect()));
+            sell.set_savings(if saving > 0 {
+                fmt_money(saving).into()
+            } else {
+                "".into()
+            });
+            sell.set_blockers(model(
+                p.blockers.iter().map(|b| b.as_str().into()).collect(),
+            ));
+            sell.set_offers(model(
+                p.applied_offers.iter().map(|o| o.as_str().into()).collect(),
+            ));
         }
         Err(estimate) => {
             co.set_subtotal(fmt_money(estimate).into());
@@ -667,7 +774,11 @@ pub fn render(ui: &AppWindow) {
     sell.set_has_customer(customer.is_some());
     match customer {
         Some(c) => {
-            let name = if c.name.is_empty() { c.phone.clone() } else { c.name.clone() };
+            let name = if c.name.is_empty() {
+                c.phone.clone()
+            } else {
+                c.name.clone()
+            };
             co.set_customer_name(name.as_str().into());
             co.set_customer_sub(
                 format!(
@@ -679,10 +790,18 @@ pub fn render(ui: &AppWindow) {
                 .into(),
             );
             sell.set_customer_name(name.into());
-            sell.set_customer_phone(if c.phone.is_empty() { "No phone number".into() } else { c.phone.as_str().into() });
+            sell.set_customer_phone(if c.phone.is_empty() {
+                "No phone number".into()
+            } else {
+                c.phone.as_str().into()
+            });
             sell.set_customer_khata(fmt_money(c.khata_balance).into());
             sell.set_customer_owes(c.khata_balance > 0);
-            sell.set_customer_limit(if c.credit_limit > 0 { format!("₹{}", fmt_money(c.credit_limit)).into() } else { "No limit".into() });
+            sell.set_customer_limit(if c.credit_limit > 0 {
+                format!("₹{}", fmt_money(c.credit_limit)).into()
+            } else {
+                "No limit".into()
+            });
             sell.set_customer_over_limit(c.credit_limit > 0 && c.khata_balance > c.credit_limit);
             sell.set_customer_points(c.loyalty_points.to_string().into());
         }
@@ -695,7 +814,11 @@ pub fn render(ui: &AppWindow) {
 }
 
 fn item_text(n: usize) -> String {
-    if n == 1 { "1 item".to_string() } else { format!("{n} items") }
+    if n == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{n} items")
+    }
 }
 
 fn selected(ui: &AppWindow) -> Option<usize> {
@@ -714,7 +837,11 @@ pub fn refresh_held_count(ui: &AppWindow) {
             let n = r.map(|h| h.len() as i32).unwrap_or(0);
             ui.global::<Checkout>().set_held_count(n);
             // The sidebar shows the number of held bills on the checkout entry.
-            crate::shell::set_badge(ui, "sell", &if n > 0 { n.to_string() } else { String::new() });
+            crate::shell::set_badge(
+                ui,
+                "sell",
+                &if n > 0 { n.to_string() } else { String::new() },
+            );
         },
     );
 }
@@ -827,7 +954,11 @@ fn start_edit(ui: &AppWindow) {
     let mut units: Vec<slint::SharedString> = Vec::new();
     if !line.units.is_empty() {
         units.push(line.base_unit.as_str().into());
-        units.extend(line.units.iter().map(|u| slint::SharedString::from(u.0.as_str())));
+        units.extend(
+            line.units
+                .iter()
+                .map(|u| slint::SharedString::from(u.0.as_str())),
+        );
     }
     sell.set_edit_qty(fmt_qty(line.display_qty()).into());
     sell.set_edit_discount(fmt_discount(line.discount).into());
@@ -837,7 +968,12 @@ fn start_edit(ui: &AppWindow) {
     sell.set_edit_lot("".into());
     sell.set_edit_error("".into());
     ex(|e| {
-        e.edit = Some(Edit { key: line.key.clone(), lots: Vec::new(), lot: 0, unit: line.display_unit().to_string() })
+        e.edit = Some(Edit {
+            key: line.key.clone(),
+            lots: Vec::new(),
+            lot: 0,
+            unit: line.display_unit().to_string(),
+        })
     });
     sell.set_editing(true);
     // The lots come a moment later. The quantity field has the focus at once.
@@ -849,7 +985,11 @@ fn start_edit(ui: &AppWindow) {
             let lots: Vec<Lot> = lots.into_iter().filter(|l| l.qty > 0).collect();
             let ok = ex(|e| match e.edit.as_mut() {
                 Some(ed) if ed.key == line.key => {
-                    ed.lot = lots.iter().position(|l| Some(&l.id) == line.lot_id.as_ref()).map(|i| i + 1).unwrap_or(0);
+                    ed.lot = lots
+                        .iter()
+                        .position(|l| Some(&l.id) == line.lot_id.as_ref())
+                        .map(|i| i + 1)
+                        .unwrap_or(0);
                     ed.lots = lots;
                     true
                 }
@@ -863,19 +1003,27 @@ fn start_edit(ui: &AppWindow) {
 }
 
 fn render_edit_lot(ui: &AppWindow) {
-    let Some(ed) = ex(|e| e.edit.clone()) else { return };
+    let Some(ed) = ex(|e| e.edit.clone()) else {
+        return;
+    };
     let sell = ui.global::<Sell>();
     let mut labels: Vec<slint::SharedString> = Vec::new();
     if !ed.lots.is_empty() {
         labels.push("Automatic (first expiry first)".into());
-        labels.extend(ed.lots.iter().map(|l| slint::SharedString::from(view::lot_label(l))));
+        labels.extend(
+            ed.lots
+                .iter()
+                .map(|l| slint::SharedString::from(view::lot_label(l))),
+        );
     }
     sell.set_edit_lot(labels.get(ed.lot).cloned().unwrap_or_default());
     sell.set_edit_lots(model(labels));
 }
 
 fn edit_apply(ui: &AppWindow) {
-    let Some(ed) = ex(|e| e.edit.clone()) else { return };
+    let Some(ed) = ex(|e| e.edit.clone()) else {
+        return;
+    };
     let sell = ui.global::<Sell>();
     let lot = if ed.lots.is_empty() {
         None
@@ -884,8 +1032,12 @@ fn edit_apply(ui: &AppWindow) {
     } else {
         Some(ed.lots.get(ed.lot - 1).map(|l| l.id.clone()))
     };
-    let (qty, discount) = (sell.get_edit_qty().to_string(), sell.get_edit_discount().to_string());
-    let result = with(|s| view::apply_line_edit(&mut s.cart, &ed.key, &qty, &ed.unit, &discount, lot));
+    let (qty, discount) = (
+        sell.get_edit_qty().to_string(),
+        sell.get_edit_discount().to_string(),
+    );
+    let result =
+        with(|s| view::apply_line_edit(&mut s.cart, &ed.key, &qty, &ed.unit, &discount, lot));
     match result {
         Ok(()) => {
             end_edit(ui);
@@ -925,7 +1077,11 @@ fn on_show(ui: &AppWindow) {
         bg(
             move |b| {
                 let today = app::today();
-                let first = b.search_sales(&ctx, "", &today, &today, 1).ok()?.into_iter().next()?;
+                let first = b
+                    .search_sales(&ctx, "", &today, &today, 1)
+                    .ok()?
+                    .into_iter()
+                    .next()?;
                 b.sale(&first.id).ok()
             },
             |ui, sale| {
@@ -936,7 +1092,11 @@ fn on_show(ui: &AppWindow) {
             },
         );
     }
-    load_extras(ui, with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect()), false);
+    load_extras(
+        ui,
+        with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect()),
+        false,
+    );
     pick::refresh(ui);
     display::update(ui);
 }
@@ -946,7 +1106,9 @@ fn refresh_quick(_ui: &AppWindow) {
     bg(
         move |b| {
             let list = view::quick_products(b, &ctx, crate::dates::today_local(), QUICK_ITEMS);
-            let locs = b.product_locations(&ctx, list.iter().map(|p| p.id.clone()).collect()).unwrap_or_default();
+            let locs = b
+                .product_locations(&ctx, list.iter().map(|p| p.id.clone()).collect())
+                .unwrap_or_default();
             (list, locs)
         },
         |ui, (list, locs)| {
@@ -969,7 +1131,11 @@ fn render_quick(ui: &AppWindow) {
                     id: p.id.as_str().into(),
                     name: p.name.as_str().into(),
                     price: fmt_money(p.price).into(),
-                    stock: if p.stock <= 0 { "Out of stock".into() } else { format!("{} {}", fmt_qty(p.stock), p.base_unit).into() },
+                    stock: if p.stock <= 0 {
+                        "Out of stock".into()
+                    } else {
+                        format!("{} {}", fmt_qty(p.stock), p.base_unit).into()
+                    },
                     out: p.stock <= 0,
                     loc: b.text.into(),
                     loc_locked: b.locked,
@@ -1552,7 +1718,12 @@ fn complete(ui: &AppWindow, print: bool) {
                         s.exchange_credit = None;
                     });
                     close_modal(ui);
-                    display::sale_done(ui, &sale.bill_no, sale.preview.grand_total, sale.change_due);
+                    display::sale_done(
+                        ui,
+                        &sale.bill_no,
+                        sale.preview.grand_total,
+                        sale.change_due,
+                    );
                     cart_changed(ui);
                     ex(|e| {
                         e.last = Some(sale.clone());
@@ -1623,7 +1794,9 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
         "pick" => sell.invoke_pick_set(!sell.get_pick_open()),
         "tick" => sell.invoke_pick_tick(value.parse().unwrap_or(0)),
         "edit" => start_edit(ui),
-        "select" => ui.global::<Checkout>().set_selected(value.parse().unwrap_or(0)),
+        "select" => ui
+            .global::<Checkout>()
+            .set_selected(value.parse().unwrap_or(0)),
         "display" => display::toggle(ui),
         "dsnap" => display::snapshot(value),
         "quick" => {
@@ -1633,7 +1806,12 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
         }
         "customer" => {
             bg(
-                |b| b.search_customers("", 5).unwrap_or_default().into_iter().next(),
+                |b| {
+                    b.search_customers("", 5)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .next()
+                },
                 |ui, c| {
                     if let Some(c) = c {
                         set_customer(ui, c);
@@ -1648,7 +1826,11 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
                 move |b| {
                     let all = b.search_products(&cx, "", 60, 0).unwrap_or_default();
                     let n: usize = 6;
-                    all.into_iter().filter(|p| p.schedule.is_empty() && p.stock > 0).step_by(3).take(n).collect::<Vec<_>>()
+                    all.into_iter()
+                        .filter(|p| p.schedule.is_empty() && p.stock > 0)
+                        .step_by(3)
+                        .take(n)
+                        .collect::<Vec<_>>()
                 },
                 |ui, list| {
                     for (i, p) in list.into_iter().enumerate() {
@@ -1657,8 +1839,189 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
                 },
             );
         }
+        // `vpa=name@bank` sets the UPI ID of the shop. The UPI QR needs it.
+        "vpa" => {
+            let (cx, vpa) = (app::ctx(), value.to_string());
+            bg(
+                move |b| {
+                    let mut st = b.settings()?;
+                    st.upi_vpa = vpa;
+                    b.save_settings(&cx, st.clone())?;
+                    Ok::<_, ApiError>(st)
+                },
+                |ui, r| match r {
+                    Ok(st) => {
+                        with(|s| s.settings = st);
+                        toast(ui, "UPI ID saved.", 3)
+                    }
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
+        // A 10 percent offer on the first demo product.
+        "offer" => {
+            let cx = app::ctx();
+            bg(
+                move |b| {
+                    let p = dev_products(b, &cx)
+                        .into_iter()
+                        .next()
+                        .ok_or(ApiError::NotFound("product".into()))?;
+                    b.save_offer(
+                        &cx,
+                        Offer {
+                            name: "Festival 10%".into(),
+                            kind: "PERCENT".into(),
+                            scope: "PRODUCT".into(),
+                            scope_id: Some(p.id),
+                            value_bps: 1000,
+                            valid_from: "2020-01-01".into(),
+                            valid_to: "2099-12-31".into(),
+                            is_active: true,
+                            ..Offer::default()
+                        },
+                    )
+                },
+                |ui, r| match r {
+                    Ok(_) => toast(ui, "Offer saved.", 3),
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
+        // A second lot of the first demo product, so that the line editor shows the lot choice.
+        "lot2" => {
+            let cx = app::ctx();
+            bg(
+                move |b| {
+                    let p = dev_products(b, &cx)
+                        .into_iter()
+                        .next()
+                        .ok_or(ApiError::NotFound("product".into()))?;
+                    b.save_purchase(
+                        &cx,
+                        PurchaseInput {
+                            invoice_no: "DEV-LOT2".into(),
+                            invoice_date: crate::dates::today_local().to_string(),
+                            lines: vec![PurchaseLineInput {
+                                product_id: p.id,
+                                batch_no: "B002".into(),
+                                expiry: "2028-06-30".into(),
+                                qty: 20_000,
+                                rate: p.price / 2,
+                                mrp: p.mrp,
+                                price: p.price,
+                                ..PurchaseLineInput::default()
+                            }],
+                            ..PurchaseInput::default()
+                        },
+                    )
+                },
+                |ui, r| match r {
+                    Ok(_) => toast(ui, "Lot added.", 3),
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
+        // A khata sale for the first customer, with a credit limit. The customer then owes money.
+        "khata" => {
+            let cx = app::ctx();
+            bg(
+                move |b| {
+                    let mut c = match b.search_customers("", 5)?.into_iter().next() {
+                        Some(c) => c,
+                        None => Customer {
+                            name: "Meera Iyer".into(),
+                            phone: "9876500011".into(),
+                            ..Customer::default()
+                        },
+                    };
+                    c.credit_limit = 5_000_000_000;
+                    let c = b.save_customer(&cx, c)?;
+                    let p = dev_products(b, &cx)
+                        .into_iter()
+                        .next()
+                        .ok_or(ApiError::NotFound("product".into()))?;
+                    let mut cart = crate::cart::Cart::default();
+                    cart.add_product(&p, 3000);
+                    cart.customer = Some(c.clone());
+                    let input = cart.to_input();
+                    let total = b.preview_cart(&cx, &input)?.grand_total;
+                    let pay = vec![PaymentInput {
+                        mode: PaymentMode::Khata,
+                        amount: total,
+                        reference: String::new(),
+                    }];
+                    let sale = b.complete_sale(&cx, &input, pay, "dev-khata")?;
+                    Ok::<_, ApiError>((b.customer(&c.id)?, sale))
+                },
+                |ui, r| match r {
+                    Ok((c, sale)) => {
+                        ex(|e| e.last = Some(sale));
+                        render_last(ui);
+                        set_customer(ui, c);
+                    }
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
+        // Holds the bill that is on the screen.
+        "hold" => {
+            let (cx, input) = with(|s| (s.ctx.clone(), s.cart.to_input()));
+            bg(
+                move |b| b.hold_sale(&cx, "Dev bill", &input),
+                |ui, r| match r {
+                    Ok(_) => {
+                        with(|s| s.cart.clear());
+                        cart_changed(ui);
+                        refresh_held_count(ui);
+                    }
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
+        // More than the stock: the preview gives a blocker.
+        "over" => {
+            let cx = app::ctx();
+            bg(
+                move |b| dev_products(b, &cx).into_iter().next(),
+                |ui, p| {
+                    if let Some(p) = p {
+                        add_product(ui, p, 999_000, true);
+                    }
+                },
+            );
+        }
+        // A scheduled medicine, for the prescription check.
+        "rx" => {
+            let cx = app::ctx();
+            bg(
+                move |b| {
+                    b.search_products(&cx, "", 100, 0)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|p| !p.schedule.is_empty() && p.stock > 0)
+                },
+                |ui, p| {
+                    if let Some(p) = p {
+                        add_product(ui, p, 1000, true);
+                    }
+                },
+            );
+        }
         _ => {}
     }
+}
+
+/// The demo products that the `cart` step uses.
+#[cfg(debug_assertions)]
+fn dev_products(b: &dyn Backend, cx: &Ctx) -> Vec<Product> {
+    b.search_products(cx, "", 60, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.schedule.is_empty() && p.stock > 0)
+        .step_by(3)
+        .take(6)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1672,7 +2035,12 @@ mod tests {
             .onboard(OnboardingInput {
                 org_name: "Demo".into(),
                 profile: BusinessProfile::Pharmacy,
-                store: Store { name: "Main".into(), state_code: "36".into(), is_active: true, ..Store::default() },
+                store: Store {
+                    name: "Main".into(),
+                    state_code: "36".into(),
+                    is_active: true,
+                    ..Store::default()
+                },
                 owner_name: "Asha".into(),
                 owner_username: "owner".into(),
                 owner_password: "secret1".into(),
@@ -1681,8 +2049,17 @@ mod tests {
             })
             .expect("onboard");
         let store = b.stores().expect("stores").remove(0);
-        let register = b.registers(&store.id).expect("registers").into_iter().next().map(|r| r.id);
-        let ctx = Ctx { user_id: session.user.id.clone(), store_id: store.id, register_id: register };
+        let register = b
+            .registers(&store.id)
+            .expect("registers")
+            .into_iter()
+            .next()
+            .map(|r| r.id);
+        let ctx = Ctx {
+            user_id: session.user.id.clone(),
+            store_id: store.id,
+            register_id: register,
+        };
         (b, ctx)
     }
 
@@ -1691,26 +2068,53 @@ mod tests {
     fn search_results_have_location_badges() {
         let (b, ctx) = shop();
         let all = b.search_products(&ctx, "", 200, 0).expect("products");
-        let refs = b.product_locations(&ctx, all.iter().map(|p| p.id.clone()).collect()).expect("locations");
-        let mapped = all.iter().find(|p| refs.iter().any(|r| r.0 == p.id && !r.1.is_empty())).expect("a mapped product");
-        let unmapped = all.iter().find(|p| refs.iter().any(|r| r.0 == p.id && r.1.is_empty())).expect("an unmapped product");
+        let refs = b
+            .product_locations(&ctx, all.iter().map(|p| p.id.clone()).collect())
+            .expect("locations");
+        let mapped = all
+            .iter()
+            .find(|p| refs.iter().any(|r| r.0 == p.id && !r.1.is_empty()))
+            .expect("a mapped product");
+        let unmapped = all
+            .iter()
+            .find(|p| refs.iter().any(|r| r.0 == p.id && r.1.is_empty()))
+            .expect("an unmapped product");
 
         // The same steps as the search panel: scan, then one batch lookup for the ids of the page.
         let found = b.scan(&ctx, &mapped.sku).expect("scan");
         assert!(found.products.iter().any(|p| p.id == mapped.id));
         let mut products = found.products.clone();
         products.push(unmapped.clone());
-        let locs: HashMap<Id, Vec<LocationRef>> =
-            b.product_locations(&ctx, products.iter().map(|p| p.id.clone()).collect()).expect("batch").into_iter().collect();
-        let expiry: HashMap<Id, String> =
-            products.iter().map(|p| (p.id.clone(), view::nearest_expiry(&b.lots(&ctx, &p.id).unwrap_or_default()))).collect();
+        let locs: HashMap<Id, Vec<LocationRef>> = b
+            .product_locations(&ctx, products.iter().map(|p| p.id.clone()).collect())
+            .expect("batch")
+            .into_iter()
+            .collect();
+        let expiry: HashMap<Id, String> = products
+            .iter()
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    view::nearest_expiry(&b.lots(&ctx, &p.id).unwrap_or_default()),
+                )
+            })
+            .collect();
         let today = crate::dates::today_local();
         let rows = result_rows(&products, &locs, &expiry, today, 90);
         assert_eq!(rows.len(), products.len());
 
-        let i = products.iter().position(|p| p.id == mapped.id).expect("row");
-        let primary = locs[&mapped.id].iter().find(|l| l.is_primary).expect("primary bin");
-        assert_eq!(rows[i].loc.as_str(), format!("{} · {}", primary.unit_short_code, primary.bin_code));
+        let i = products
+            .iter()
+            .position(|p| p.id == mapped.id)
+            .expect("row");
+        let primary = locs[&mapped.id]
+            .iter()
+            .find(|l| l.is_primary)
+            .expect("primary bin");
+        assert_eq!(
+            rows[i].loc.as_str(),
+            format!("{} · {}", primary.unit_short_code, primary.bin_code)
+        );
         assert!(!rows[i].loc_muted);
         assert_eq!(rows[i].price.as_str(), fmt_money(mapped.price));
         assert_eq!(rows[i].out, mapped.stock <= 0);
@@ -1720,9 +2124,18 @@ mod tests {
         }
         // A product with no bin and no rack text has no badge.
         let last = rows.last().expect("row");
-        assert_eq!(last.loc.as_str(), if unmapped.rack.is_empty() { String::new() } else { format!("Rack: {}", unmapped.rack) });
+        assert_eq!(
+            last.loc.as_str(),
+            if unmapped.rack.is_empty() {
+                String::new()
+            } else {
+                format!("Rack: {}", unmapped.rack)
+            }
+        );
         // An expiry tag shows only for a problem.
-        assert!(rows.iter().all(|r| r.expiry.is_empty() == (r.expiry_tone == 0)));
+        assert!(rows
+            .iter()
+            .all(|r| r.expiry.is_empty() == (r.expiry_tone == 0)));
     }
 
     /// A scanned bin label in the checkout never adds a line.
@@ -1733,7 +2146,7 @@ mod tests {
         let bin = &units[0].bins[1];
         let mut cart = Cart::default();
         // The same routing as the scan box.
-        let mut accept = |cart: &mut Cart, text: &str| -> String {
+        let accept = |cart: &mut Cart, text: &str| -> String {
             match view::resolve_scan(&b, &ctx, text).expect("scan") {
                 view::ScanOutcome::BinLabel(found) => view::bin_label_text(found.as_deref()),
                 view::ScanOutcome::Products(r) => match r.products.first() {
@@ -1747,13 +2160,26 @@ mod tests {
         };
         let text = accept(&mut cart, &bin.scan_code);
         assert!(cart.is_empty());
-        assert_eq!(text, format!("That is a bin label ({} · {}). No item was added.", units[0].short_code, bin.code));
+        assert_eq!(
+            text,
+            format!(
+                "That is a bin label ({} · {}). No item was added.",
+                units[0].short_code, bin.code
+            )
+        );
         // The prefix check ignores the case. An unknown bin code adds nothing too.
-        assert!(accept(&mut cart, &bin.scan_code.to_lowercase()).starts_with("That is a bin label ("));
+        assert!(
+            accept(&mut cart, &bin.scan_code.to_lowercase()).starts_with("That is a bin label (")
+        );
         assert!(accept(&mut cart, "LOC:Nope:Z9").contains("no bin has this code"));
         assert!(cart.is_empty());
         // A product code still adds a line.
-        let product = b.search_products(&ctx, "", 50, 0).expect("products").into_iter().find(|p| p.schedule.is_empty()).expect("product");
+        let product = b
+            .search_products(&ctx, "", 50, 0)
+            .expect("products")
+            .into_iter()
+            .find(|p| p.schedule.is_empty())
+            .expect("product");
         assert_eq!(accept(&mut cart, &product.sku), "");
         assert_eq!(cart.lines.len(), 1);
         assert_eq!(cart.lines[0].rack, product.rack);
@@ -1766,16 +2192,33 @@ mod tests {
         let today = crate::dates::today_local();
         assert!(view::quick_products(&b, &ctx, today, 8).is_empty());
         b.open_shift(&ctx, 0).expect("shift");
-        let product = b.search_products(&ctx, "", 50, 0).expect("products").into_iter().find(|p| p.schedule.is_empty() && p.stock > 0).expect("product");
+        let product = b
+            .search_products(&ctx, "", 50, 0)
+            .expect("products")
+            .into_iter()
+            .find(|p| p.schedule.is_empty() && p.stock > 0)
+            .expect("product");
         let mut cart = Cart::default();
         cart.add_product(&product, 2000);
         let preview = b.preview_cart(&ctx, &cart.to_input()).expect("preview");
         assert!(view::bill_saving(&preview) >= 0);
-        let pay = vec![PaymentInput { mode: PaymentMode::Cash, amount: preview.grand_total + 5_000_000, reference: String::new() }];
-        let sale = b.complete_sale(&ctx, &cart.to_input(), pay, "quick-1").expect("sale");
+        let pay = vec![PaymentInput {
+            mode: PaymentMode::Cash,
+            amount: preview.grand_total + 5_000_000,
+            reference: String::new(),
+        }];
+        let sale = b
+            .complete_sale(&ctx, &cart.to_input(), pay, "quick-1")
+            .expect("sale");
         let quick = view::quick_products(&b, &ctx, today, 8);
-        assert_eq!(quick.first().map(|p| p.id.clone()), Some(product.id.clone()));
+        assert_eq!(
+            quick.first().map(|p| p.id.clone()),
+            Some(product.id.clone())
+        );
         let info = last_info(&sale);
-        assert!(info.contains("Cash") && info.ends_with("Change ₹5.00"), "{info}");
+        assert!(
+            info.contains("Cash") && info.ends_with("Change ₹5.00"),
+            "{info}"
+        );
     }
 }

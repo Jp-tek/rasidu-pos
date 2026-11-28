@@ -291,10 +291,12 @@ component BinInspector inherits Surface {
             padding: Theme.s3;
             spacing: Theme.s2;
             HorizontalLayout {
+                height: Theme.size-md + 22px;
                 spacing: Theme.s2;
                 VerticalLayout {
                     width: 76px;
                     spacing: 2px;
+                    alignment: start;
                     Muted { text: "Code"; }
                     code := TextField {
                         label: "Bin code";
@@ -306,10 +308,11 @@ component BinInspector inherits Surface {
                 }
                 VerticalLayout {
                     spacing: 2px;
+                    alignment: start;
                     Muted { text: "Label"; }
                     TextField {
                         label: "Bin label";
-                        placeholder: "Example: Antibiotics";
+                        placeholder: "Optional";
                         text <=> LocationsState.bin-label;
                         enabled: root.can-manage;
                         accepted => { LocationsState.save-bin(); }

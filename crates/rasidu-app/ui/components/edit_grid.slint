@@ -282,6 +282,7 @@ export component EditGrid inherits Rectangle {
                         width: root.col-width(j);
                         height: parent.height - 7px;
                         if root.spec.cols[j].kind == "ro": Text {
+                            width: parent.width;
                             text: cell;
                             color: r.tone == 1 ? Theme.text-secondary : r.tone == 2 ? Theme.text-error : r.tone == 3 ? Theme.text-success : Theme.text-primary;
                             horizontal-alignment: root.spec.cols[j].right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;

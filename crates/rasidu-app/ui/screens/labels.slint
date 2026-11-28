@@ -1,0 +1,219 @@
+// Labels: add products and copies, choose the printer language, see one label, and print.
+// Controller: src/screens/labels.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, Muted, Surface } from "../components/base.slint";
+import { Select } from "../components/inputs.slint";
+import { Banner } from "../components/feedback.slint";
+import { PageHeader, Field, Stat } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
+import { ProductPick } from "../components/product_picker.slint";
+
+export global LabelsState {
+    in property <bool> can-print;
+    in property <GridSpec> spec;
+    in property <[GridRow]> rows;
+    in-out property <int> focus-row;
+    in-out property <int> focus-col;
+    in-out property <int> focus-seq;
+    // "TSPL" | "ZPL"
+    in-out property <string> template: "TSPL";
+    in property <string> n-items;
+    in property <string> n-labels;
+    in property <string> error;
+    in property <bool> printing;
+    in property <string> printer-note;
+
+    // Preview of one label.
+    in property <bool> has-preview;
+    in property <string> p-name;
+    in property <string> p-barcode;
+    in property <string> p-price;
+    in property <string> p-mrp;
+    in property <string> p-size;
+    in property <string> p-code;
+
+    callback cell-edited(int, int, string);
+    callback cell-accepted(int, int);
+    callback product-picked(int, int, string);
+    callback remove(int);
+    callback add();
+    callback clear();
+    callback template-changed();
+    callback print();
+    callback open-settings();
+}
+
+component PreviewCard inherits VerticalLayout {
+    spacing: Theme.s3;
+    alignment: start;
+    Text {
+        text: "Preview of one label";
+        color: Theme.text-primary;
+        font-size: Theme.font-base;
+        font-weight: Theme.weight-semibold;
+        accessible-role: AccessibleRole.text;
+    }
+    // The label is drawn in the ratio of the real label (50 mm by 25 mm).
+    Rectangle {
+        height: 150px;
+        background: Theme.card;
+        border-radius: Theme.radius-element;
+        border-width: 1px;
+        border-color: Theme.border-emphasized;
+        accessible-role: AccessibleRole.groupbox;
+        accessible-label: LabelsState.has-preview ? "Label: " + LabelsState.p-name + ", price " + LabelsState.p-price : "No label to show";
+        if !LabelsState.has-preview: Muted {
+            text: "Add a product to see its label.";
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if LabelsState.has-preview: VerticalLayout {
+            padding: Theme.s3;
+            spacing: Theme.s1;
+            Text {
+                text: LabelsState.p-name;
+                color: Theme.text-primary;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 34px;
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: start;
+                Icon { name: "scan-barcode"; size: 28px; colour: Theme.text-primary; }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: LabelsState.p-barcode; color: Theme.text-primary; font-size: Theme.font-sm; overflow: elide; }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Text { text: LabelsState.p-price; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-bold; vertical-alignment: bottom; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: LabelsState.p-mrp; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: bottom; horizontal-alignment: right; }
+            }
+        }
+    }
+    Muted { text: LabelsState.p-size; }
+}
+
+component CodeBox inherits Rectangle {
+    vertical-stretch: 1;
+    min-height: 60px;
+    background: Theme.neutral;
+    border-radius: Theme.radius-element;
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Printer commands for the label";
+    accessible-description: LabelsState.p-code;
+    Text {
+        x: Theme.s2;
+        y: Theme.s2;
+        width: parent.width - 2 * Theme.s2;
+        height: parent.height - 2 * Theme.s2;
+        text: LabelsState.p-code;
+        color: Theme.text-secondary;
+        font-family: "monospace";
+        font-size: Theme.font-xs;
+        overflow: elide;
+        wrap: no-wrap;
+    }
+}
+
+export component LabelsScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            title: "Labels";
+            subtitle: "Print barcode labels for the shelf or the product.";
+            if LabelsState.rows.length > 0: VerticalLayout {
+                alignment: center;
+                Btn { text: "Clear list"; icon: "trash"; kind: "ghost"; clicked => { LabelsState.clear(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn { text: "Add line"; icon: "plus"; kind: "outline"; key-hint: "Ctrl N"; clicked => { LabelsState.add(); } }
+            }
+            if LabelsState.can-print: VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: LabelsState.printing ? "Printing…" : "Print " + LabelsState.n-labels + " labels";
+                    icon: "printer";
+                    kind: "primary";
+                    enabled: !LabelsState.printing && LabelsState.n-labels != "0";
+                    clicked => { LabelsState.print(); }
+                }
+            }
+        }
+        if LabelsState.error != "": Banner { tone: 2; text: LabelsState.error; }
+        HorizontalLayout {
+            spacing: Theme.gap;
+            FocusScope {
+                focus-on-click: false;
+                horizontal-stretch: 1;
+                capture-key-pressed(e) => {
+                    if (e.modifiers.control && (e.text == "n" || e.text == "N")) {
+                        LabelsState.add();
+                        return accept;
+                    }
+                    return reject;
+                }
+                EditGrid {
+                    label: "Labels to print";
+                    spec: LabelsState.spec;
+                    rows: LabelsState.rows;
+                    removable: true;
+                    hint: "Scan or type a product. Enter moves to the copies. Enter again adds the next line.";
+                    suggestions: ProductPick.items;
+                    focus-row <=> LabelsState.focus-row;
+                    focus-col <=> LabelsState.focus-col;
+                    focus-seq <=> LabelsState.focus-seq;
+                    empty-icon: "tag";
+                    empty-title: "No labels to print yet";
+                    empty-text: "Add a product, set the number of copies, and print. You can also open Products and choose Print labels.";
+                    empty-action: "Add line";
+                    empty-action-clicked => { LabelsState.add(); }
+                    edited(r, c, t) => {
+                        if (self.spec.cols[c].kind == "pick") { ProductPick.search(t); }
+                        LabelsState.cell-edited(r, c, t);
+                    }
+                    accepted(r, c) => { LabelsState.cell-accepted(r, c); }
+                    picked(r, c, id) => { LabelsState.product-picked(r, c, id); }
+                    remove(r) => { LabelsState.remove(r); }
+                }
+            }
+            Surface {
+                horizontal-stretch: 0;
+                width: Theme.compact ? 280px : 320px;
+                VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s4;
+                    Field {
+                        label: "Printer language";
+                        Select {
+                            label: "Printer language";
+                            options: ["TSPL", "ZPL"];
+                            value: LabelsState.template;
+                            selected(v) => { LabelsState.template = v; LabelsState.template-changed(); }
+                        }
+                    }
+                    Muted { text: LabelsState.printer-note; wrap: word-wrap; }
+                    PreviewCard { vertical-stretch: 0; }
+                    CodeBox { }
+                    HorizontalLayout {
+                        spacing: Theme.s6;
+                        Stat { label: "Products"; value: LabelsState.n-items; }
+                        Stat { label: "Labels"; value: LabelsState.n-labels; strong: true; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Btn { text: "Printer settings"; icon: "settings"; kind: "ghost"; small: true; clicked => { LabelsState.open-settings(); } }
+                }
+            }
+        }
+    }
+}

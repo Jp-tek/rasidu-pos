@@ -10,8 +10,8 @@ mod admin;
 mod app;
 mod auth;
 mod cart;
-mod dates;
 mod checkout;
+mod dates;
 #[cfg(debug_assertions)]
 mod dev;
 mod money;

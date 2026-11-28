@@ -1102,7 +1102,6 @@ pub struct KhataAgeing {
     pub last_payment_at: Option<String>,
 }
 
-
 // ---------- Store locations (agent S1/B1). See docs/API_LOCATIONS.md. ----------
 
 /// One cell or one merged block of cells in a unit.
@@ -1645,105 +1644,319 @@ pub trait Backend: Send + Sync {
     }
 
     // Operations (agent S2/B2). See docs/API_OPERATIONS.md.
-    fn create_stock_take(&self, ctx: &Ctx, input: StockTakeInput) -> ApiResult<StockTake> { ni() }
-    fn stock_takes(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<StockTake>> { ni() }
+    fn create_stock_take(&self, ctx: &Ctx, input: StockTakeInput) -> ApiResult<StockTake> {
+        ni()
+    }
+    fn stock_takes(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<StockTake>> {
+        ni()
+    }
     /// `filter`: "all" | "variances" | "uncounted" | "recount".
-    fn stock_take(&self, ctx: &Ctx, id: &Id, filter: &str) -> ApiResult<StockTakeDetail> { ni() }
+    fn stock_take(&self, ctx: &Ctx, id: &Id, filter: &str) -> ApiResult<StockTakeDetail> {
+        ni()
+    }
     /// DRAFT -> COUNTING. Takes the snapshot of the expected quantities.
-    fn start_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { ni() }
+    fn start_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> {
+        ni()
+    }
     /// COUNTING -> REVIEW, or REVIEW -> COUNTING when `back` is true.
-    fn review_stock_take(&self, ctx: &Ctx, id: &Id, back: bool) -> ApiResult<StockTake> { ni() }
-    fn set_stock_count(&self, ctx: &Ctx, take_id: &Id, input: StockCountInput) -> ApiResult<StockTakeLine> { ni() }
-    fn request_recount(&self, ctx: &Ctx, take_id: &Id, line_ids: Vec<Id>) -> ApiResult<StockTake> { ni() }
+    fn review_stock_take(&self, ctx: &Ctx, id: &Id, back: bool) -> ApiResult<StockTake> {
+        ni()
+    }
+    fn set_stock_count(
+        &self,
+        ctx: &Ctx,
+        take_id: &Id,
+        input: StockCountInput,
+    ) -> ApiResult<StockTakeLine> {
+        ni()
+    }
+    fn request_recount(&self, ctx: &Ctx, take_id: &Id, line_ids: Vec<Id>) -> ApiResult<StockTake> {
+        ni()
+    }
     /// REVIEW -> POSTED. Writes one STOCK_TAKE movement for each counted lot with a difference.
-    fn post_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> { ni() }
-    fn cancel_stock_take(&self, ctx: &Ctx, id: &Id, reason: &str) -> ApiResult<StockTake> { ni() }
+    fn post_stock_take(&self, ctx: &Ctx, id: &Id) -> ApiResult<StockTake> {
+        ni()
+    }
+    fn cancel_stock_take(&self, ctx: &Ctx, id: &Id, reason: &str) -> ApiResult<StockTake> {
+        ni()
+    }
 
-    fn save_purchase_order(&self, ctx: &Ctx, input: PurchaseOrderInput) -> ApiResult<PurchaseOrder> { ni() }
-    fn purchase_orders(&self, ctx: &Ctx, status: &str, limit: u32) -> ApiResult<Vec<PurchaseOrder>> { ni() }
-    fn purchase_order(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseOrder> { ni() }
+    fn save_purchase_order(
+        &self,
+        ctx: &Ctx,
+        input: PurchaseOrderInput,
+    ) -> ApiResult<PurchaseOrder> {
+        ni()
+    }
+    fn purchase_orders(
+        &self,
+        ctx: &Ctx,
+        status: &str,
+        limit: u32,
+    ) -> ApiResult<Vec<PurchaseOrder>> {
+        ni()
+    }
+    fn purchase_order(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseOrder> {
+        ni()
+    }
     /// `status`: "SENT" | "CANCELLED" | "CLOSED".
-    fn set_purchase_order_status(&self, ctx: &Ctx, id: &Id, status: &str) -> ApiResult<PurchaseOrder> { ni() }
+    fn set_purchase_order_status(
+        &self,
+        ctx: &Ctx,
+        id: &Id,
+        status: &str,
+    ) -> ApiResult<PurchaseOrder> {
+        ni()
+    }
     /// A purchase bill input with the quantities that are not received yet. The user completes it.
-    fn purchase_order_receipt_input(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseInput> { ni() }
+    fn purchase_order_receipt_input(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseInput> {
+        ni()
+    }
     /// Saves the purchase bill (`save_purchase`) and links it to the order.
-    fn receive_purchase_order(&self, ctx: &Ctx, id: &Id, purchase: PurchaseInput) -> ApiResult<PurchaseOrder> { ni() }
+    fn receive_purchase_order(
+        &self,
+        ctx: &Ctx,
+        id: &Id,
+        purchase: PurchaseInput,
+    ) -> ApiResult<PurchaseOrder> {
+        ni()
+    }
     /// `format`: "text" (for WhatsApp or e-mail) | "html" (for print).
-    fn purchase_order_document(&self, ctx: &Ctx, id: &Id, format: &str) -> ApiResult<String> { ni() }
-    fn reorder_suggestions(&self, ctx: &Ctx) -> ApiResult<Vec<ReorderSuggestion>> { ni() }
+    fn purchase_order_document(&self, ctx: &Ctx, id: &Id, format: &str) -> ApiResult<String> {
+        ni()
+    }
+    fn reorder_suggestions(&self, ctx: &Ctx) -> ApiResult<Vec<ReorderSuggestion>> {
+        ni()
+    }
     /// Makes one DRAFT order for each supplier in `picks`.
-    fn create_purchase_orders(&self, ctx: &Ctx, picks: Vec<ReorderPick>) -> ApiResult<Vec<PurchaseOrder>> { ni() }
+    fn create_purchase_orders(
+        &self,
+        ctx: &Ctx,
+        picks: Vec<ReorderPick>,
+    ) -> ApiResult<Vec<PurchaseOrder>> {
+        ni()
+    }
 
     /// Lots that expire in `days` days or less (and expired lots when `include_expired`).
-    fn expiry_lots(&self, ctx: &Ctx, days: u32, include_expired: bool) -> ApiResult<Vec<ExpiryLot>> { ni() }
+    fn expiry_lots(
+        &self,
+        ctx: &Ctx,
+        days: u32,
+        include_expired: bool,
+    ) -> ApiResult<Vec<ExpiryLot>> {
+        ni()
+    }
     /// Returns several lots to one supplier with one debit note. Lines: (lot_id, qty).
-    fn create_supplier_return(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<SupplierReturn> { ni() }
-    fn supplier_returns(&self, ctx: &Ctx, supplier_id: Option<Id>, limit: u32) -> ApiResult<Vec<SupplierReturn>> { ni() }
-    fn record_supplier_credit(&self, ctx: &Ctx, input: SupplierCreditInput) -> ApiResult<SupplierReturn> { ni() }
+    fn create_supplier_return(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+        lines: Vec<(Id, Milli)>,
+        reason: &str,
+    ) -> ApiResult<SupplierReturn> {
+        ni()
+    }
+    fn supplier_returns(
+        &self,
+        ctx: &Ctx,
+        supplier_id: Option<Id>,
+        limit: u32,
+    ) -> ApiResult<Vec<SupplierReturn>> {
+        ni()
+    }
+    fn record_supplier_credit(
+        &self,
+        ctx: &Ctx,
+        input: SupplierCreditInput,
+    ) -> ApiResult<SupplierReturn> {
+        ni()
+    }
 
     /// An edit input with the current lines of the bill.
-    fn sale_edit_input(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<SaleEditInput> { ni() }
-    fn sale_edit_preview(&self, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<SaleEditPreview> { ni() }
-    fn sale_edit_commit(&self, ctx: &Ctx, input: SaleEditInput, idempotency_key: &str) -> ApiResult<SaleEditResult> { ni() }
-    fn sale_revisions(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<Vec<SaleRevision>> { ni() }
+    fn sale_edit_input(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<SaleEditInput> {
+        ni()
+    }
+    fn sale_edit_preview(&self, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<SaleEditPreview> {
+        ni()
+    }
+    fn sale_edit_commit(
+        &self,
+        ctx: &Ctx,
+        input: SaleEditInput,
+        idempotency_key: &str,
+    ) -> ApiResult<SaleEditResult> {
+        ni()
+    }
+    fn sale_revisions(&self, ctx: &Ctx, sale_id: &Id) -> ApiResult<Vec<SaleRevision>> {
+        ni()
+    }
     /// Bills on or before this date cannot change. `None` = no lock.
-    fn books_lock(&self) -> ApiResult<Option<String>> { ni() }
+    fn books_lock(&self) -> ApiResult<Option<String>> {
+        ni()
+    }
     /// Owner only.
-    fn set_books_lock(&self, ctx: &Ctx, locked_until: Option<String>) -> ApiResult<()> { ni() }
+    fn set_books_lock(&self, ctx: &Ctx, locked_until: Option<String>) -> ApiResult<()> {
+        ni()
+    }
 
     /// GSTR-3B summary for a period as CSV (INT-03).
-    fn export_gstr3b_csv(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> { ni() }
-    fn khata_ageing(&self, ctx: &Ctx) -> ApiResult<Vec<KhataAgeing>> { ni() }
+    fn export_gstr3b_csv(&self, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+        ni()
+    }
+    fn khata_ageing(&self, ctx: &Ctx) -> ApiResult<Vec<KhataAgeing>> {
+        ni()
+    }
     /// Bills of one customer, newest first.
-    fn customer_sales(&self, ctx: &Ctx, customer_id: &Id, limit: u32) -> ApiResult<Vec<SaleSummary>> { ni() }
+    fn customer_sales(
+        &self,
+        ctx: &Ctx,
+        customer_id: &Id,
+        limit: u32,
+    ) -> ApiResult<Vec<SaleSummary>> {
+        ni()
+    }
 
     // Store locations (agent S1/B1). See docs/API_LOCATIONS.md. Reads: all roles. Writes: `location.manage`.
     /// Units of the store of the `Ctx` in walking order, each with its bins and the product count of each bin.
-    fn location_units(&self, ctx: &Ctx) -> ApiResult<Vec<LocationUnit>> { ni() }
+    fn location_units(&self, ctx: &Ctx) -> ApiResult<Vec<LocationUnit>> {
+        ni()
+    }
     /// Create (empty or unknown `id`): makes the unit and a full grid of 1×1 bins.
     /// Update: name, short code, kind, pick pattern, lock, notes. Use `resize_location_unit` for the size.
-    fn save_location_unit(&self, ctx: &Ctx, unit: LocationUnit) -> ApiResult<LocationUnit> { ni() }
+    fn save_location_unit(&self, ctx: &Ctx, unit: LocationUnit) -> ApiResult<LocationUnit> {
+        ni()
+    }
     /// Changes the rows and columns. A removed bin with products gives `Conflict`, unless `move_to_bin_id` is set.
-    fn resize_location_unit(&self, ctx: &Ctx, unit_id: &Id, rows: u32, columns: u32, move_to_bin_id: Option<Id>) -> ApiResult<LocationUnit> { ni() }
+    fn resize_location_unit(
+        &self,
+        ctx: &Ctx,
+        unit_id: &Id,
+        rows: u32,
+        columns: u32,
+        move_to_bin_id: Option<Id>,
+    ) -> ApiResult<LocationUnit> {
+        ni()
+    }
     /// Soft delete. The products of the unit lose this location.
-    fn delete_location_unit(&self, ctx: &Ctx, unit_id: &Id) -> ApiResult<()> { ni() }
+    fn delete_location_unit(&self, ctx: &Ctx, unit_id: &Id) -> ApiResult<()> {
+        ni()
+    }
     /// Sets the walking order. `unit_ids` = all units of the store, first to last.
-    fn reorder_location_units(&self, ctx: &Ctx, unit_ids: Vec<Id>) -> ApiResult<Vec<LocationUnit>> { ni() }
+    fn reorder_location_units(&self, ctx: &Ctx, unit_ids: Vec<Id>) -> ApiResult<Vec<LocationUnit>> {
+        ni()
+    }
     /// Changes the code, the label, and `is_disabled` of a bin. Returns the full unit.
-    fn save_location_bin(&self, ctx: &Ctx, bin: LocationBin) -> ApiResult<LocationUnit> { ni() }
+    fn save_location_bin(&self, ctx: &Ctx, bin: LocationBin) -> ApiResult<LocationUnit> {
+        ni()
+    }
     /// Merges bins that make one full rectangle. The top-left bin stays and gets the products of the others.
-    fn merge_location_bins(&self, ctx: &Ctx, unit_id: &Id, bin_ids: Vec<Id>) -> ApiResult<LocationUnit> { ni() }
+    fn merge_location_bins(
+        &self,
+        ctx: &Ctx,
+        unit_id: &Id,
+        bin_ids: Vec<Id>,
+    ) -> ApiResult<LocationUnit> {
+        ni()
+    }
     /// Splits a merged bin into 1×1 bins. The products stay in the top-left bin.
-    fn split_location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<LocationUnit> { ni() }
-    fn location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<BinDetail> { ni() }
+    fn split_location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<LocationUnit> {
+        ni()
+    }
+    fn location_bin(&self, ctx: &Ctx, bin_id: &Id) -> ApiResult<BinDetail> {
+        ni()
+    }
     /// Puts a product in a bin. The first bin of a product is its primary bin. Returns all locations of the product.
-    fn assign_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id, make_primary: bool) -> ApiResult<Vec<LocationRef>> { ni() }
-    fn set_primary_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { ni() }
+    fn assign_product_location(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        bin_id: &Id,
+        make_primary: bool,
+    ) -> ApiResult<Vec<LocationRef>> {
+        ni()
+    }
+    fn set_primary_product_location(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        bin_id: &Id,
+    ) -> ApiResult<Vec<LocationRef>> {
+        ni()
+    }
     /// Removes a product from a bin. If it was the primary bin, the next bin in walking order becomes primary.
-    fn remove_product_location(&self, ctx: &Ctx, product_id: &Id, bin_id: &Id) -> ApiResult<Vec<LocationRef>> { ni() }
+    fn remove_product_location(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        bin_id: &Id,
+    ) -> ApiResult<Vec<LocationRef>> {
+        ni()
+    }
     /// Batch lookup for search results and cart lines (one query). One entry for each id, in the same order.
     /// The primary location is first.
-    fn product_locations(&self, ctx: &Ctx, product_ids: Vec<Id>) -> ApiResult<Vec<(Id, Vec<LocationRef>)>> { ni() }
+    fn product_locations(
+        &self,
+        ctx: &Ctx,
+        product_ids: Vec<Id>,
+    ) -> ApiResult<Vec<(Id, Vec<LocationRef>)>> {
+        ni()
+    }
     /// Active products without a location in the store, and the total count.
-    fn unmapped_products(&self, ctx: &Ctx, query: &str, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { ni() }
+    fn unmapped_products(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> ApiResult<(Vec<Product>, u32)> {
+        ni()
+    }
     /// Makes units "Rack A", "Rack B" from `Product.rack` text such as "A1" or "Rack B 12", and maps the products.
     /// `dry_run` = true gives the same result with no write.
-    fn create_units_from_rack_text(&self, ctx: &Ctx, dry_run: bool) -> ApiResult<RackTextResult> { ni() }
+    fn create_units_from_rack_text(&self, ctx: &Ctx, dry_run: bool) -> ApiResult<RackTextResult> {
+        ni()
+    }
     /// Finds a bin from a scanned bin label (`LOC:<unit short code>:<bin code>`). `None` = not a bin code.
-    fn find_bin_by_scan(&self, ctx: &Ctx, code: &str) -> ApiResult<Option<BinDetail>> { ni() }
+    fn find_bin_by_scan(&self, ctx: &Ctx, code: &str) -> ApiResult<Option<BinDetail>> {
+        ni()
+    }
     /// CSV with a header row and the columns `sku` (or `barcode`), `unit`, `bin`, `primary` (optional).
     /// `dry_run` = true checks the rows with no write.
-    fn import_product_locations(&self, ctx: &Ctx, csv_path: &str, dry_run: bool) -> ApiResult<ImportResult> { ni() }
+    fn import_product_locations(
+        &self,
+        ctx: &Ctx,
+        csv_path: &str,
+        dry_run: bool,
+    ) -> ApiResult<ImportResult> {
+        ni()
+    }
     /// Walking route for the lines of a cart.
-    fn pick_route(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<PickRoute> { ni() }
+    fn pick_route(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<PickRoute> {
+        ni()
+    }
     /// Product search with filters in SQL. Returns one page and the total count.
-    fn search_products_filtered(&self, ctx: &Ctx, query: &str, filter: &ProductFilter, limit: u32, offset: u32) -> ApiResult<(Vec<Product>, u32)> { ni() }
+    fn search_products_filtered(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        filter: &ProductFilter,
+        limit: u32,
+        offset: u32,
+    ) -> ApiResult<(Vec<Product>, u32)> {
+        ni()
+    }
     /// `Conflict` when a product or a child category uses the category.
-    fn delete_category(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { ni() }
+    fn delete_category(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> {
+        ni()
+    }
     /// Version of a bill: 1 = no edit, 2 = one edit. Print "Revised (vN)" under the bill number when N is above 1.
-    fn sale_version(&self, sale_id: &Id) -> ApiResult<u32> { ni() }
+    fn sale_version(&self, sale_id: &Id) -> ApiResult<u32> {
+        ni()
+    }
     /// `Conflict` when a product uses the brand.
-    fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { ni() }
+    fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> {
+        ni()
+    }
 }
 
 // ---------- Sync ----------

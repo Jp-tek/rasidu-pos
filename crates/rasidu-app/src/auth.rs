@@ -102,7 +102,9 @@ pub fn wire(ui: &AppWindow) {
     shell.on_toggle_theme(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dark = ui.global::<Theme>().get_dark();
-        crate::shell::update_prefs(&ui, |p| p.theme = if dark { "light".into() } else { "dark".into() });
+        crate::shell::update_prefs(&ui, |p| {
+            p.theme = if dark { "light".into() } else { "dark".into() }
+        });
     });
 }
 
@@ -223,7 +225,11 @@ pub(crate) fn enter(_ui: &AppWindow, session: Session) {
             crate::shell::refresh_nav(ui);
             crate::shell_menu::refresh_stores(ui);
             crate::shell_menu::refresh_user_menu(ui);
-            let first = if first.is_empty() || !crate::shell::can_open(&first) { "home".to_string() } else { first };
+            let first = if first.is_empty() || !crate::shell::can_open(&first) {
+                "home".to_string()
+            } else {
+                first
+            };
             crate::shell::navigate(ui, &first);
             ui.invoke_refocus();
             #[cfg(debug_assertions)]

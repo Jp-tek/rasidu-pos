@@ -1,0 +1,167 @@
+// Suppliers: list with dues, and the detail of one supplier (ledger, purchases, returns).
+// Controller: src/screens/suppliers.rs. The add, edit and payment dialogs use the shared form dialog.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField } from "../components/inputs.slint";
+import { Tabs, TabItem, FilterChip } from "../components/nav.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Stat } from "../components/page.slint";
+
+export global SuppliersState {
+    // "list" | "detail"
+    in-out property <string> view: "list";
+    in property <bool> can-edit;
+    in property <bool> can-pay;
+
+    // List
+    in-out property <string> query;
+    in-out property <bool> dues-only;
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <bool> loading;
+    in property <string> count-text;
+    in property <string> total-dues;
+    in property <string> n-with-dues;
+    callback refresh();
+    callback open(int);
+    callback add();
+
+    // Detail
+    in property <string> d-name;
+    in property <string> d-sub;
+    in property <string> d-address;
+    in property <string> d-dues;
+    in property <int> d-dues-tone;
+    in property <[TabItem]> d-tabs;
+    in-out property <string> d-tab: "ledger";
+    in property <TableSpec> d-spec;
+    in property <[TableRow]> d-rows;
+    in property <int> d-tag-column: -1;
+    in property <[string]> d-tag-texts;
+    in property <[int]> d-tag-tones;
+    in property <bool> d-loading;
+    in property <string> d-count-text;
+    callback d-tab-changed();
+    callback d-open(int);
+    callback d-pay();
+    callback d-edit();
+    callback d-new-purchase();
+    callback back();
+}
+
+component SuppliersList inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        title: "Suppliers";
+        subtitle: "Who the shop buys from, and what the shop owes each one.";
+        if SuppliersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Add supplier"; icon: "plus"; kind: "primary"; clicked => { SuppliersState.add(); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s3;
+        TextField {
+            icon: "search";
+            label: "Search suppliers";
+            placeholder: "Search by name, phone or GSTIN";
+            text <=> SuppliersState.query;
+            init => { self.focus-input(); }
+            edited(t) => { SuppliersState.refresh(); }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            FilterChip {
+                text: "With dues";
+                count: SuppliersState.n-with-dues;
+                checked: SuppliersState.dues-only;
+                toggled(v) => { SuppliersState.dues-only = v; SuppliersState.refresh(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            min-width: 170px;
+            Stat { label: "Total dues"; value: SuppliersState.total-dues; strong: true; end: true; tone: SuppliersState.total-dues == "₹0.00" ? 0 : 4; }
+        }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Suppliers";
+        spec: SuppliersState.spec;
+        rows: SuppliersState.rows;
+        loading: SuppliersState.loading;
+        count-text: SuppliersState.count-text;
+        empty-icon: "building";
+        empty-title: SuppliersState.query != "" || SuppliersState.dues-only ? "No supplier matches" : "No suppliers yet";
+        empty-text: SuppliersState.query != "" || SuppliersState.dues-only ? "Clear the search or the filter to see each supplier." : "Add the supplier of your goods. You can then enter purchase bills and pay the dues here.";
+        empty-action: SuppliersState.can-edit && SuppliersState.query == "" && !SuppliersState.dues-only ? "Add supplier" : "";
+        empty-action-clicked => { SuppliersState.add(); }
+        row-actions: [{ id: "open", label: "Open the supplier", icon: "chevron-right" }];
+        row-activated(i) => { SuppliersState.open(i); }
+        row-action(a, id) => { SuppliersState.open(self.selected); }
+    }
+}
+
+component SupplierDetail inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: SuppliersState.d-name;
+        subtitle: SuppliersState.d-sub;
+        back-clicked => { SuppliersState.back(); }
+        if SuppliersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Edit"; icon: "pencil"; kind: "outline"; clicked => { SuppliersState.d-edit(); } }
+        }
+        if SuppliersState.can-pay: VerticalLayout {
+            alignment: center;
+            Btn { text: "New purchase"; icon: "plus"; kind: "outline"; clicked => { SuppliersState.d-new-purchase(); } }
+        }
+        if SuppliersState.can-pay: VerticalLayout {
+            alignment: center;
+            Btn { text: "Pay supplier"; icon: "wallet"; kind: "primary"; clicked => { SuppliersState.d-pay(); } }
+        }
+    }
+    Surface {
+        height: Theme.compact ? 54px : 62px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            Muted { text: SuppliersState.d-address != "" ? SuppliersState.d-address : "No address saved."; horizontal-stretch: 1; overflow: elide; }
+            Stat { label: "The shop owes"; value: SuppliersState.d-dues; tone: SuppliersState.d-dues-tone; strong: true; end: true; }
+        }
+    }
+    Tabs {
+        tabs: SuppliersState.d-tabs;
+        current: SuppliersState.d-tab;
+        selected(id) => { SuppliersState.d-tab = id; SuppliersState.d-tab-changed(); }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Records of the supplier";
+        spec: SuppliersState.d-spec;
+        rows: SuppliersState.d-rows;
+        tag-column: SuppliersState.d-tag-column;
+        tag-texts: SuppliersState.d-tag-texts;
+        tag-tones: SuppliersState.d-tag-tones;
+        loading: SuppliersState.d-loading;
+        count-text: SuppliersState.d-count-text;
+        empty-icon: SuppliersState.d-tab == "ledger" ? "notebook-text" : SuppliersState.d-tab == "purchases" ? "truck" : "undo-2";
+        empty-title: SuppliersState.d-tab == "ledger" ? "No entries yet" : SuppliersState.d-tab == "purchases" ? "No purchases from this supplier" : "No returns to this supplier";
+        empty-text: SuppliersState.d-tab == "purchases" ? "Enter the next supplier bill in Purchases." : "";
+        empty-action: SuppliersState.d-tab == "purchases" && SuppliersState.can-pay ? "New purchase" : "";
+        empty-action-clicked => { SuppliersState.d-new-purchase(); }
+        row-activated(i) => { SuppliersState.d-open(i); }
+    }
+}
+
+export component SuppliersScreen inherits Rectangle {
+    if SuppliersState.view == "list": SuppliersList { }
+    if SuppliersState.view == "detail": SupplierDetail { }
+}

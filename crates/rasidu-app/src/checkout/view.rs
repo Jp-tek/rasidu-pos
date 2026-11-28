@@ -27,9 +27,17 @@ pub fn badge(locs: &[LocationRef], rack: &str) -> Badge {
             text: format!("{} · {}", l.unit_short_code, l.bin_code),
             locked: l.is_locked,
             muted: false,
-            more: if locs.len() > 1 { format!("+{}", locs.len() - 1) } else { String::new() },
+            more: if locs.len() > 1 {
+                format!("+{}", locs.len() - 1)
+            } else {
+                String::new()
+            },
         },
-        None if !rack.trim().is_empty() => Badge { text: format!("Rack: {}", rack.trim()), muted: true, ..Badge::default() },
+        None if !rack.trim().is_empty() => Badge {
+            text: format!("Rack: {}", rack.trim()),
+            muted: true,
+            ..Badge::default()
+        },
         None => Badge::default(),
     }
 }
@@ -70,7 +78,9 @@ pub fn line_saving(pl: &PricedLine) -> Micros {
 
 /// Total saving of the bill.
 pub fn bill_saving(p: &CartPreview) -> Micros {
-    p.lines.iter().fold(0i64, |a, l| a.saturating_add(line_saving(l)))
+    p.lines
+        .iter()
+        .fold(0i64, |a, l| a.saturating_add(line_saving(l)))
 }
 
 /// Short label of a lot for the line editor. Example: "B123 · 31 Mar 2027 · 40 left".
@@ -99,7 +109,8 @@ pub fn apply_line_edit(
     let qty = parse_qty(qty_text)
         .filter(|q| *q > 0)
         .ok_or("Enter a quantity larger than 0. Example: 2 or 0.5")?;
-    let discount = parse_discount(discount_text).ok_or("Enter a discount such as 5% or 50, or no text.")?;
+    let discount =
+        parse_discount(discount_text).ok_or("Enter a discount such as 5% or 50, or no text.")?;
     let i = cart
         .lines
         .iter()
@@ -129,7 +140,9 @@ pub enum ScanOutcome {
 /// Reads the text of the scan box. A text with the bin label prefix goes to the bin lookup only.
 pub fn resolve_scan(b: &dyn Backend, ctx: &Ctx, text: &str) -> ApiResult<ScanOutcome> {
     if crate::screens::locations::is_bin_scan(text) {
-        return Ok(ScanOutcome::BinLabel(b.find_bin_by_scan(ctx, text.trim())?.map(Box::new)));
+        return Ok(ScanOutcome::BinLabel(
+            b.find_bin_by_scan(ctx, text.trim())?.map(Box::new),
+        ));
     }
     Ok(ScanOutcome::Products(b.scan(ctx, text)?))
 }
@@ -137,7 +150,10 @@ pub fn resolve_scan(b: &dyn Backend, ctx: &Ctx, text: &str) -> ApiResult<ScanOut
 /// The message for a bin label in the checkout.
 pub fn bin_label_text(bin: Option<&BinDetail>) -> String {
     match bin {
-        Some(d) => format!("That is a bin label ({} · {}). No item was added.", d.unit_short_code, d.bin.code),
+        Some(d) => format!(
+            "That is a bin label ({} · {}). No item was added.",
+            d.unit_short_code, d.bin.code
+        ),
         None => "That is a bin label, but no bin has this code. No item was added.".to_string(),
     }
 }
@@ -148,7 +164,13 @@ pub fn quick_products(b: &dyn Backend, ctx: &Ctx, today: NaiveDate, limit: usize
     let from = dates::iso(today - chrono::Duration::days(30));
     let to = dates::iso(today);
     let mut out: Vec<Product> = Vec::new();
-    let query = ReportQuery { key: "top_sellers".into(), from: from.clone(), to: to.clone(), store_id: Some(ctx.store_id.clone()), ..ReportQuery::default() };
+    let query = ReportQuery {
+        key: "top_sellers".into(),
+        from: from.clone(),
+        to: to.clone(),
+        store_id: Some(ctx.store_id.clone()),
+        ..ReportQuery::default()
+    };
     if let Ok(table) = b.run_report(ctx, &query) {
         for name in table.rows.iter().filter_map(|r| r.first()) {
             if out.len() >= limit {
@@ -176,7 +198,7 @@ pub fn quick_products(b: &dyn Backend, ctx: &Ctx, today: NaiveDate, limit: usize
             }
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|c| std::cmp::Reverse(c.1));
     for (id, _) in counts.into_iter().take(limit) {
         if let Ok(p) = b.product(ctx, &id) {
             if p.is_active {
@@ -192,14 +214,41 @@ mod tests {
     use super::*;
 
     fn loc(short: &str, bin: &str, primary: bool, locked: bool) -> LocationRef {
-        LocationRef { unit_short_code: short.into(), bin_code: bin.into(), is_primary: primary, is_locked: locked, ..LocationRef::default() }
+        LocationRef {
+            unit_short_code: short.into(),
+            bin_code: bin.into(),
+            is_primary: primary,
+            is_locked: locked,
+            ..LocationRef::default()
+        }
     }
 
     #[test]
     fn badge_prefers_the_primary_bin() {
-        let b = badge(&[loc("Cab 2", "A1", false, false), loc("Cab 1", "B3", true, true)], "D1");
-        assert_eq!(b, Badge { text: "Cab 1 · B3".into(), locked: true, muted: false, more: "+1".into() });
-        assert_eq!(badge(&[], " D1 "), Badge { text: "Rack: D1".into(), muted: true, ..Badge::default() });
+        let b = badge(
+            &[
+                loc("Cab 2", "A1", false, false),
+                loc("Cab 1", "B3", true, true),
+            ],
+            "D1",
+        );
+        assert_eq!(
+            b,
+            Badge {
+                text: "Cab 1 · B3".into(),
+                locked: true,
+                muted: false,
+                more: "+1".into()
+            }
+        );
+        assert_eq!(
+            badge(&[], " D1 "),
+            Badge {
+                text: "Rack: D1".into(),
+                muted: true,
+                ..Badge::default()
+            }
+        );
         assert_eq!(badge(&[], ""), Badge::default());
     }
 
@@ -207,20 +256,45 @@ mod tests {
     fn expiry_states() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 27).expect("date");
         assert_eq!(expiry_state("", today, 90), (String::new(), 0));
-        assert_eq!(expiry_state("2026-11-01", today, 90), ("Expired 1 Nov 2026".to_string(), 2));
+        assert_eq!(
+            expiry_state("2026-11-01", today, 90),
+            ("Expired 1 Nov 2026".to_string(), 2)
+        );
         assert_eq!(expiry_state("2026-12-14", today, 90).1, 4);
-        assert_eq!(expiry_state("2028-03-31", today, 90), ("Exp. 31 Mar 2028".to_string(), 0));
+        assert_eq!(
+            expiry_state("2028-03-31", today, 90),
+            ("Exp. 31 Mar 2028".to_string(), 0)
+        );
     }
 
     #[test]
     fn savings_use_the_mrp() {
-        let with_mrp = PricedLine { mrp: 120_000_000, qty: 2000, total: 200_000_000, discount: 10_000_000, ..PricedLine::default() };
+        let with_mrp = PricedLine {
+            mrp: 120_000_000,
+            qty: 2000,
+            total: 200_000_000,
+            discount: 10_000_000,
+            ..PricedLine::default()
+        };
         assert_eq!(line_saving(&with_mrp), 40_000_000);
-        let no_mrp = PricedLine { qty: 1000, total: 90_000_000, discount: 10_000_000, ..PricedLine::default() };
+        let no_mrp = PricedLine {
+            qty: 1000,
+            total: 90_000_000,
+            discount: 10_000_000,
+            ..PricedLine::default()
+        };
         assert_eq!(line_saving(&no_mrp), 10_000_000);
-        let above = PricedLine { mrp: 50_000_000, qty: 1000, total: 60_000_000, ..PricedLine::default() };
+        let above = PricedLine {
+            mrp: 50_000_000,
+            qty: 1000,
+            total: 60_000_000,
+            ..PricedLine::default()
+        };
         assert_eq!(line_saving(&above), 0);
-        let p = CartPreview { lines: vec![with_mrp, no_mrp, above], ..CartPreview::default() };
+        let p = CartPreview {
+            lines: vec![with_mrp, no_mrp, above],
+            ..CartPreview::default()
+        };
         assert_eq!(bill_saving(&p), 50_000_000);
     }
 
@@ -231,13 +305,24 @@ mod tests {
             name: "Dolo".into(),
             base_unit: "tab".into(),
             price: 2_000_000,
-            conversions: vec![UnitConversion { unit: "strip".into(), base_qty: 15_000 }],
+            conversions: vec![UnitConversion {
+                unit: "strip".into(),
+                base_qty: 15_000,
+            }],
             ..Product::default()
         };
         let mut cart = Cart::default();
         cart.add_product(&product, 1000);
         let key = cart.lines[0].key.clone();
-        apply_line_edit(&mut cart, &key, "2", "strip", "5%", Some(Some("lot-1".into()))).expect("edit");
+        apply_line_edit(
+            &mut cart,
+            &key,
+            "2",
+            "strip",
+            "5%",
+            Some(Some("lot-1".into())),
+        )
+        .expect("edit");
         assert_eq!(cart.lines[0].qty, 30_000);
         assert_eq!(cart.lines[0].discount, Discount::Percent(500));
         assert_eq!(cart.lines[0].lot_id.as_deref(), Some("lot-1"));
@@ -254,8 +339,23 @@ mod tests {
 
     #[test]
     fn lot_labels() {
-        let l = Lot { batch_no: "B12".into(), expiry: "2027-03-31".into(), qty: 40_000, ..Lot::default() };
+        let l = Lot {
+            batch_no: "B12".into(),
+            expiry: "2027-03-31".into(),
+            qty: 40_000,
+            ..Lot::default()
+        };
         assert_eq!(lot_label(&l), "B12 · 31 Mar 2027 · 40 left");
-        assert_eq!(nearest_expiry(&[l.clone(), Lot { expiry: "2026-12-01".into(), qty: 0, ..Lot::default() }]), "2027-03-31");
+        assert_eq!(
+            nearest_expiry(&[
+                l.clone(),
+                Lot {
+                    expiry: "2026-12-01".into(),
+                    qty: 0,
+                    ..Lot::default()
+                }
+            ]),
+            "2027-03-31"
+        );
     }
 }

@@ -77,8 +77,8 @@ pub fn view_rows<'a>(all: &'a [BillRow], status: &str, cashier: &str, sort: (i32
     match sort.0 {
         0 => out.sort_by(|a, b| a.s.bill_no.cmp(&b.s.bill_no)),
         1 => out.sort_by(|a, b| a.s.at.cmp(&b.s.at)),
-        2 => out.sort_by(|a, b| a.s.customer_name.to_lowercase().cmp(&b.s.customer_name.to_lowercase())),
-        5 => out.sort_by(|a, b| a.s.total.cmp(&b.s.total)),
+        2 => out.sort_by_key(|a| a.s.customer_name.to_lowercase()),
+        5 => out.sort_by_key(|a| a.s.total),
         _ => {}
     }
     if sort.0 >= 0 && !sort.1 {

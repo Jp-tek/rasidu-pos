@@ -1109,14 +1109,14 @@ fn rack_notes(r: &RackTextResult) -> (String, Vec<LocNote>, Vec<LocNote>) {
     let summary = if r.assigned == 0 {
         format!(
             "No product has rack text that the app can read.{}",
-            if r.skipped > 0 { format!(" {} have text that does not parse.", plural(r.skipped, "product", "products")) } else { String::new() }
+            if r.skipped > 0 { format!(" The app cannot read the rack text of {}.", plural(r.skipped, "product", "products")) } else { String::new() }
         )
     } else {
         format!(
             "{} go into {}.{}",
             plural(r.assigned, "product", "products"),
             plural(r.units.len() as u32, "unit", "units"),
-            if r.skipped > 0 { format!(" {} do not parse and stay unmapped.", plural(r.skipped, "product", "products")) } else { String::new() }
+            if r.skipped > 0 { format!(" The app cannot read the rack text of {}. They stay unmapped.", plural(r.skipped, "product", "products")) } else { String::new() }
         )
     };
     let plan = r
@@ -1723,6 +1723,41 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
             ls.set_import_path(value.into());
             ls.invoke_import_run(true);
         }
+        // Shows a locked unit, a disabled bin and bins with no product. The data on disk stays.
+        "states" => {
+            st(|s| {
+                if let Some(u) = s.units.first_mut() {
+                    u.is_locked = true;
+                    for (i, b) in u.bins.iter_mut().enumerate() {
+                        match i {
+                            1 | 7 => b.is_disabled = true,
+                            2 | 4 | 5 | 9 | 10 | 14 => b.product_count = 0,
+                            _ => {}
+                        }
+                    }
+                }
+            });
+            render_units(ui);
+        }
+        // Gives the unmapped products old rack text (R1, R2, Q1, a bad one), for the rack text dry run.
+        "racks" => {
+            let cx = ctx();
+            bg(
+                move |b| {
+                    let (products, _) = b.unmapped_products(&cx, "", 50, 0)?;
+                    for (i, p) in products.into_iter().enumerate() {
+                        let mut p = p;
+                        p.rack = ["R1", "R2", "R3", "Q1", "Q2", "top shelf, left"][i % 6].into();
+                        b.save_product(&cx, p)?;
+                    }
+                    Ok::<_, ApiError>(())
+                },
+                |ui, r| match r {
+                    Ok(()) => load(ui),
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
         "empty" => {
             // Shows the empty state without a change of the data.
             st(|s| s.units.clear());
@@ -1801,8 +1836,8 @@ mod tests {
     fn selection_rules() {
         let a = "a".to_string();
         let b = "b".to_string();
-        assert_eq!(next_selection(&[a.clone()], &b, false), vec![b.clone()]);
-        assert_eq!(next_selection(&[a.clone()], &b, true), vec![a.clone(), b.clone()]);
+        assert_eq!(next_selection(std::slice::from_ref(&a), &b, false), vec![b.clone()]);
+        assert_eq!(next_selection(std::slice::from_ref(&a), &b, true), vec![a.clone(), b.clone()]);
         assert_eq!(next_selection(&[a.clone(), b.clone()], &a, true), vec![b.clone()]);
 
         let u = unit(2, 2);
