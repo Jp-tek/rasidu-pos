@@ -35,7 +35,9 @@ export global Theme {
     // Colour: text
     out property <color> text-primary: dark ? #DFE2E5 : #0A1317;
     out property <color> text-secondary: dark ? #B0B5BB : #445564;
-    out property <color> text-disabled: dark ? #6F747C : #A4B0BC;
+    // Placeholder and "not set" text use this token, so it must meet WCAG AA (4.5:1).
+    // Light #647080: 5.0:1 on surface, 4.6:1 on body. Dark #959BA3: 5.9:1 on surface, 5.1:1 on popover.
+    out property <color> text-disabled: dark ? #959BA3 : #647080;
     out property <color> text-on-inverted: dark ? #0A1317 : #FFFFFF;
 
     // Colour: borders
