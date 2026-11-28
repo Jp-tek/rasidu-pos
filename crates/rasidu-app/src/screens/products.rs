@@ -18,6 +18,23 @@ const PAGE: u32 = 50;
 
 // ---------- Pure logic ----------
 
+/// Expiry state of a lot: 0 = good or no date, 1 = near expiry, 2 = expired.
+pub fn expiry_state(expiry: &str, today: &str, near_days: u32) -> i32 {
+    let (Ok(e), Ok(t)) = (
+        chrono::NaiveDate::parse_from_str(expiry, "%Y-%m-%d"),
+        chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) else {
+        return 0;
+    };
+    if e < t {
+        2
+    } else if e <= t + chrono::Duration::days(i64::from(near_days)) {
+        1
+    } else {
+        0
+    }
+}
+
 pub fn stock_state(id: &str) -> StockState {
     match id {
         "in" => StockState::InStock,
@@ -77,7 +94,7 @@ pub fn row_tags(p: &Product, lots: &[Lot], today: &str, near_days: u32) -> Vec<(
     } else if p.reorder_level > 0 && p.stock <= p.reorder_level {
         tags.push(("Low".to_string(), 4));
     }
-    let states: Vec<i32> = lots.iter().filter(|l| l.qty > 0).map(|l| crate::stock::expiry_state(&l.expiry, today, near_days)).collect();
+    let states: Vec<i32> = lots.iter().filter(|l| l.qty > 0).map(|l| expiry_state(&l.expiry, today, near_days)).collect();
     if states.contains(&2) {
         tags.push(("Expired".to_string(), 2));
     } else if states.contains(&1) {
@@ -862,7 +879,7 @@ pub fn init(ui: &AppWindow) {
     });
     on!(on_open, |ui, i| open_detail(ui, i.max(0) as usize));
     on!(on_new_product, |ui| open_editor(ui, None));
-    on!(on_import, |ui, _kind| crate::pages::action_clicked(ui, "import-start"));
+    on!(on_import, |ui, _kind| crate::forms::start_import(ui));
 
     on!(on_d_edit, |ui| {
         if let Some(p) = st(|s| s.detail.clone()) {
@@ -1026,6 +1043,15 @@ pub fn dev_step(ui: &AppWindow, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expiry_states() {
+        assert_eq!(expiry_state("", "2026-11-27", 90), 0);
+        assert_eq!(expiry_state("bad", "2026-11-27", 90), 0);
+        assert_eq!(expiry_state("2026-11-26", "2026-11-27", 90), 2);
+        assert_eq!(expiry_state("2026-11-27", "2026-11-27", 90), 1);
+        assert_eq!(expiry_state("2027-02-26", "2026-11-27", 90), 0);
+    }
+
     use super::super::purchases::tests::shop;
     use super::*;
 

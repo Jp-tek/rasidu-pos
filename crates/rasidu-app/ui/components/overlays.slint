@@ -52,6 +52,11 @@ export component Toast inherits Rectangle {
     private property <length> action-width: action == "" ? 0px : at.preferred-width + 2 * Theme.s3 + Theme.s3;
     width: min(t.preferred-width + 2 * Theme.s4 + action-width, 760px);
     height: 44px;
+    // A short fade in. The duration is 0 when the user turns on "reduce motion".
+    private property <bool> entered;
+    init => { self.entered = true; }
+    opacity: entered ? 1 : 0;
+    animate opacity { duration: Theme.duration-fast; }
     border-radius: Theme.radius-element;
     background: tone == 2 ? Theme.error : tone == 3 ? Theme.success : Theme.inverted;
     drop-shadow-blur: 12px;
@@ -74,6 +79,10 @@ export component Toast inherits Rectangle {
         height: parent.height - 2 * Theme.s1-5;
         border-radius: Theme.radius-element - 2px;
         background: ata.has-hover ? Theme.on-accent-hover : Theme.on-accent-muted;
+        animate background { duration: Theme.duration-fast; }
+        accessible-role: button;
+        accessible-label: root.action;
+        accessible-action-default => { root.action-clicked(); }
         ata := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.action-clicked(); }

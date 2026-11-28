@@ -89,6 +89,8 @@ export component ProductPickerDialog inherits Modal {
     card-width: 520px;
     title: "Select a product";
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: 390px;
         key-pressed(e) => {

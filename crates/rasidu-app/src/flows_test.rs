@@ -1,0 +1,1013 @@
+//! Flow tests: whole shop flows against the real SQLite back end in a file.
+//! They use the same controller functions as the screens.
+//! Set `RASIDU_W2_OUT` to keep the output files for a manual check.
+
+use std::path::{Path, PathBuf};
+
+use rasidu_api::*;
+
+use crate::cart::Cart;
+use crate::prefs::Prefs;
+
+struct Shop {
+    b: rasidu_store::SqliteBackend,
+    ctx: Ctx,
+    store: Store,
+    dir: PathBuf,
+}
+
+/// A fresh data directory. `RASIDU_W2_OUT` sets the parent. Without it, the system temp folder is the parent.
+fn fresh_dir(name: &str) -> PathBuf {
+    let base = std::env::var_os("RASIDU_W2_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("rasidu-flows"));
+    let dir = base.join(format!("{name}-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("make dir");
+    dir
+}
+
+fn shop(name: &str) -> Shop {
+    let dir = fresh_dir(name);
+    let b = rasidu_store::SqliteBackend::open(&dir.join("rasidu.db")).expect("open");
+    let session = b
+        .onboard(OnboardingInput {
+            org_name: "Demo".into(),
+            store: Store {
+                name: "Main".into(),
+                state_code: "36".into(),
+                is_active: true,
+                ..Store::default()
+            },
+            owner_name: "Asha".into(),
+            owner_username: "owner".into(),
+            owner_password: "secret1".into(),
+            owner_pin: "1234".into(),
+            load_demo_data: true,
+            ..OnboardingInput::default()
+        })
+        .expect("onboard");
+    let store = b.stores().expect("stores").remove(0);
+    let register = b
+        .registers(&store.id)
+        .expect("registers")
+        .into_iter()
+        .next()
+        .map(|r| r.id);
+    let ctx = Ctx {
+        user_id: session.user.id,
+        store_id: store.id.clone(),
+        register_id: register,
+    };
+    b.open_shift(&ctx, 500_000_000).expect("open shift");
+    Shop { b, ctx, store, dir }
+}
+
+fn products(s: &Shop) -> Vec<Product> {
+    s.b.search_products(&s.ctx, "", 100, 0)
+        .expect("products")
+        .into_iter()
+        .filter(|p| p.schedule.is_empty() && p.stock >= 20_000 && p.price > 0)
+        .collect()
+}
+
+fn cash(amount: Micros) -> Vec<PaymentInput> {
+    vec![PaymentInput {
+        mode: PaymentMode::Cash,
+        amount,
+        reference: String::new(),
+    }]
+}
+
+/// Sells `qty` of a product. `edit` changes the cart input before the sale.
+fn sell(
+    s: &Shop,
+    p: &Product,
+    qty: Milli,
+    edit: impl FnOnce(&mut CartInput),
+    pay: impl FnOnce(&CartPreview) -> Vec<PaymentInput>,
+    key: &str,
+) -> Sale {
+    let mut cart = Cart::default();
+    cart.add_product(p, qty);
+    let mut input = cart.to_input();
+    edit(&mut input);
+    let preview = s.b.preview_cart(&s.ctx, &input).expect("preview");
+    assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+    s.b.complete_sale(&s.ctx, &input, pay(&preview), key)
+        .expect("complete sale")
+}
+
+fn out_dir(s: &Shop) -> PathBuf {
+    let d = s.dir.join("exports");
+    std::fs::create_dir_all(&d).expect("exports dir");
+    d
+}
+
+fn range() -> (&'static str, &'static str) {
+    ("2000-01-01", "2099-12-31")
+}
+
+/// The sales that the export checks use: a B2C bill, a B2B bill with a buyer GSTIN,
+/// an inter-state bill, and a return of part of the B2C bill.
+fn export_sales(s: &Shop) -> (Sale, Sale, Sale, SaleReturn) {
+    let ps = products(s);
+    let b2c = sell(s, &ps[0], 3000, |_| {}, |p| cash(p.grand_total), "x-b2c");
+    let b2b = sell(
+        s,
+        &ps[1],
+        2000,
+        |i| i.buyer_gstin = "29AABCU9603R1ZX".into(),
+        |p| cash(p.grand_total),
+        "x-b2b",
+    );
+    let inter = sell(
+        s,
+        &ps[2],
+        4000,
+        |i| {
+            i.buyer_gstin = "27AAPFU0939F1ZV".into();
+            i.place_of_supply = "27".into();
+        },
+        |p| cash(p.grand_total),
+        "x-inter",
+    );
+    let ret =
+        s.b.return_sale(
+            &s.ctx,
+            ReturnInput {
+                sale_id: b2c.id.clone(),
+                lines: vec![ReturnLineInput {
+                    sale_line_key: b2c.preview.lines[0].key.clone(),
+                    qty: 1000,
+                    to_damage: false,
+                }],
+                refund_mode: PaymentMode::Cash,
+                reason: "Wrong size".into(),
+            },
+        )
+        .expect("return");
+    (b2c, b2b, inter, ret)
+}
+
+fn rupees(m: Micros) -> f64 {
+    m as f64 / 1_000_000.0
+}
+
+#[test]
+fn exports_are_valid_and_agree_with_the_bills() {
+    let s = shop("exports");
+    let (b2c, b2b, inter, ret) = export_sales(&s);
+    assert!(inter.preview.is_inter_state);
+    assert!(inter.preview.lines[0].igst > 0);
+    let (from, to) = range();
+    let dir = out_dir(&s);
+
+    // GSTR-1 JSON.
+    let gstr1 = dir.join(crate::screens::reports::export_name("gstr1", "", from, to));
+    s.b.export_gstr1_json(&s.ctx, from, to, &gstr1.display().to_string())
+        .expect("gstr1");
+    let text = std::fs::read_to_string(&gstr1).expect("read gstr1");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("gstr1 parses");
+    println!(
+        "GSTR1 = {}",
+        serde_json::to_string_pretty(&json).expect("pretty")
+    );
+    for section in ["b2b", "b2cl", "b2cs", "cdnr", "cdnur", "hsn"] {
+        assert!(json.get(section).is_some(), "missing section {section}");
+    }
+    let b2b_rows = json["b2b"].as_array().expect("b2b array");
+    let gstins: Vec<&str> = b2b_rows.iter().filter_map(|r| r["ctin"].as_str()).collect();
+    assert!(gstins.contains(&"29AABCU9603R1ZX"), "{gstins:?}");
+    assert!(gstins.contains(&"27AAPFU0939F1ZV"), "{gstins:?}");
+    // Totals: the taxable value of all sections equals the taxable value of the bills minus the return.
+    let sum_txval = |v: &serde_json::Value, key: &str| -> f64 {
+        fn walk(v: &serde_json::Value, key: &str, acc: &mut f64) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, x) in m {
+                        if k == key {
+                            *acc += x.as_f64().unwrap_or(0.0);
+                        } else {
+                            walk(x, key, acc);
+                        }
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, key, acc)),
+                _ => {}
+            }
+        }
+        let mut acc = 0.0;
+        walk(v, key, &mut acc);
+        acc
+    };
+    let b2b_tx = sum_txval(&json["b2b"], "txval");
+    let want_b2b = rupees(b2b.preview.taxable_total + inter.preview.taxable_total);
+    assert!(
+        (b2b_tx - want_b2b).abs() < 0.02,
+        "b2b txval {b2b_tx} vs {want_b2b}"
+    );
+    let b2cs_tx = sum_txval(&json["b2cs"], "txval");
+    // The return of the B2C bill reduces the b2cs table. It is not a credit note row.
+    let ret_taxable: Micros = ret.lines.iter().map(|l| l.taxable).sum();
+    assert!(ret_taxable > 0);
+    let want_b2cs = rupees(b2c.preview.taxable_total - ret_taxable);
+    assert!(
+        (b2cs_tx - want_b2cs).abs() < 0.02,
+        "b2cs txval {b2cs_tx} vs {want_b2cs}"
+    );
+    assert_eq!(json["cdnr"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(json["cdnur"].as_array().map(|a| a.len()), Some(0));
+    assert!(ret.total > 0);
+    // The HSN table is net of the return.
+    let hsn_tx = sum_txval(&json["hsn"], "txval");
+    let want_hsn = rupees(
+        b2c.preview.taxable_total + b2b.preview.taxable_total + inter.preview.taxable_total
+            - ret_taxable,
+    );
+    assert!(
+        (hsn_tx - want_hsn).abs() < 0.03,
+        "hsn txval {hsn_tx} vs {want_hsn}"
+    );
+
+    // GSTR-3B CSV.
+    let gstr3b = dir.join(crate::screens::reports::export_name("gstr3b", "", from, to));
+    s.b.export_gstr3b_csv(&s.ctx, from, to, &gstr3b.display().to_string())
+        .expect("gstr3b");
+    let csv = std::fs::read_to_string(&gstr3b).expect("read gstr3b");
+    println!("GSTR3B =\n{csv}");
+    assert!(csv.lines().count() >= 3, "{csv}");
+    let header = csv.lines().next().unwrap_or_default().to_lowercase();
+    assert!(
+        header.contains("taxable") || header.contains("section"),
+        "{header}"
+    );
+    assert_eq!(
+        csv.lines().next().unwrap_or_default(),
+        "Section,Description,Place of supply,Taxable value,IGST,CGST,SGST,Cess"
+    );
+    let row = csv
+        .lines()
+        .find(|l| l.starts_with("3.1(a)"))
+        .expect("3.1(a) row");
+    let cols: Vec<&str> = row.rsplitn(6, ',').collect();
+    // From the right: cess, sgst, cgst, igst, taxable. The bills net of the return.
+    let net_taxable = rupees(
+        b2c.preview.taxable_total + b2b.preview.taxable_total + inter.preview.taxable_total
+            - ret_taxable,
+    );
+    let got: f64 = cols[4].parse().expect("taxable number");
+    assert!(
+        (got - net_taxable).abs() < 0.03,
+        "3.1(a) taxable {got} vs {net_taxable}"
+    );
+    let igst: f64 = cols[3].parse().expect("igst number");
+    assert!(igst > 0.0, "the inter-state bill has IGST");
+
+    // Tally XML.
+    let tally = dir.join(crate::screens::reports::export_name("tally", "", from, to));
+    s.b.export_tally_xml(&s.ctx, from, to, &tally.display().to_string())
+        .expect("tally");
+    let xml = std::fs::read_to_string(&tally).expect("read tally");
+    println!("TALLY =\n{xml}");
+    assert!(
+        xml.starts_with("<?xml") || xml.starts_with("<ENVELOPE"),
+        "{}",
+        &xml[..40.min(xml.len())]
+    );
+    assert_eq!(
+        xml.matches("<VOUCHER ").count(),
+        4,
+        "3 sales and 1 credit note"
+    );
+    assert_eq!(xml.matches("VCHTYPE=\"Credit Note\"").count(), 1);
+    // Each voucher balances: the amounts add up to zero.
+    for v in xml.split("<VOUCHER ").skip(1) {
+        let body = v.split("</VOUCHER>").next().unwrap_or_default();
+        let sum: f64 = body
+            .split("<AMOUNT>")
+            .skip(1)
+            .filter_map(|a| a.split("</AMOUNT>").next())
+            .map(|a| a.parse::<f64>().expect("amount number"))
+            .sum();
+        assert!(sum.abs() < 0.005, "voucher does not balance: {sum}\n{body}");
+    }
+    // The XML is well formed. xmllint checks it when the tool is on this computer.
+    if let Ok(out) = std::process::Command::new("xmllint")
+        .arg("--noout")
+        .arg(&tally)
+        .output()
+    {
+        assert!(
+            out.status.success(),
+            "xmllint: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Report CSV.
+    let report = dir.join(crate::screens::reports::export_name(
+        "csv",
+        "gst_by_rate",
+        from,
+        to,
+    ));
+    let q = ReportQuery {
+        key: "gst_by_rate".into(),
+        from: from.into(),
+        to: to.into(),
+        ..ReportQuery::default()
+    };
+    s.b.export_report_csv(&s.ctx, &q, &report.display().to_string())
+        .expect("report csv");
+    let csv = std::fs::read_to_string(&report).expect("read report");
+    println!("REPORT CSV =\n{csv}");
+    let table = s.b.run_report(&s.ctx, &q).expect("report");
+    let header: Vec<String> = table.columns.iter().map(|c| c.title.clone()).collect();
+    assert!(
+        csv.starts_with('\u{feff}'),
+        "the file starts with a byte order mark for Excel"
+    );
+    let csv = csv.trim_start_matches('\u{feff}').to_string();
+    assert_eq!(
+        csv.lines().next().unwrap_or_default().replace('"', ""),
+        header.join(",")
+    );
+    assert!(!table.totals.is_empty());
+    assert_eq!(
+        csv.lines().count(),
+        table.rows.len() + 1 + usize::from(!table.totals.is_empty())
+    );
+    // Sales by day: net of the return.
+    let q = ReportQuery {
+        key: "sales_by_day".into(),
+        from: from.into(),
+        to: to.into(),
+        ..ReportQuery::default()
+    };
+    let t = s.b.run_report(&s.ctx, &q).expect("sales by day");
+    println!("SALES BY DAY = {t:?}");
+    let _ = Path::new(&dir);
+    let _ = (&s.store, &Prefs::default());
+}
+
+// ---------- Offers, price lists, coupons, vouchers, loyalty ----------
+
+use crate::screens::offers::{
+    build_coupon, build_loyalty, build_offer, check_item_price, CouponText, OfferText,
+};
+
+fn near(a: Micros, b: Micros) -> bool {
+    (a - b).abs() <= 10_000
+}
+
+fn offer_for(s: &Shop, p: &Product, kind: &str, value: &str, active: bool) -> Offer {
+    let t = OfferText {
+        name: format!("T {kind}"),
+        scope: "Product".into(),
+        kind: kind.into(),
+        target_id: p.id.clone(),
+        value: value.into(),
+        buy: "2".into(),
+        get: "1".into(),
+        priority: "0".into(),
+        active,
+        ..OfferText::default()
+    };
+    s.b.save_offer(
+        &s.ctx,
+        build_offer(&t, &Offer::default()).expect("valid offer"),
+    )
+    .expect("save offer")
+}
+
+fn preview_of(s: &Shop, p: &Product, qty: Milli, edit: impl FnOnce(&mut CartInput)) -> CartPreview {
+    let mut cart = Cart::default();
+    cart.add_product(p, qty);
+    let mut input = cart.to_input();
+    edit(&mut input);
+    s.b.preview_cart(&s.ctx, &input).expect("preview")
+}
+
+#[test]
+fn offers_of_each_kind_change_the_bill_and_stop_when_paused() {
+    let s = shop("offers");
+    let ps = products(&s);
+    let base = preview_of(&s, &ps[0], 4000, |_| {});
+    assert_eq!(base.discount_total, 0);
+    let gross = ps[0].price * 4;
+
+    // Percent: 10% of the line.
+    let mut o = offer_for(&s, &ps[0], "Percent", "10%", true);
+    let p = preview_of(&s, &ps[0], 4000, |_| {});
+    println!("PERCENT discount {} of {}", p.discount_total, gross);
+    assert!(
+        near(p.discount_total, gross / 10),
+        "{} vs {}",
+        p.discount_total,
+        gross / 10
+    );
+    // Edit to 20%, then pause.
+    let t = OfferText {
+        name: o.name.clone(),
+        scope: "Product".into(),
+        kind: "Percent".into(),
+        target_id: ps[0].id.clone(),
+        value: "20%".into(),
+        priority: "0".into(),
+        active: true,
+        ..OfferText::default()
+    };
+    o =
+        s.b.save_offer(&s.ctx, build_offer(&t, &o).expect("valid"))
+            .expect("edit");
+    let p = preview_of(&s, &ps[0], 4000, |_| {});
+    assert!(
+        near(p.discount_total, gross / 5),
+        "{} vs {}",
+        p.discount_total,
+        gross / 5
+    );
+    let t = OfferText { active: false, ..t };
+    o =
+        s.b.save_offer(&s.ctx, build_offer(&t, &o).expect("valid"))
+            .expect("pause");
+    assert!(!o.is_active);
+    assert_eq!(preview_of(&s, &ps[0], 4000, |_| {}).discount_total, 0);
+
+    // Amount: 15 rupees off each unit... the offer is an amount off the line.
+    let o = offer_for(&s, &ps[1], "Amount", "15", true);
+    let p = preview_of(&s, &ps[1], 2000, |_| {});
+    println!("AMOUNT discount {}", p.discount_total);
+    assert!(
+        p.discount_total > 0 && p.discount_total <= 30_000_000,
+        "{}",
+        p.discount_total
+    );
+    // Pause.
+    let t = OfferText {
+        name: o.name.clone(),
+        scope: "Product".into(),
+        kind: "Amount".into(),
+        target_id: ps[1].id.clone(),
+        value: "15".into(),
+        priority: "0".into(),
+        active: false,
+        ..OfferText::default()
+    };
+    s.b.save_offer(&s.ctx, build_offer(&t, &o).expect("valid"))
+        .expect("pause");
+    assert_eq!(preview_of(&s, &ps[1], 2000, |_| {}).discount_total, 0);
+
+    // Buy 2 get 1: 3 units, one is free.
+    let o = offer_for(&s, &ps[2], "Buy X get Y", "", true);
+    let p = preview_of(&s, &ps[2], 3000, |_| {});
+    println!(
+        "BUY2GET1 discount {} unit {}",
+        p.discount_total, ps[2].price
+    );
+    assert!(
+        near(p.discount_total, ps[2].price),
+        "{} vs {}",
+        p.discount_total,
+        ps[2].price
+    );
+    let t = OfferText {
+        name: o.name.clone(),
+        scope: "Product".into(),
+        kind: "Buy X get Y".into(),
+        target_id: ps[2].id.clone(),
+        buy: "2".into(),
+        get: "1".into(),
+        priority: "0".into(),
+        active: false,
+        ..OfferText::default()
+    };
+    s.b.save_offer(&s.ctx, build_offer(&t, &o).expect("valid"))
+        .expect("pause");
+    assert_eq!(preview_of(&s, &ps[2], 3000, |_| {}).discount_total, 0);
+
+    // Bill percent with a minimum bill.
+    let t = OfferText {
+        name: "Bill 5%".into(),
+        scope: "Whole bill".into(),
+        kind: "Percent".into(),
+        value: "5%".into(),
+        min_bill: "100000".into(),
+        priority: "0".into(),
+        active: true,
+        ..OfferText::default()
+    };
+    let bo =
+        s.b.save_offer(&s.ctx, build_offer(&t, &Offer::default()).expect("valid"))
+            .expect("bill offer");
+    assert_eq!(bo.kind, "BILL_PERCENT");
+    assert_eq!(
+        preview_of(&s, &ps[3], 1000, |_| {}).discount_total,
+        0,
+        "below the minimum bill"
+    );
+    let t0 = OfferText {
+        min_bill: "10".into(),
+        ..t.clone()
+    };
+    let bo =
+        s.b.save_offer(&s.ctx, build_offer(&t0, &bo).expect("valid"))
+            .expect("edit");
+    let p = preview_of(&s, &ps[3], 1000, |_| {});
+    assert!(
+        near(p.discount_total, ps[3].price / 20),
+        "{} vs {}",
+        p.discount_total,
+        ps[3].price / 20
+    );
+    let t1 = OfferText {
+        active: false,
+        ..t0
+    };
+    s.b.save_offer(&s.ctx, build_offer(&t1, &bo).expect("valid"))
+        .expect("pause");
+    assert_eq!(preview_of(&s, &ps[3], 1000, |_| {}).discount_total, 0);
+
+    // Bill amount.
+    let t = OfferText {
+        name: "Bill 7 off".into(),
+        scope: "Whole bill".into(),
+        kind: "Amount".into(),
+        value: "7".into(),
+        priority: "0".into(),
+        active: true,
+        ..OfferText::default()
+    };
+    let bo =
+        s.b.save_offer(&s.ctx, build_offer(&t, &Offer::default()).expect("valid"))
+            .expect("bill amount");
+    assert_eq!(bo.kind, "BILL_AMOUNT");
+    let p = preview_of(&s, &ps[3], 1000, |_| {});
+    assert!(near(p.discount_total, 7_000_000), "{}", p.discount_total);
+}
+
+#[test]
+fn price_list_prices_the_customer_and_the_mrp_cap_holds() {
+    let s = shop("pricelist");
+    let ps = products(&s);
+    let p = ps
+        .iter()
+        .find(|p| p.mrp > 0 && p.price > 2_000_000)
+        .expect("product with MRP");
+    let list =
+        s.b.save_price_list(
+            &s.ctx,
+            PriceList {
+                name: "Wholesale".into(),
+                is_active: true,
+                ..PriceList::default()
+            },
+        )
+        .expect("list");
+    let e = check_item_price(&crate::money::fmt_money(p.mrp + 1_000_000), p.mrp).expect_err("cap");
+    assert!(e.contains("MRP"), "{e}");
+    let err =
+        s.b.set_price_list_item(&s.ctx, &list.id, &p.id, Some(p.mrp + 1_000_000))
+            .expect_err("back end cap");
+    assert!(crate::app::err_text(&err).contains("MRP"), "{err:?}");
+    let list_price = (p.price * 8 / 10) / 1_000_000 * 1_000_000;
+    s.b.set_price_list_item(&s.ctx, &list.id, &p.id, Some(list_price))
+        .expect("set");
+    let cust =
+        s.b.save_customer(
+            &s.ctx,
+            Customer {
+                name: "Ravi Traders".into(),
+                phone: "9876543210".into(),
+                state_code: "36".into(),
+                price_list_id: Some(list.id.clone()),
+                ..Customer::default()
+            },
+        )
+        .expect("customer");
+    let line_price =
+        |c: Option<Id>| preview_of(&s, p, 1000, |i| i.customer_id = c).lines[0].unit_price;
+    assert_eq!(line_price(None), p.price);
+    assert_eq!(
+        line_price(Some(cust.id)),
+        list_price,
+        "the price list price applies to the customer"
+    );
+}
+
+#[test]
+fn coupon_and_gift_voucher_work_in_checkout() {
+    let s = shop("coupon");
+    let ps = products(&s);
+    let p = ps.iter().find(|p| p.price >= 50_000_000).unwrap_or(&ps[0]);
+    let c = build_coupon(
+        &CouponText {
+            code: "diwali10".into(),
+            discount: "10%".into(),
+            min_bill: "0".into(),
+            max_uses: "1".into(),
+            active: true,
+            ..CouponText::default()
+        },
+        &Coupon::default(),
+    )
+    .expect("coupon form");
+    s.b.save_coupon(&s.ctx, c).expect("save coupon");
+    let plain = preview_of(&s, p, 2000, |_| {});
+    let with = preview_of(&s, p, 2000, |i| i.coupon_code = "DIWALI10".into());
+    println!(
+        "COUPON plain {} with {}",
+        plain.grand_total, with.grand_total
+    );
+    assert!(with.discount_total > 0 && with.grand_total < plain.grand_total);
+    assert!(
+        near(with.discount_total, plain.subtotal / 10),
+        "{} vs {}",
+        with.discount_total,
+        plain.subtotal / 10
+    );
+    // The coupon has one use. The first sale uses it. The second sale gets no discount or a blocker.
+    let sale = sell(
+        &s,
+        p,
+        2000,
+        |i| i.coupon_code = "DIWALI10".into(),
+        |pv| cash(pv.grand_total),
+        "cp-1",
+    );
+    assert!(sale.preview.discount_total > 0);
+    let used =
+        s.b.coupons()
+            .expect("coupons")
+            .into_iter()
+            .find(|c| c.code == "DIWALI10")
+            .expect("coupon");
+    assert_eq!(used.used, 1);
+    let again = preview_of(&s, p, 2000, |i| i.coupon_code = "DIWALI10".into());
+    assert!(
+        again.discount_total == 0 || !again.blockers.is_empty(),
+        "a used coupon must not give a discount: {again:?}"
+    );
+
+    // Gift voucher: issue 500, pay a bill part with it, the balance falls.
+    let v =
+        s.b.issue_gift_voucher(&s.ctx, "GV-500", 500_000_000)
+            .expect("issue");
+    assert_eq!(v.balance, 500_000_000);
+    let big = ps.iter().max_by_key(|p| p.price).expect("product");
+    let pv = preview_of(&s, big, 1000, |_| {});
+    let part = pv.grand_total.min(300_000_000);
+    let rest = pv.grand_total - part;
+    let mut pay = vec![PaymentInput {
+        mode: PaymentMode::Voucher,
+        amount: part,
+        reference: "GV-500".into(),
+    }];
+    if rest > 0 {
+        pay.push(PaymentInput {
+            mode: PaymentMode::Cash,
+            amount: rest,
+            reference: String::new(),
+        });
+    }
+    let sale = sell(&s, big, 1000, |_| {}, |_| pay, "gv-1");
+    assert!(sale
+        .payments
+        .iter()
+        .any(|p| p.mode == PaymentMode::Voucher && p.amount == part));
+    let v =
+        s.b.gift_vouchers()
+            .expect("vouchers")
+            .into_iter()
+            .find(|v| v.code == "GV-500")
+            .expect("voucher");
+    assert_eq!(v.balance, 500_000_000 - part);
+    // A payment above the balance fails.
+    let mut cart = Cart::default();
+    cart.add_product(big, 2000);
+    let input = cart.to_input();
+    let total =
+        s.b.preview_cart(&s.ctx, &input)
+            .expect("preview")
+            .grand_total;
+    let over = s.b.complete_sale(
+        &s.ctx,
+        &input,
+        vec![PaymentInput {
+            mode: PaymentMode::Voucher,
+            amount: total,
+            reference: "GV-500".into(),
+        }],
+        "gv-2",
+    );
+    assert!(over.is_err(), "the voucher balance is not enough");
+}
+
+#[test]
+fn loyalty_earns_redeems_and_reverses_on_return() {
+    let s = shop("loyalty");
+    let ps = products(&s);
+    let p = ps.iter().max_by_key(|p| p.price).expect("product");
+    let l = build_loyalty(true, "5", "1", "10").expect("loyalty form");
+    s.b.save_loyalty_settings(&s.ctx, l).expect("save loyalty");
+    let cust =
+        s.b.save_customer(
+            &s.ctx,
+            Customer {
+                name: "Meena".into(),
+                phone: "9000011111".into(),
+                state_code: "36".into(),
+                ..Customer::default()
+            },
+        )
+        .expect("customer");
+    let points = |s: &Shop| s.b.customer(&cust.id).expect("customer").loyalty_points;
+    assert_eq!(points(&s), 0);
+
+    // Earn: 5 points for each 100 rupees.
+    let sale = sell(
+        &s,
+        p,
+        2000,
+        |i| i.customer_id = Some(cust.id.clone()),
+        |pv| cash(pv.grand_total),
+        "ly-1",
+    );
+    let total = sale.preview.grand_total;
+    let earned = total / 1_000_000 * 5 / 100;
+    println!(
+        "LOYALTY total {} earned {} have {}",
+        rupees(total),
+        earned,
+        points(&s)
+    );
+    assert_eq!(points(&s), earned);
+    assert!(earned >= 10, "the test needs 10 points or more");
+
+    // Redeem 10 points (10 rupees).
+    let sale2 = sell(
+        &s,
+        p,
+        1000,
+        |i| i.customer_id = Some(cust.id.clone()),
+        |pv| {
+            vec![
+                PaymentInput {
+                    mode: PaymentMode::Loyalty,
+                    amount: 10_000_000,
+                    reference: String::new(),
+                },
+                PaymentInput {
+                    mode: PaymentMode::Cash,
+                    amount: pv.grand_total - 10_000_000,
+                    reference: String::new(),
+                },
+            ]
+        },
+        "ly-2",
+    );
+    let earn2 = (sale2.preview.grand_total - 10_000_000) / 1_000_000 * 5 / 100;
+    assert_eq!(
+        points(&s),
+        earned - 10 + earn2,
+        "redeem 10, earn on the cash part only"
+    );
+
+    // Return of the first bill takes the earned points back in proportion.
+    let before = points(&s);
+    s.b.return_sale(
+        &s.ctx,
+        ReturnInput {
+            sale_id: sale.id.clone(),
+            lines: vec![ReturnLineInput {
+                sale_line_key: sale.preview.lines[0].key.clone(),
+                qty: 2000,
+                to_damage: false,
+            }],
+            refund_mode: PaymentMode::Cash,
+            reason: "Not wanted".into(),
+        },
+    )
+    .expect("return");
+    assert_eq!(
+        points(&s),
+        before - earned,
+        "a full return reverses all the points"
+    );
+    assert!(s.b.integrity_check().expect("integrity").is_empty());
+}
+
+// ---------- Printing without a printer ----------
+
+#[test]
+fn printing_without_a_printer_writes_files() {
+    let s = shop("print");
+    let ps = products(&s);
+    let sale = sell(&s, &ps[0], 2000, |_| {}, |p| cash(p.grand_total), "pr-1");
+    let settings = s.b.settings().expect("settings");
+    let prefs = Prefs::default();
+
+    let msg = crate::print_wiring::print_sale(&s.dir, &prefs, &sale, &settings, Some(&s.store))
+        .expect("print sale");
+    assert!(msg.contains("No printer is set"), "{msg}");
+    let receipts = s.dir.join("receipts");
+    let files: Vec<_> = std::fs::read_dir(&receipts)
+        .expect("receipts")
+        .flatten()
+        .collect();
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(files[0].path()).expect("read receipt");
+    println!("RECEIPT =\n{text}");
+    assert!(text.contains(&sale.bill_no), "{text}");
+    assert!(
+        text.contains(&ps[0].name[..ps[0].name.len().min(10)]),
+        "{text}"
+    );
+    assert!(text.to_lowercase().contains("total"), "{text}");
+
+    // Z-report of the open shift.
+    let shift =
+        s.b.current_shift(&s.ctx)
+            .expect("shift")
+            .expect("open shift");
+    let msg = crate::print_wiring::print_z(&s.dir, &prefs, &shift, &s.store.name, "Thank you")
+        .expect("print z");
+    assert!(msg.contains("No printer is set"), "{msg}");
+    let z = std::fs::read_dir(&receipts)
+        .expect("dir")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("z-report"))
+        })
+        .expect("z file");
+    let ztext = std::fs::read_to_string(z).expect("read z");
+    println!("Z =\n{ztext}");
+    assert!(
+        ztext.contains("Main") && ztext.to_lowercase().contains("cash"),
+        "{ztext}"
+    );
+
+    // Labels to a file target: TSPL and ZPL.
+    let tspl = s.dir.join("label.tspl");
+    let lp = Prefs {
+        label_printer: tspl.display().to_string(),
+        label_lang: "TSPL".into(),
+        ..Prefs::default()
+    };
+    crate::print_wiring::print_label(&s.dir, &lp, &ps[0], 3).expect("tspl");
+    let t = std::fs::read_to_string(&tspl).expect("read tspl");
+    println!("TSPL =\n{t}");
+    assert!(t.contains("BARCODE") && t.contains("PRINT"), "{t}");
+    let zpl = s.dir.join("label.zpl");
+    let lp = Prefs {
+        label_printer: zpl.display().to_string(),
+        label_lang: "ZPL".into(),
+        ..Prefs::default()
+    };
+    crate::print_wiring::print_label(&s.dir, &lp, &ps[0], 2).expect("zpl");
+    let t = std::fs::read_to_string(&zpl).expect("read zpl");
+    println!("ZPL =\n{t}");
+    assert!(t.contains("^XA") && t.contains("^XZ"), "{t}");
+
+    // A4 invoice HTML. The test does not open a browser.
+    let doc = crate::print_wiring::receipt_doc(&sale, &settings, Some(&s.store));
+    let html = rasidu_devices::render_invoice_html(&doc);
+    let path = s.dir.join("invoice.html");
+    std::fs::write(&path, &html).expect("write html");
+    println!("HTML =\n{html}");
+    assert!(
+        html.contains("<html") && html.contains(&sale.bill_no) && html.contains("</html>"),
+        "{html}"
+    );
+}
+
+// ---------- Crash restore ----------
+
+#[test]
+fn saved_cart_returns_after_a_restart() {
+    let s = shop("cart");
+    let ps = products(&s);
+    let mut cart = Cart::default();
+    cart.add_product(&ps[0], 2000);
+    cart.add_product(&ps[1], 1000);
+    crate::cart::save_cart(&s.dir, &s.ctx.store_id, &s.ctx.user_id, &cart);
+    assert!(s.dir.join("cart.json").exists());
+    let back = crate::cart::load_cart(&s.dir, &s.ctx.store_id).expect("restored");
+    assert_eq!(back, cart);
+    assert!(crate::cart::load_cart(&s.dir, &"other-store".to_string()).is_none());
+    crate::cart::save_cart(&s.dir, &s.ctx.store_id, &s.ctx.user_id, &Cart::default());
+    assert!(
+        !s.dir.join("cart.json").exists(),
+        "an empty cart removes the file"
+    );
+}
+
+// ---------- Backup ----------
+
+#[test]
+fn backup_file_opens_as_a_database() {
+    let s = shop("backup");
+    let ps = products(&s);
+    let sale = sell(&s, &ps[0], 2000, |_| {}, |p| cash(p.grand_total), "bk-1");
+    let target = s.dir.join("backups").join("copy.db");
+    std::fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+    s.b.backup_to(&s.ctx, &target.display().to_string())
+        .expect("backup");
+    assert!(target.metadata().expect("meta").len() > 0);
+
+    let dir2 = fresh_dir("backup-restore");
+    std::fs::copy(&target, dir2.join("rasidu.db")).expect("copy");
+    let b2 = rasidu_store::SqliteBackend::open(&dir2.join("rasidu.db")).expect("open copy");
+    assert!(b2.integrity_check().expect("integrity").is_empty());
+    assert!(b2.is_onboarded().expect("onboarded"));
+    let got = b2.sale(&sale.id).expect("the sale is in the backup");
+    assert_eq!(got.bill_no, sale.bill_no);
+    assert_eq!(got.preview.grand_total, sale.preview.grand_total);
+    b2.login("owner", "secret1").expect("login on the copy");
+}
+
+// ---------- Sync to PostgreSQL (needs a container; see docs/SYNC.md) ----------
+
+/// Runs `psql` inside the container named by `RASIDU_W2_PG_CONTAINER` and gives the output.
+fn psql(container: &str, sql: &str) -> String {
+    let out = std::process::Command::new("docker")
+        .args([
+            "exec", container, "psql", "-U", "postgres", "-d", "rasidu", "-At", "-c", sql,
+        ])
+        .output()
+        .expect("run docker");
+    assert!(
+        out.status.success(),
+        "psql: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+#[ignore = "needs a PostgreSQL container: set RASIDU_W2_PG_URL and RASIDU_W2_PG_CONTAINER"]
+fn sync_to_postgres_pushes_new_rows() {
+    let (Ok(url), Ok(container)) = (
+        std::env::var("RASIDU_W2_PG_URL"),
+        std::env::var("RASIDU_W2_PG_CONTAINER"),
+    ) else {
+        return;
+    };
+    let s = shop("sync");
+    let ps = products(&s);
+    let engine =
+        rasidu_sync::SyncEngine::open(&s.dir.join("rasidu.db"), &s.dir.join("rasidu-sync.db"))
+            .expect("engine");
+
+    // The form check of the Settings screen builds the connection.
+    let text = crate::screens::settings::SyncText {
+        name: "Test PG".into(),
+        db: "PostgreSQL".into(),
+        url,
+        mode: "Minutes".into(),
+        every: "5".into(),
+        consent: true,
+        enabled: true,
+        ..Default::default()
+    };
+    let conn =
+        crate::screens::settings::check_sync(&text, SyncConnection::default()).expect("valid form");
+    assert_eq!(conn.schedule, SyncSchedule::EveryMinutes(5));
+    let msg = engine
+        .test_connection(conn.kind, &conn.url)
+        .expect("test connection");
+    println!("TEST = {msg}");
+    let saved = engine.save_connection(conn).expect("save connection");
+    assert!(
+        saved.url.contains("****"),
+        "the password is masked: {}",
+        saved.url
+    );
+
+    let r1 = engine.sync_now(&saved.id).expect("sync now");
+    println!("SYNC 1 = {r1:?}");
+    assert!(r1.is_ok && r1.pushed > 0, "{r1:?}");
+    // The engine makes a remote table when the first row of the entity arrives.
+    let sales_before = psql(&container, "SELECT to_regclass('rasidu_sale') IS NULL");
+    let products_n = psql(&container, "SELECT count(*) FROM rasidu_product");
+    println!("rasidu_sale = {sales_before}, rasidu_product = {products_n}");
+    assert_eq!(sales_before, "t", "no sale yet, so no sale table");
+    assert!(products_n.parse::<i64>().expect("number") > 0);
+
+    let sale = sell(&s, &ps[0], 2000, |_| {}, |p| cash(p.grand_total), "sy-1");
+    let r2 = engine.sync_now(&saved.id).expect("sync again");
+    println!("SYNC 2 = {r2:?}");
+    assert!(r2.is_ok && r2.pushed > 0);
+    assert_eq!(psql(&container, "SELECT count(*) FROM rasidu_sale"), "1");
+    let bill = psql(&container, "SELECT data->>'bill_no' FROM rasidu_sale");
+    assert_eq!(bill, sale.bill_no);
+    // A second run without a change pushes nothing.
+    let r3 = engine.sync_now(&saved.id).expect("sync idle");
+    assert!(r3.is_ok && r3.pushed == 0, "{r3:?}");
+    let history = engine.history(&saved.id, 10).expect("history");
+    println!("HISTORY = {history:?}");
+    assert!(history.len() >= 3 && history.iter().all(|h| h.is_ok));
+    engine.remove_connection(&saved.id).expect("remove");
+}

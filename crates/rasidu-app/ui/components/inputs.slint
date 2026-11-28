@@ -87,6 +87,10 @@ export component Select inherits Rectangle {
     accessible-role: combobox;
     accessible-label: root.label;
     accessible-value: root.value;
+    accessible-action-default => {
+        root.index = Math.mod(root.index + 1, max(1, root.options.length));
+        root.selected(root.options[root.index]);
+    }
     height: Theme.size-lg;
     horizontal-stretch: 1;
     border-radius: Theme.radius-element;

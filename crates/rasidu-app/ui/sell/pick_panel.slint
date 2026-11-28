@@ -134,6 +134,7 @@ export component PickPanel inherits Rectangle {
                     y: i * root.row-h;
                     height: root.row-h;
                     background: i == Sell.pick-index && fs.has-focus ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                    animate background { duration: Theme.duration-fast; }
                     accessible-role: AccessibleRole.checkbox;
                     accessible-label: (r.located ? "Stop " + r.stop + ", " + r.place : "No location") + ", " + r.name + ", " + r.qty + (r.note != "" ? ", " + r.note : "");
                     accessible-checkable: true;

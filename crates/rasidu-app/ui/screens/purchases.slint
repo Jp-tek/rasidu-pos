@@ -226,6 +226,8 @@ component EntryView inherits Rectangle {
     changed width => { PurchasesState.resized(self.width / 1px); }
     init => { PurchasesState.resized(self.width / 1px); }
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         capture-key-pressed(e) => {
             if (e.modifiers.control && (e.text == "s" || e.text == "S")) {

@@ -139,6 +139,7 @@ export component Table inherits Rectangle {
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: r.cells[0];
                 accessible-item-selected: i == root.selected;
+                accessible-action-default => { root.row-selected(i); root.row-activated(i); }
                 rta := TouchArea {
                     clicked => {
                         root.selected = i;

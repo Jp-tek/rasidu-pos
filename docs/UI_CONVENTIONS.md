@@ -14,11 +14,10 @@ crates/rasidu-app/
     app.slint             App frame: sidebar, top bar, screen area, modal host, toast. Owner: shell.
     theme.slint           Tokens (global Theme). Owner: shell.
     icons.slint           GENERATED from tools/lucide. Do not edit by hand.
-    state.slint           Shell, Auth, legacy Page/Form/Picker/Checkout/Pay globals. Owner: shell.
+    state.slint           Shell, Auth, Form/Picker/Checkout/Pay globals. Owner: shell.
     shell/                sidebar.slint, topbar.slint, overlays.slint (command menu, shortcut help).
     components/           Shared components (section 7). Owner: shell.
     screens/<name>.slint  One file for each screen. It has the view and `global <Name>State`.
-    screens/legacy.slint  LegacyPage: the old generic page. Do not add screens to it.
     screens/placeholder.slint
     checkout.slint, modals.slint, login.slint, onboarding.slint   Old files. Each has one owner.
   src/
@@ -28,7 +27,8 @@ crates/rasidu-app/
     shell_menu.rs         User menu, store switcher, command menu, record pickers, confirm dialog.
     app.rs                State, back-end calls, toast, forms, permissions.
     dates.rs, money.rs    Text formats.
-    pages.rs, admin.rs, stock.rs, purchases.rs   Controllers of the legacy pages.
+    forms.rs              Form dialog wiring, open-shift form, sync badge, backup action, khata statement.
+    admin.rs              The CSV import wizard and the time zone list.
     dev.rs                Debug-only steps for screenshots.
   tools/                  gen_icons.py and the Lucide SVG sources.
   NOTICE                  Third-party licences.
@@ -38,7 +38,7 @@ crates/rasidu-app/
 
 A screen id is a snake_case name. Example: `stock_take`. The id is the Rust module name, the id in the navigation catalogue (`NAV` in `src/shell.rs`), and the value of `Shell.page`.
 
-All sidebar entries are in `NAV` already: `sell, bills, shift, products, inventory, locations, stock_take, labels, purchases, purchase_orders, reorder, suppliers, expiry_returns, customers, offers, home, reports, settings`. An entry that has no screen shows the "In progress" placeholder. An entry in `LEGACY` (`src/shell.rs`) shows the old generic page. When you register a screen, the shell uses your screen automatically. You do not edit `NAV` or `LEGACY`.
+All sidebar entries are in `NAV` already: `sell, bills, shift, products, inventory, locations, stock_take, labels, purchases, purchase_orders, reorder, suppliers, expiry_returns, customers, offers, home, reports, settings`. An entry that has no screen shows the "In progress" placeholder. When you register a screen, the shell uses your screen automatically. You do not edit `NAV`.
 
 Steps:
 
@@ -121,7 +121,7 @@ close_modal(ui);
 ```
 
 - Use a dialog only when the task needs protected focus (payment, a destructive confirm, a short edit of one record). Prefer in-place edit, a `Drawer`, or a section on the page.
-- The form dialog (`open_form`) sends the submit to the handlers that screens register. In your `init`: `shell::on_form(|ui, id, arg, values| { if id != "my-form" { return false; } ...; true })`. Use a form id that starts with your screen id. Read the values with `values.get("key")` and `values.flag("key")`. Show a bad value with `form_error(ui, "text")`; after a save call `pages::saved_reload(ui, result)`.
+- The form dialog (`open_form`) sends the submit to the handlers that screens register. In your `init`: `shell::on_form(|ui, id, arg, values| { if id != "my-form" { return false; } ...; true })`. Use a form id that starts with your screen id. Read the values with `values.get("key")` and `values.flag("key")`. Show a bad value with `form_error(ui, "text")`; after a save call `forms::saved_reload(ui, result)`.
 - Escape closes each overlay and gives the focus back to the screen.
 - An error text names the problem and the next step. Example: "Enter a percent from 0 to 100. Example: 5%". Never show a silent zero for a value that did not parse.
 
@@ -144,7 +144,6 @@ Never show a raw ISO date or `2026-11-27T10:16:00Z` in the UI. Numbers are right
 
 Permissions: the names are in `rasidu_core::perm`. `Session.permissions` has the same names.
 - `can(perm::STOCK_ADJUST)` gives `bool`. Hide or disable the control, and check again in the handler.
-- `acts(vec![..])` removes the legacy actions that the user cannot do.
 - Cost price and profit show only with `perm::COST_VIEW`.
 - The sidebar and the command menu hide a screen when the user does not have the permission in `NAV`.
 
@@ -202,7 +201,7 @@ Import from `ui/components/`. All components use the tokens, have a visible focu
 
 `icons.slint`: `Icon { name, size, colour }`. Names are Lucide names (88 icons; see the list in `ui/icons.slint`). To add one: put the SVG in `tools/lucide/`, run `python3 tools/gen_icons.py tools/lucide ui/icons.slint` (shell owner). Do not use emoji or Unicode symbols as icons.
 
-`table.slint` (`DataTable`) and `overlays.slint` (`Modal`, `Toast`) are for the old pages.
+`overlays.slint` has `Modal` and `Toast`.
 
 ## 8. Tokens (`global Theme`)
 
@@ -236,7 +235,7 @@ Import from `ui/components/`. All components use the tokens, have a visible focu
 
 Debug builds only. `RASIDU_DEV_ONBOARD=1` makes a demo shop and signs in as the owner. `RASIDU_DEV_PAGE=<id>` opens a screen. `RASIDU_DEV_STEPS` is a comma-separated list; one step runs each 900 ms.
 
-Steps (an unknown name, for example `wait`, does nothing for one tick): `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `cmd:NAME` (checkout command), `page:ID`, `param:SCREEN=VALUE`, `tab:N`, `row:N`, `act:ID` (legacy page), `cmdk:TEXT` (command menu), `help`, `dark`, `compact`, `rail`, `size:1024x768`, `logout`, `snap:FILE.bmp`.
+Steps (an unknown name, for example `wait`, does nothing for one tick): `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `cmd:NAME` (checkout command), `page:ID`, `param:SCREEN=VALUE`, `key:KEY` (for example `key:Down`, `key:Ctrl+k`, `key:Enter*3`), `type:TEXT`, `adduser` (a Cashier: `cashier` / `secret2`), `login:USER=PASSWORD`, `cmdk:TEXT` (command menu), `help`, `dark`, `compact`, `rail`, `size:1024x768`, `logout`, `snap:FILE.bmp`.
 
 ```sh
 D=$(mktemp -d); echo '{"theme":"dark","compact":true}' > "$D/ui_prefs.json"
@@ -281,3 +280,7 @@ UI text is plain, short English. Code comments and documents use Simplified Tech
 | `shift` | `close` | Starts the close flow. |
 | `shift` | `history` | The list of past shifts. |
 | `settings` | a section id, for example `printers`, `sync`, `users` | Opens that section. |
+
+## 14. Accessibility check
+
+`scripts/check-a11y.sh` runs `crates/rasidu-app/tests/a11y.rs`. The test also runs in `cargo test`. It reads each `.slint` file and finds each `FocusScope`, `TextInput`, and `TouchArea` that handles a pointer event. The element, or one parent, must set `accessible-role` and `accessible-label`. A role that has a state needs the state property. A scope that only handles keys sets `accessible-role: none`.

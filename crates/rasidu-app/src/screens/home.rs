@@ -9,7 +9,7 @@ use crate::dates;
 use crate::money::fmt_money;
 use crate::print_wiring::mode_name;
 use crate::shell;
-use crate::{AppWindow, BarPoint, HomeAlert, HomeStat, HomeState, HomeStep, HomeTop, Page, Segment};
+use crate::{AppWindow, BarPoint, HomeAlert, HomeStat, HomeState, HomeStep, HomeTop, Segment};
 
 /// Facts for the first-day checklist.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -275,12 +275,6 @@ fn open(ui: &AppWindow, id: &str) {
         shell::navigate(ui, id);
     } else if arg.is_empty() {
         shell::navigate(ui, screen);
-    } else if shell::kind(screen) == "legacy" {
-        // A legacy page reads the argument as a search text. Open it without the argument.
-        shell::navigate(ui, screen);
-        if id == "inventory-low" && with(|s| s.page == "inventory") {
-            ui.global::<Page>().invoke_tab_changed(1);
-        }
     } else {
         shell::navigate_with(ui, screen, arg);
     }
@@ -293,7 +287,7 @@ fn step_action(ui: &AppWindow, id: &str) {
             if with(|s| s.shift.is_some()) {
                 shell::navigate(ui, "shift");
             } else {
-                crate::pages::open_shift_form(ui);
+                crate::forms::open_shift_form(ui);
             }
         }
         "products" => shell::navigate(ui, "products"),

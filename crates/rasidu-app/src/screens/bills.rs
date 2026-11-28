@@ -774,7 +774,14 @@ fn render_detail(ui: &AppWindow, sale: &Sale, version: u32, revisions: &[SaleRev
     g.set_can_return(posted && can(perm::SALE_RETURN));
     g.set_can_void(posted && can(perm::SALE_VOID));
     // The back end has more edit rules (own bill, open shift, books lock). The edit form shows them.
-    g.set_can_edit(posted && returns.is_empty() && can(perm::SALE_CREATE));
+    let me = with(|s| s.session.as_ref().map(|x| x.user.name.clone()).unwrap_or_default());
+    g.set_can_edit(edit_button_shown(posted && returns.is_empty(), can(perm::SALE_CREATE), can(perm::SALE_EDIT_ANY), sale.cashier_name == me));
+}
+
+/// Shows the Edit button. A user without the "edit any bill" permission sees it only on an own bill.
+/// The back end checks the same rule and the open shift again when the user saves.
+pub fn edit_button_shown(editable: bool, can_create: bool, can_edit_any: bool, own_bill: bool) -> bool {
+    editable && can_create && (can_edit_any || own_bill)
 }
 
 fn print(paper: Option<&str>) {
@@ -1553,6 +1560,16 @@ pub fn init(ui: &AppWindow) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edit_button_follows_the_role() {
+        // A Cashier sees Edit on an own bill only. A manager sees it on each bill.
+        assert!(edit_button_shown(true, true, false, true));
+        assert!(!edit_button_shown(true, true, false, false));
+        assert!(edit_button_shown(true, true, true, false));
+        assert!(!edit_button_shown(false, true, true, true));
+        assert!(!edit_button_shown(true, false, true, true));
+    }
+
     use super::*;
 
     struct Shop {

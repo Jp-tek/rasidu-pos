@@ -1262,7 +1262,7 @@ pub fn init(ui: &AppWindow) {
     on!(on_new_purchase, |ui| start_entry(ui, false));
     on!(on_new_opening, |ui| start_entry(ui, true));
     on!(on_new_return, |ui| start_return(ui, None));
-    on!(on_import_opening, |ui| crate::pages::action_clicked(ui, "import-start"));
+    on!(on_import_opening, |ui| crate::forms::start_import(ui));
 
     on!(on_supplier_picked, |ui, id, name| {
         st(|s| s.entry.supplier = Some((id.to_string(), name.to_string())));

@@ -35,6 +35,8 @@ export component CustomerDisplay inherits Window {
     default-font-size: 18px;
 
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         init => { self.focus(); }
         key-pressed(e) => {
             if (e.text == Key.F11) { root.toggle-fullscreen(); return accept; }

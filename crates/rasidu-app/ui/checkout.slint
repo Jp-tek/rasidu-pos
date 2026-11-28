@@ -50,6 +50,7 @@ component QuickTile inherits Rectangle {
     border-width: Theme.border-width;
     border-color: Theme.border-emphasized;
     background: ta.pressed ? Theme.overlay-pressed : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
     accessible-role: AccessibleRole.button;
     accessible-label: "Add " + root.item.name + ", " + root.item.price + " rupees, " + root.item.stock;
     accessible-action-default => { root.clicked(); }
@@ -115,6 +116,8 @@ export component CheckoutView inherits Rectangle {
     }
 
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         capture-key-pressed(e) => {
             if (Shell.modal != "") { return reject; }
@@ -257,6 +260,7 @@ export component CheckoutView inherits Rectangle {
                             y: i * root.row-h + (Sell.editing && i > Checkout.selected ? root.edit-h : 0px);
                             height: root.row-h + (self.open ? root.edit-h : 0px);
                             background: self.current ? Theme.accent-muted : lta.has-hover ? Theme.overlay-hover : transparent;
+                            animate background { duration: Theme.duration-fast; }
                             accessible-role: AccessibleRole.list-item;
                             accessible-label: l.name + ", " + l.qty + " " + l.unit + ", total " + l.total + (l.loc != "" ? ", " + l.loc : "") + (l.warning != "" ? ", " + l.warning : "");
                             accessible-item-selected: self.current;
@@ -643,6 +647,7 @@ export component CheckoutView inherits Rectangle {
                     y: i * root.result-h;
                     height: root.result-h;
                     background: i == Checkout.result-selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                    animate background { duration: Theme.duration-fast; }
                     accessible-role: AccessibleRole.list-item;
                     accessible-label: r.name + ", " + r.sub + ", stock " + r.stock + ", price " + r.price + (r.loc != "" ? ", " + r.loc : "") + (r.expiry != "" ? ", " + r.expiry : "");
                     accessible-item-selected: i == Checkout.result-selected;

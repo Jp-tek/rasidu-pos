@@ -157,32 +157,16 @@ pub const NAV: &[NavDef] = &[
     nav("settings", "Settings", "settings", "Admin", None, ""),
 ];
 
-/// Screens that the old generic page (`LegacyPage`, `src/pages.rs`) still draws.
-/// A screen leaves this group automatically when it is in the registry of `src/screens/mod.rs`.
-pub const LEGACY: &[&str] = &[
-    "bills",
-    "products",
-    "inventory",
-    "purchases",
-    "customers",
-    "suppliers",
-    "offers",
-    "reports",
-    "shift",
-];
-
 pub fn nav_def(id: &str) -> Option<&'static NavDef> {
     NAV.iter().find(|n| n.id == id)
 }
 
-/// "sell", "built", "legacy" or "placeholder".
+/// "sell", "built" or "placeholder".
 pub fn kind(id: &str) -> &'static str {
     if id == "sell" {
         "sell"
     } else if crate::screens::BUILT.contains(&id) {
         "built"
-    } else if LEGACY.contains(&id) {
-        "legacy"
     } else {
         "placeholder"
     }
@@ -245,7 +229,7 @@ pub fn navigate(ui: &AppWindow, id: &str) {
     sh.set_screen_title(def.label.into());
     sh.set_screen_icon(def.icon.into());
     match kind {
-        "sell" | "legacy" => crate::pages::navigate_legacy(ui, id),
+        "sell" => crate::forms::navigate_sell(ui),
         _ => {
             with(|s| {
                 s.page = id.to_string();
@@ -260,7 +244,7 @@ pub fn navigate(ui: &AppWindow, id: &str) {
 }
 
 /// Opens a screen with one parameter (a search text or a section name).
-/// A built screen reads it with `take_param` in its show function. A legacy page uses it as the search text.
+/// A built screen reads it with `take_param` in its show function.
 pub fn navigate_with(ui: &AppWindow, id: &str, param: &str) {
     PARAM.with(|p| *p.borrow_mut() = Some(param.to_string()));
     navigate(ui, id);
@@ -274,10 +258,8 @@ pub fn take_param() -> Option<String> {
 /// Loads the current screen again. Shared dialogs call this after a save.
 pub fn reload(ui: &AppWindow) {
     let id = with(|s| s.page.clone());
-    match kind(&id) {
-        "legacy" => crate::pages::load(ui),
-        "built" => show(ui, &id),
-        _ => {}
+    if kind(&id) == "built" {
+        show(ui, &id);
     }
 }
 
@@ -559,12 +541,6 @@ mod tests {
             );
             assert!(!a.label.is_empty() && !a.icon.is_empty() && !a.group.is_empty());
         }
-        for id in LEGACY {
-            assert!(
-                nav_def(id).is_some(),
-                "legacy id {id} is not in the catalogue"
-            );
-        }
         for id in crate::screens::BUILT {
             assert!(nav_def(id).is_some(), "screen {id} is not in the catalogue");
         }
@@ -577,18 +553,11 @@ mod tests {
         for id in crate::screens::BUILT {
             assert_eq!(kind(id), "built");
         }
-        for n in NAV.iter().filter(|n| {
-            n.id != "sell" && !crate::screens::BUILT.contains(&n.id) && !LEGACY.contains(&n.id)
-        }) {
+        for n in NAV
+            .iter()
+            .filter(|n| n.id != "sell" && !crate::screens::BUILT.contains(&n.id))
+        {
             assert_eq!(kind(n.id), "placeholder");
-        }
-        for id in LEGACY {
-            let expected = if crate::screens::BUILT.contains(id) {
-                "built"
-            } else {
-                "legacy"
-            };
-            assert_eq!(kind(id), expected);
         }
     }
 

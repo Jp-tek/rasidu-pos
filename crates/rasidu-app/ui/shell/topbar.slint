@@ -20,12 +20,14 @@ component Chip inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: Theme.radius-element;
     background: tone == 2 ? Theme.error-muted : tone == 3 ? Theme.success-muted : tone == 4 ? Theme.warning-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
     accessible-role: button;
     accessible-label: root.label != "" ? root.label : root.text;
     accessible-action-default => { root.clicked(); }
     Rectangle {
         border-radius: parent.border-radius;
         background: root.tone != 0 && ta.has-hover ? Theme.overlay-hover : transparent;
+        animate background { duration: Theme.duration-fast; }
     }
     FocusRing { shown: fs.has-focus; offset: 2px; }
     fs := FocusScope {
@@ -95,6 +97,7 @@ export component TopBar inherits Rectangle {
                 border-width: Theme.border-width;
                 border-color: sfs.has-focus ? Theme.accent : Theme.border-emphasized;
                 background: sta.has-hover ? Theme.overlay-hover : Theme.muted;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: button;
                 accessible-label: "Search or run a command";
                 accessible-action-default => { Shell.open-command(); }

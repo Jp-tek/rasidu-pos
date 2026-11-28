@@ -93,7 +93,6 @@ pub fn wire(ui: &AppWindow) {
             s.cart.clear();
             s.preview = None;
             s.exchange_credit = None;
-            s.draft = None;
         });
         crate::checkout::render(&ui);
         show_login(&ui);
@@ -114,7 +113,11 @@ pub fn start(ui: &AppWindow) {
     bg(
         |b| b.is_onboarded(),
         |ui, r| match r {
-            Ok(true) => show_login(ui),
+            Ok(true) => {
+                show_login(ui);
+                #[cfg(debug_assertions)]
+                dev_login();
+            }
             Ok(false) => {
                 ui.global::<Shell>().set_view("onboarding".into());
                 #[cfg(debug_assertions)]
@@ -215,7 +218,7 @@ pub(crate) fn enter(_ui: &AppWindow, session: Session) {
                 app::toast(ui, "The open bill is back. Press F12 to continue.", 0);
             }
             set_shift(ui, shift);
-            crate::pages::refresh_sync_badge(ui);
+            crate::forms::refresh_sync_badge(ui);
             sh.set_view("main".into());
             let first = if cfg!(debug_assertions) {
                 std::env::var("RASIDU_DEV_PAGE").unwrap_or_default()
@@ -254,6 +257,19 @@ pub fn set_shift(ui: &AppWindow, shift: Option<Shift>) {
         .into(),
     );
     with(|s| s.shift = if open { shift } else { None });
+}
+
+/// Debug builds only: `RASIDU_DEV_LOGIN=user:password` signs in at the start.
+/// This is for restart checks (the open bill comes back). Release builds do not have this code.
+#[cfg(debug_assertions)]
+fn dev_login() {
+    let Ok(text) = std::env::var("RASIDU_DEV_LOGIN") else {
+        return;
+    };
+    if let Some((user, pass)) = text.split_once(':') {
+        let (user, pass) = (user.to_string(), pass.to_string());
+        bg(move |b| b.login(&user, &pass), session_result);
+    }
 }
 
 /// Debug builds only: `RASIDU_DEV_ONBOARD=1` makes a demo shop and signs in.

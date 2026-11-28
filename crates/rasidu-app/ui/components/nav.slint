@@ -9,10 +9,13 @@ export struct TabItem { id: string, label: string, count: string }
 export component Tabs inherits Rectangle {
     in property <[TabItem]> tabs;
     in property <string> current;
+    // The accessible name of the tab list.
+    in property <string> label: "Sections";
     callback selected(string);
     private property <int> index: 0;
     height: Theme.size-lg + 2px;
     accessible-role: tab-list;
+    accessible-label: root.label;
     function step(d: int) {
         root.index = Math.mod(root.index + d + root.tabs.length, max(1, root.tabs.length));
         root.selected(root.tabs[root.index].id);
@@ -43,6 +46,7 @@ export component Tabs inherits Rectangle {
                 height: parent.height - 6px;
                 border-radius: Theme.radius-element;
                 background: tta.has-hover && t.id != root.current ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 border-width: fs.has-focus && t.id == root.current ? Theme.focus-width : 0px;
                 border-color: Theme.accent;
             }
@@ -179,6 +183,7 @@ export component MenuList inherits Rectangle {
     drop-shadow-offset-y: Theme.shadow-med-y;
     drop-shadow-color: Theme.shadow-color;
     accessible-role: list;
+    accessible-label: root.heading != "" ? root.heading : "Menu";
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.DownArrow) { root.current = min(root.current + 1, root.items.length - 1); return accept; }
@@ -197,8 +202,10 @@ export component MenuList inherits Rectangle {
             height: m.separator ? 9px : Theme.size-md + 2px;
             border-radius: Theme.radius-inner + 2px;
             background: m.separator ? transparent : (i == root.current || mta.has-hover) ? Theme.overlay-hover : transparent;
+            animate background { duration: Theme.duration-fast; }
             accessible-role: list-item;
             accessible-label: m.label;
+            accessible-item-selected: i == root.current;
             accessible-action-default => { root.picked(m.id); }
             if m.separator: Rectangle { height: 1px; background: Theme.border; }
             mta := TouchArea {

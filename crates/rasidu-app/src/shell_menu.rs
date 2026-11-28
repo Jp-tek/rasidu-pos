@@ -436,10 +436,21 @@ fn command_run(ui: &AppWindow, index: i32) {
         "act" => match arg {
             "new-bill" => shell::navigate(ui, "sell"),
             "open-shift" => shift_clicked(ui),
-            "new-product" => legacy_action(ui, "products", "product-new"),
-            "new-customer" => legacy_action(ui, "customers", "customer-new"),
-            "new-purchase" => legacy_action(ui, "purchases", "purchase-new"),
-            "backup" => crate::pages::action_clicked(ui, "backup-now"),
+            "new-product" => {
+                shell::navigate(ui, "products");
+                if with(|s| s.page == "products") {
+                    ui.global::<crate::ProductsState>().invoke_new_product();
+                }
+            }
+            "new-customer" => {
+                shell::navigate(ui, "customers");
+                if with(|s| s.page == "customers") {
+                    ui.global::<crate::CustomersState>()
+                        .invoke_action("add".into(), "".into());
+                }
+            }
+            "new-purchase" => shell::navigate_with(ui, "purchases", "new"),
+            "backup" => crate::forms::backup_now(),
             "theme" => {
                 let dark = ui.global::<Theme>().get_dark();
                 shell::update_prefs(ui, |p| {
@@ -456,14 +467,6 @@ fn command_run(ui: &AppWindow, index: i32) {
     ui.invoke_refocus();
 }
 
-/// Opens a legacy page and runs one of its actions. It does nothing when the screen is not a legacy page.
-fn legacy_action(ui: &AppWindow, page: &str, action: &str) {
-    shell::navigate(ui, page);
-    if shell::kind(page) == "legacy" && with(|s| s.page == page) {
-        crate::pages::action_clicked(ui, action);
-    }
-}
-
 // ---------- Chips ----------
 
 fn shift_clicked(ui: &AppWindow) {
@@ -472,7 +475,7 @@ fn shift_clicked(ui: &AppWindow) {
     } else if ui.global::<Shell>().get_shift_open() {
         shell::navigate(ui, "shift");
     } else {
-        crate::pages::open_shift_form(ui);
+        crate::forms::open_shift_form(ui);
     }
 }
 

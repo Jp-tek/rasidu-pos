@@ -207,6 +207,7 @@ export component CabinetView inherits Rectangle {
             border-width: cell.strong ? 2px : 1px;
             border-color: cell.strong ? Theme.accent : b.tone == 3 ? Theme.warning : cell.picked ? Theme.success : b.disabled ? Theme.border : Theme.border-emphasized;
             background: b.disabled ? Theme.muted : cell.picked ? Theme.success-muted : cell.strong ? Theme.accent-muted : b.tone == 4 ? Theme.info-muted : b.tone == 3 ? Theme.warning-muted : ta.has-hover && root.active ? Theme.overlay-hover : transparent;
+            animate background { duration: Theme.duration-fast; }
         }
         // Pull handle.
         if !b.disabled: Rectangle {

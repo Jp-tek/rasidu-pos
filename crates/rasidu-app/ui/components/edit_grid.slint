@@ -87,6 +87,7 @@ component Cell inherits Rectangle {
     border-width: ti.has-focus || root.error != "" ? Theme.focus-width : Theme.border-width;
     border-color: root.error != "" ? Theme.error : ti.has-focus ? Theme.accent : Theme.border-emphasized;
     background: ti.has-focus ? Theme.surface : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
     accessible-role: text-input;
     accessible-label: root.label + (root.error != "" ? ". " + root.error : "");
     accessible-value: ti.text;
@@ -398,6 +399,7 @@ export component EditGrid inherits Rectangle {
                 height: k < 6 ? 40px : 0px;
                 border-radius: Theme.radius-inner + 2px;
                 background: k == root.current ? Theme.accent-muted : sta.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: list-item;
                 accessible-label: it.title + " " + it.sub;
                 sta := TouchArea {

@@ -1,6 +1,6 @@
 //! Debug builds only: scripted steps for screenshots and smoke checks.
 //! `RASIDU_DEV_STEPS` is a comma-separated list. One step runs each 900 ms.
-//! Steps: `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `page:NAME`, `tab:N`, `row:N`, `act:ID`, `cmd:NAME`, `dark`, `compact`, `rail`, `help`, `cmdk:TEXT`, `size:WxH`, `param:SCREEN=VALUE`, `logout`, `snap:FILE.bmp`.
+//! Steps: `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `page:NAME`, `cmd:NAME`, `key:KEY`, `type:TEXT`, `click:X/Y`, `adduser`, `login:USER=PASSWORD`, `dark`, `compact`, `rail`, `help`, `cmdk:TEXT`, `size:WxH`, `param:SCREEN=VALUE`, `logout`, `snap:FILE.bmp`.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -8,14 +8,19 @@ use std::time::Duration;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::app::{bg, ctx};
-use crate::{AppWindow, Checkout, Page, Pay, Shell, Theme};
+use crate::{AppWindow, Checkout, Pay, Shell, Theme};
 
 thread_local! {
     static TIMER: Timer = Timer::default();
     static STEPS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn start(ui: &AppWindow) {
+    // The steps run one time. A second sign-in (a `login` step) must not start them again.
+    if STARTED.with(|s| s.replace(true)) {
+        return;
+    }
     let steps: Vec<String> = std::env::var("RASIDU_DEV_STEPS")
         .unwrap_or_default()
         .split(',')
@@ -74,12 +79,6 @@ fn run(ui: &AppWindow, step: &str) {
         "cmd" => ui.global::<Checkout>().invoke_command(arg.into()),
         "mode" => ui.global::<Pay>().invoke_set_mode(arg.into()),
         "page" => ui.global::<Shell>().invoke_navigate(arg.into()),
-        "tab" => ui.global::<Page>().invoke_tab_changed(n),
-        "row" => {
-            ui.global::<Page>().set_selected(n);
-            ui.global::<Page>().invoke_row_selected(n);
-        }
-        "act" => ui.global::<Page>().invoke_action(arg.into()),
         "dark" => ui.global::<Theme>().set_dark(true),
         "compact" => ui.global::<Theme>().set_compact(true),
         "rail" => ui.global::<Shell>().set_rail(true),
@@ -137,6 +136,55 @@ fn run(ui: &AppWindow, step: &str) {
         "reports_product" => crate::screens::reports::dev_pick_product(ui),
         "settings" => crate::screens::settings::dev(ui, arg),
         "logout" => ui.global::<Shell>().invoke_logout(),
+        // `adduser` makes a Cashier user: username `cashier`, password `secret2`, PIN 5678.
+        "adduser" => {
+            let cx = ctx();
+            let input = rasidu_api::UserInput {
+                id: None,
+                name: "Ravi".into(),
+                username: "cashier".into(),
+                role: rasidu_api::RoleKind::Cashier,
+                store_ids: vec![cx.store_id.clone()],
+                password: Some("secret2".into()),
+                pin: Some("5678".into()),
+                is_active: true,
+            };
+            bg(move |b| b.save_user(&cx, input).map(|_| ()), |_, _| {});
+        }
+        // `login:USER=PASSWORD` signs in on the login screen.
+        "login" => {
+            if let Some((user, pass)) = arg.split_once('=') {
+                ui.global::<crate::Auth>()
+                    .invoke_login(user.into(), pass.into());
+            }
+        }
+        // `key:Down`, `key:Ctrl+k`, `key:Enter*3`: sends key events to the window.
+        "key" => press_key(ui, arg),
+        // `click:X/Y` sends a left click at the window position (logical pixels).
+        "click" => {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            if let Some((x, y)) = arg.split_once('/') {
+                if let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) {
+                    let position = slint::LogicalPosition::new(x, y);
+                    let w = ui.window();
+                    w.dispatch_event(WindowEvent::PointerMoved { position });
+                    w.dispatch_event(WindowEvent::PointerPressed {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+                    w.dispatch_event(WindowEvent::PointerReleased {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+                }
+            }
+        }
+        // `type:TEXT` sends each character as a key press.
+        "type" => {
+            for c in arg.chars() {
+                press_text(ui, &c.to_string());
+            }
+        }
         // `u2:NAME` runs a debug step of the stock and buying screens (src/screens/u2_kit.rs).
         "u2" => crate::screens::purchases::kit::dev(ui, arg),
         "snap" => snapshot(ui, arg),
@@ -147,6 +195,86 @@ fn run(ui: &AppWindow, step: &str) {
         n if n.starts_with("customers_") => crate::screens::customers::dev_step(ui, n, arg),
         n if n.starts_with("offers_") => crate::screens::offers::dev_step(ui, n, arg),
         _ => {}
+    }
+}
+
+/// The text of a named key. A name with one character stands for that character.
+fn key_text(name: &str) -> Option<slint::SharedString> {
+    use slint::platform::Key;
+    let key = match name.to_lowercase().as_str() {
+        "down" => Key::DownArrow,
+        "up" => Key::UpArrow,
+        "left" => Key::LeftArrow,
+        "right" => Key::RightArrow,
+        "enter" | "return" => Key::Return,
+        "esc" | "escape" => Key::Escape,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f12" => Key::F12,
+        "space" => return Some(" ".into()),
+        _ => {
+            let mut chars = name.chars();
+            return match (chars.next(), chars.next()) {
+                (Some(c), None) => Some(c.to_string().into()),
+                _ => None,
+            };
+        }
+    };
+    Some(char::from(key).to_string().into())
+}
+
+/// Sends one key press and release to the window.
+fn press_text(ui: &AppWindow, text: &str) {
+    use slint::platform::WindowEvent;
+    let text: slint::SharedString = text.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// `KEY`, `Ctrl+KEY`, `Alt+KEY`, `Shift+KEY`, and a repeat count `KEY*N`.
+fn press_key(ui: &AppWindow, spec: &str) {
+    use slint::platform::{Key, WindowEvent};
+    let (spec, count) = spec
+        .split_once('*')
+        .map_or((spec, 1), |(k, n)| (k, n.parse().unwrap_or(1)));
+    let mut parts: Vec<&str> = spec.split('+').collect();
+    let Some(name) = parts.pop() else { return };
+    let Some(text) = key_text(name) else { return };
+    let mods: Vec<slint::SharedString> = parts
+        .iter()
+        .filter_map(|m| match m.to_lowercase().as_str() {
+            "ctrl" | "control" => Some(char::from(Key::Control).to_string().into()),
+            "alt" => Some(char::from(Key::Alt).to_string().into()),
+            "shift" => Some(char::from(Key::Shift).to_string().into()),
+            "meta" => Some(char::from(Key::Meta).to_string().into()),
+            _ => None,
+        })
+        .collect();
+    for _ in 0..count {
+        for m in &mods {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: m.clone() });
+        }
+        press_text(ui, text.as_str());
+        for m in mods.iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: m.clone() });
+        }
     }
 }
 

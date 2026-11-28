@@ -410,8 +410,8 @@ fn load_sync(ui: &AppWindow) {
                         &c.id,
                         &[
                             c.name.clone(),
-                            crate::pages::kind_name(c.kind).to_string(),
-                            crate::pages::schedule_text(&c.schedule),
+                            crate::forms::kind_name(c.kind).to_string(),
+                            crate::forms::schedule_text(&c.schedule),
                             yes_no(c.has_consent).to_string(),
                             c.last_sync_at.as_deref().map(dates::fmt_short).unwrap_or_else(|| "Never".into()),
                             c.last_status.clone(),
@@ -654,9 +654,9 @@ pub fn check_sync(t: &SyncText, base: SyncConnection) -> Result<SyncConnection, 
     match url.split_once("://") {
         _ if url.is_empty() => e.push((E_URL, "Enter the connection URL.".into())),
         Some((scheme, rest)) if schemes(kind).contains(&scheme.to_ascii_lowercase().as_str()) && !rest.is_empty() => {}
-        _ => e.push((E_URL, format!("A {} URL starts with {}://", crate::pages::kind_name(kind), schemes(kind)[0]))),
+        _ => e.push((E_URL, format!("A {} URL starts with {}://", crate::forms::kind_name(kind), schemes(kind)[0]))),
     }
-    let schedule = match crate::pages::parse_schedule(&t.mode, &t.every, t.time.trim(), &t.day.to_string()) {
+    let schedule = match crate::forms::parse_schedule(&t.mode, &t.every, t.time.trim(), &t.day.to_string()) {
         Ok(s) => s,
         Err(text) => {
             e.push((E_SCHEDULE, text));
@@ -867,7 +867,7 @@ fn open_editor(ui: &AppWindow, action: &str, arg: &str) {
                 st.set_x_title("Edit the sync connection".into());
                 st.set_x_sub(c.last_sync_at.as_deref().map(|t| format!("Last sync: {}", dates::fmt_short(t))).unwrap_or_else(|| "No sync yet".into()).into());
                 st.set_x_name(c.name.into());
-                st.set_x_db(crate::pages::kind_name(c.kind).into());
+                st.set_x_db(crate::forms::kind_name(c.kind).into());
                 st.set_x_url(c.url.into());
                 st.set_x_consent(c.has_consent);
                 st.set_x_active(c.is_enabled);
@@ -1021,7 +1021,7 @@ fn save_editor(ui: &AppWindow) {
                         move || sync.save_connection(c),
                         |ui, r| {
                             editor_done(ui, r, "The connection is saved.");
-                            crate::pages::refresh_sync_badge(ui);
+                            crate::forms::refresh_sync_badge(ui);
                         },
                     );
                 }
@@ -1148,7 +1148,7 @@ fn action(ui: &AppWindow, id: &str, arg: &str) {
             },
         ),
         // The import dialog is shared with the old pages.
-        "import-start" => crate::pages::action_clicked(ui, id),
+        "import-start" => crate::forms::start_import(ui),
         "store-new" | "store-edit" | "register-new" | "register-edit" | "user-new" | "user-edit" | "sync-new" | "sync-edit" => open_editor(ui, id, arg),
         "x-cancel" => close_editor(ui),
         "x-save" => save_editor(ui),
@@ -1212,7 +1212,7 @@ fn action(ui: &AppWindow, id: &str, arg: &str) {
                         st.set_sync_note(text.into());
                         st.set_sync_note_tone(if ok { 3 } else { 2 });
                     }
-                    crate::pages::refresh_sync_badge(ui);
+                    crate::forms::refresh_sync_badge(ui);
                 },
             );
         }
@@ -1232,7 +1232,7 @@ fn action(ui: &AppWindow, id: &str, arg: &str) {
                         if on_section("sync") {
                             load_sync(ui);
                         }
-                        crate::pages::refresh_sync_badge(ui);
+                        crate::forms::refresh_sync_badge(ui);
                     },
                 );
             });
@@ -1316,7 +1316,7 @@ fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
     t.is_active = v.flag("active");
     let cx = ctx();
     form_busy(ui);
-    bg(move |b| b.save_tax_rate(&cx, t), crate::pages::saved_reload);
+    bg(move |b| b.save_tax_rate(&cx, t), crate::forms::saved_reload);
     true
 }
 

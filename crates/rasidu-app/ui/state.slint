@@ -1,11 +1,9 @@
 // Shared data types and globals. Rust fills the properties and handles the callbacks.
 import { MenuItem } from "components/nav.slint";
 
-export struct TableColumn { title: string, weight: float, right: bool }
+export struct KV { label: string, value: string }
 // tone: 0 normal, 1 muted, 2 danger, 3 success.
 export struct TableRow { id: string, cells: [string], tone: int }
-export struct ActionDef { id: string, label: string, kind: string, key: string }
-export struct KV { label: string, value: string }
 // kind: "text" | "password" | "bool" | "choice" | "info".
 export struct FormField { key: string, label: string, value: string, kind: string, options: [string], hint: string }
 export struct CartRow { key: string, name: string, sub: string, qty: string, unit: string, price: string, discount: string, total: string, warn: bool }
@@ -21,7 +19,7 @@ export global Shell {
     in-out property <string> view: "loading";
     // Id of the current screen. Example: "home", "sell", "products".
     in-out property <string> page: "home";
-    // "sell" | "built" | "legacy" | "placeholder". Rust sets it from the registry.
+    // "sell" | "built" | "placeholder". Rust sets it from the registry.
     in property <string> screen-kind: "built";
     in property <string> screen-title;
     in property <string> screen-icon;
@@ -77,42 +75,6 @@ export global Auth {
     callback onboard(string, string, string, string, string, string, string, string, string, bool);
     callback login(string, string);
     callback login-pin(string, string);
-}
-
-export global Page {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <string> message;
-    in property <[string]> tabs;
-    in-out property <int> tab;
-    in property <bool> show-search;
-    in property <string> search-placeholder: "Search";
-    in property <bool> show-dates;
-    in-out property <string> query;
-    in-out property <string> date-from;
-    in-out property <string> date-to;
-    in property <[ActionDef]> actions;
-    in property <[KV]> stats;
-    in property <[TableColumn]> columns;
-    in property <float> total-weight: 1;
-    in property <[TableRow]> rows;
-    in property <[string]> totals;
-    in-out property <int> selected: -1;
-    in property <bool> has-more;
-    in property <bool> show-detail;
-    in property <string> detail-title;
-    in property <[KV]> detail-kv;
-    in property <[ActionDef]> detail-actions;
-    in property <[TableColumn]> detail-columns;
-    in property <float> detail-total-weight: 1;
-    in property <[TableRow]> detail-rows;
-    callback tab-changed(int);
-    callback search(string);
-    callback action(string);
-    callback row-selected(int);
-    callback row-activated(int);
-    callback detail-action(string);
-    callback load-more();
 }
 
 export global Form {

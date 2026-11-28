@@ -204,6 +204,7 @@ component UnitList inherits Surface {
                 private property <bool> current: i == LocationsState.unit-index;
                 height: Theme.row-height + 8px;
                 background: self.current ? Theme.accent-muted : uta.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: "Stop " + (i + 1) + ", " + u.name + ", " + u.info + (u.locked ? ", locked" : "");
                 accessible-item-selected: self.current;
@@ -409,6 +410,8 @@ component UnitDialog inherits Modal {
     note: LocationsState.form-id == "" ? "A unit is a cabinet, a shelf, a fridge or a counter. Each cell is one bin." : "";
     card-width: 780px;
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
         key-pressed(e) => {
@@ -519,6 +522,8 @@ component RackDialog inherits Modal {
     note: "The old rack text of each product becomes a unit and a bin. Example: \"A3\" becomes Rack A, bin A3. Nothing changes until you press Create.";
     card-width: 640px;
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
         init => { self.focus(); }
@@ -562,6 +567,8 @@ component BinPickerDialog inherits Modal {
     note: LocationsState.picker-product;
     card-width: 720px;
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
         key-pressed(e) => {

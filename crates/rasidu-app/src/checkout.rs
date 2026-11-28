@@ -936,7 +936,7 @@ fn command(ui: &AppWindow, cmd: &str) {
                 },
             );
         }
-        "open-shift" => crate::pages::open_shift_form(ui),
+        "open-shift" => crate::forms::open_shift_form(ui),
         "pay" | "complete" => start_payment(ui),
         _ => {}
     }
@@ -1438,7 +1438,7 @@ fn start_payment(ui: &AppWindow) {
     }
     if !ui.global::<Shell>().get_shift_open() {
         toast(ui, "Open a shift first.", 2);
-        crate::pages::open_shift_form(ui);
+        crate::forms::open_shift_form(ui);
         return;
     }
     let Some(p) = with(|s| s.preview.clone()) else {

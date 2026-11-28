@@ -1,7 +1,7 @@
 // App frame: sidebar, top bar, screen area, modal host, command menu, toast.
 // Screens are registered in `main.slint`. Do not add screens here.
 import { Theme } from "theme.slint";
-import { Shell, Auth, Page, Form, Picker, Checkout, Pay, TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender, NavEntry, CmdItem } from "state.slint";
+import { Shell, Auth, Form, Picker, Checkout, Pay, TableRow, KV, FormField, CartRow, Tender, NavEntry, CmdItem } from "state.slint";
 import { Heading, Muted, Surface } from "components/base.slint";
 import { Toast } from "components/overlays.slint";
 import { Fmt, ComboItem } from "components/form.slint";
@@ -17,22 +17,54 @@ import { Sidebar } from "shell/sidebar.slint";
 import { TopBar } from "shell/topbar.slint";
 import { CommandMenu, ShortcutHelp } from "shell/overlays.slint";
 import { PlaceholderScreen } from "screens/placeholder.slint";
-import { LegacyPage } from "screens/legacy.slint";
 
-export { Theme, Shell, Auth, Page, Form, Picker, Checkout, Pay, Fmt }
-export { TableColumn, TableRow, ActionDef, KV, FormField, CartRow, Tender, NavEntry, CmdItem }
+export { Theme, Shell, Auth, Form, Picker, Checkout, Pay, Fmt }
+export { TableRow, KV, FormField, CartRow, Tender, NavEntry, CmdItem }
 export { ComboItem, MenuItem, TabItem, TableCol, TableSpec, RowAction, BarPoint, Segment, KeyValueItem }
 
 // The children of this component are the screens. `main.slint` adds them.
 export component AppFrame inherits Rectangle {
     background: Theme.body;
 
+    function refocus-any() {
+        if (Shell.view == "main" && Shell.modal == "" && !Shell.command-open && !Shell.help-open) {
+            if (Shell.page == "sell") { checkout.focus-scan(); } else { keys.focus(); }
+        }
+    }
+
     // Puts the focus on the main input of the current screen.
     public function refocus() {
         if (Shell.view == "main" && Shell.modal == "" && !Shell.command-open) {
-            if (Shell.page == "sell") { checkout.focus-scan(); } else if (Shell.screen-kind == "legacy") { legacy.focus-first(); }
+            if (Shell.page == "sell") {
+                checkout.focus-scan();
+            } else if (Shell.page == "home" || Shell.page == "expiry_returns" || Shell.page == "labels" || Shell.page == "purchase_orders"
+                || Shell.page == "reorder" || Shell.page == "reports" || Shell.page == "settings" || Shell.page == "shift" || Shell.screen-kind == "placeholder") {
+                // These screens focus no control when they open. The key scope takes the focus,
+                // so that Ctrl+K, F1 and F12 work. Other screens focus their own search field.
+                keys.focus();
+            }
         }
     }
+
+    // When a dialog, the command menu or the shortcut help closes, the focus goes back to the screen.
+    private property <bool> command-open: Shell.command-open;
+    private property <bool> help-open: Shell.help-open;
+    private property <string> modal-kind: Shell.modal;
+    private property <string> page-at-open;
+    changed command-open => {
+        if (root.command-open) {
+            root.page-at-open = Shell.page;
+        } else if (Shell.page == root.page-at-open) {
+            // The menu closed with Esc. The screen is the same, so the key scope takes the focus.
+            root.refocus-any();
+        } else {
+            // The menu opened another screen. That screen puts the focus on its own search field.
+            root.refocus();
+        }
+    }
+    // A closed dialog or help leaves no focused control. The key scope takes the focus again.
+    changed help-open => { if (!root.help-open) { root.refocus-any(); } }
+    changed modal-kind => { if (root.modal-kind == "") { root.refocus-any(); } }
 
     Timer {
         interval: Shell.toast-action != "" ? 12s : 3.5s;
@@ -40,7 +72,10 @@ export component AppFrame inherits Rectangle {
         triggered => { Shell.toast-text = ""; Shell.toast-action = ""; }
     }
 
-    FocusScope {
+    // This scope has the focus when no other control has it. Then Ctrl+K, F1 and F12 still work.
+    keys := FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         capture-key-pressed(e) => {
             if (Shell.view != "main") { return reject; }
@@ -95,7 +130,6 @@ export component AppFrame inherits Rectangle {
                     clip: true;
                     Rectangle {
                         visible: Shell.page != "sell";
-                        legacy := LegacyPage { visible: Shell.screen-kind == "legacy"; }
                         if Shell.screen-kind == "placeholder": PlaceholderScreen { }
                         @children
                     }

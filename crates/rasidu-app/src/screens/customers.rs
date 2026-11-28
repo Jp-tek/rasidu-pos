@@ -180,7 +180,7 @@ pub fn ageing_total_cells(list: &[KhataAgeing]) -> Vec<String> {
 pub fn kind_label(kind: &str) -> String {
     match kind {
         "OPENING" => "Opening balance".into(),
-        "SALE" => "Bill".into(),
+        "SALE" => "Sale".into(),
         "COLLECTION" => "Payment".into(),
         "RETURN" | "SALE_RETURN" => "Return".into(),
         "VOID" | "SALE_VOID" => "Cancelled bill".into(),
@@ -715,7 +715,7 @@ fn print_statement(ui: &AppWindow) {
             b.customer_ledger(&c.id, &from, &to).map(|l| {
                 let from_text = if from.is_empty() { "the first entry".to_string() } else { dates::fmt_date(&from) };
                 let to_text = if to.is_empty() { dates::fmt_date(&crate::app::today()) } else { dates::fmt_date(&to) };
-                crate::pages::statement_html(&shop, &c, &from_text, &to_text, &l)
+                crate::forms::statement_html(&shop, &c, &from_text, &to_text, &l)
             })
         },
         |ui, r| match r {
@@ -1016,7 +1016,7 @@ pub fn dev_step(ui: &AppWindow, name: &str, arg: &str) {
             bg(
                 move |b| {
                     let l = b.customer_ledger(&c.id, &from, &to)?;
-                    let html = crate::pages::statement_html("Shop", &c, &dates::fmt_date(&from), &dates::fmt_date(&to), &l);
+                    let html = crate::forms::statement_html("Shop", &c, &dates::fmt_date(&from), &dates::fmt_date(&to), &l);
                     std::fs::write(&path, html).map_err(|e| ApiError::Validation(e.to_string()))?;
                     Ok(path)
                 },

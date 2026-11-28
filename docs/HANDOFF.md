@@ -49,18 +49,32 @@ The build has 2 warnings (an unused import and an unused variable).
 - `docs/S2_REQUESTS.md`: back-end requests and their state.
 - `docs/BUILD.md`, `docs/WINDOWS_TESTING.md`, `docs/SYNC.md`.
 
-## Not verified at any time
+## Verified in the W2 stage (2026-11-28)
+
+The flow tests are in `crates/rasidu-app/src/flows_test.rs`. They use a real SQLite file.
+
+- Exports: GSTR-1 JSON, GSTR-3B CSV, Tally XML and report CSV. The XML passes `xmllint`. Each voucher balances.
+- Offers: each kind (percent, amount, buy X get Y, bill percent, bill amount), edit and pause. Price list with the MRP cap, coupon, gift voucher payment, loyalty earn, redeem and return.
+- Sync to PostgreSQL 16 in Docker: test, sync now, new sale, second sync, history. The container is removed.
+- Printing without a printer: receipt, Z-report, TSPL and ZPL to a file, A4 invoice HTML (no browser).
+- Crash restore: a killed process, then a restart. The open bill returned (screenshot of the app window).
+- Backup: the backup file opens as a database. The integrity check is clean.
+- Windows: `cargo xwin check` has no error. All tests pass under Wine.
+
+## Not verified
 
 - No person operated the screens with a mouse.
 - No run on real Windows. Wine only.
 - No real printer, drawer, scanner, or scale.
-- The SQL Server sync adapter did not connect to a real server.
+- The SQL Server, MySQL and MongoDB sync adapters did not run in this stage.
 - The GitHub workflows did not run.
+- The app window under Wine: see the W2 report for the last result.
 
 ## Known open items
 
 - Sync is push only, from one device.
-- The receipt of an edited bill does not print "Revised (vN)".
 - Thermal print of non-Latin item names gives `?`.
 - PRODUCT.md and DESIGN.md are not written.
-- Old checkout hints can still say F1. The checkout key is F12 now.
+- Money cells in report CSV files have the rupee sign. Excel can read them as text.
+- The GSTR-1 period `fp` uses the month of the "from" date. A range over many months gives one period.
+- The Tally Sales voucher debits the customer (or Cash) for all payment modes.

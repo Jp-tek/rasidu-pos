@@ -154,6 +154,8 @@ export component LabelsScreen inherits Rectangle {
         HorizontalLayout {
             spacing: Theme.gap;
             FocusScope {
+                // This scope only handles keys. Screen readers skip it.
+                accessible-role: none;
                 focus-on-click: false;
                 horizontal-stretch: 1;
                 capture-key-pressed(e) => {

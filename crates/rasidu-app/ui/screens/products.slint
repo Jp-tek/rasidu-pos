@@ -236,6 +236,7 @@ component ProductList inherits Rectangle {
             for r[i] in ProductsState.rows: Rectangle {
                 height: root.row-h;
                 background: i == ProductsState.selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: r.name + ", stock " + r.stock + ", price " + r.price;
                 accessible-item-selected: i == ProductsState.selected;
@@ -422,6 +423,7 @@ component NameList inherits Surface {
             for r in root.rows: Rectangle {
                 height: Theme.row-height;
                 background: nta.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: r.name + ", " + r.count;
                 nta := TouchArea { }
@@ -560,6 +562,8 @@ component EditorView inherits VerticalLayout {
     }
     if ProductsState.e-error != "": Banner { tone: 2; text: ProductsState.e-error; }
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         vertical-stretch: 1;
         capture-key-pressed(e) => {

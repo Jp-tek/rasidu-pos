@@ -14,17 +14,19 @@ mod checkout;
 mod dates;
 #[cfg(debug_assertions)]
 mod dev;
+#[cfg(test)]
+mod flows_test;
+mod forms;
 mod money;
-mod pages;
+#[cfg(test)]
+mod perm_test;
 mod prefs;
 mod print_wiring;
-mod purchases;
 mod screens;
 mod shell;
 mod shell_menu;
 #[cfg(test)]
 mod smoke_test;
-mod stock;
 mod sync_wiring;
 
 use std::path::PathBuf;
@@ -100,7 +102,7 @@ fn main() {
 
     auth::wire(&ui);
     checkout::wire(&ui);
-    pages::wire(&ui);
+    forms::wire(&ui);
     screens::init_all(&ui);
 
     let shell = ui.global::<Shell>();

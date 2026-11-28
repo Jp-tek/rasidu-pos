@@ -2,9 +2,8 @@
 
 use rasidu_api::*;
 
-use crate::app::{err_text, Values};
+use crate::app::err_text;
 use crate::cart::Cart;
-use crate::purchases::{find_one, parse_line, Draft, DraftLine};
 
 struct Shop {
     b: rasidu_store::SqliteBackend,
@@ -105,56 +104,37 @@ fn purchase_entry_makes_stock_visible() {
         )
         .expect("supplier");
     let before = plain_product(&s);
-    let product = find_one(&s.b, &s.ctx, &before.sku).expect("find by SKU");
+    let product = s.b.product(&s.ctx, &before.id).expect("product");
     assert_eq!(product.id, before.id);
 
-    // The same path as the line form of the purchase screen.
-    let form = Values::from_pairs(&[
-        ("batch", "T900"),
-        ("expiry", "2030-01-31"),
-        ("qty", "12"),
-        ("free", "1"),
-        ("rate", "10.00"),
-        ("disc", "5%"),
-        ("mrp", "20"),
-        ("price", "18"),
-    ]);
-    let input = parse_line(&form, &product.id).expect("line");
-    let rates = s.b.tax_rates().expect("tax rates");
-    let tax_bps = rates
-        .iter()
-        .find(|t| Some(&t.id) == product.tax_rate_id.as_ref())
-        .map(|t| t.rate_bps + t.cess_bps)
-        .unwrap_or(0);
-    let draft = Draft {
-        is_opening: false,
-        lines: vec![DraftLine {
-            product_name: product.name.clone(),
-            tax_bps,
-            product_mrp: product.mrp,
-            product_price: product.price,
-            input,
-        }],
+    // One line, like the line grid of the Purchases screen. The back end computes the total.
+    let input = PurchaseLineInput {
+        product_id: product.id.clone(),
+        batch_no: "T900".into(),
+        expiry: "2030-01-31".into(),
+        qty: 12_000,
+        free_qty: 1_000,
+        rate: 10_000_000,
+        discount_bps: 500,
+        mrp: 20_000_000,
+        price: 18_000_000,
     };
-    let computed = draft.computed_total();
-    assert_eq!(draft.mismatch(computed), None);
-    assert!(draft.mismatch(computed + 5_000_000).is_some());
-
     let saved =
         s.b.save_purchase(
             &s.ctx,
-            draft.to_input(
-                Some(supplier.id.clone()),
-                "INV-1",
-                "2026-11-27",
-                computed,
-                0,
-                true,
-            ),
+            PurchaseInput {
+                id: None,
+                supplier_id: Some(supplier.id.clone()),
+                invoice_no: "INV-1".into(),
+                invoice_date: "2026-11-27".into(),
+                lines: vec![input],
+                entered_total: 0,
+                paid: 0,
+                update_product_prices: true,
+            },
         )
         .expect("save purchase");
-    // The UI computes the same total as the back end.
-    assert_eq!(saved.total, computed);
+    assert!(saved.total > 0);
 
     let after = s.b.product(&s.ctx, &product.id).expect("product");
     assert_eq!(after.stock, before.stock + 13_000);
@@ -163,23 +143,6 @@ fn purchase_entry_makes_stock_visible() {
     assert!(lots.iter().any(|l| l.batch_no == "T900" && l.qty == 13_000));
     let detail = s.b.purchase(&s.ctx, &saved.id).expect("purchase detail");
     assert_eq!(detail.lines.len(), 1);
-
-    // A bad line gives an error text, not a silent zero.
-    let bad = Values::from_pairs(&[
-        ("qty", "abc"),
-        ("rate", "10"),
-        ("mrp", "20"),
-        ("price", "18"),
-    ]);
-    assert!(parse_line(&bad, &product.id).is_err());
-    let bad_date = Values::from_pairs(&[
-        ("qty", "1"),
-        ("rate", "10"),
-        ("mrp", "20"),
-        ("price", "18"),
-        ("expiry", "31/01/2030"),
-    ]);
-    assert!(parse_line(&bad_date, &product.id).is_err());
 }
 
 #[test]
@@ -341,7 +304,7 @@ fn sync_rejects_invalid_schedule() {
     assert!(is_real);
 
     // The form rejects the schedule first.
-    assert!(crate::pages::parse_schedule("Minutes", "2", "", "").is_err());
+    assert!(crate::forms::parse_schedule("Minutes", "2", "", "").is_err());
     // The engine rejects it too. The UI shows this text in the form.
     let bad = SyncConnection {
         name: "Office".into(),
