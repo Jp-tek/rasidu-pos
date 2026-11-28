@@ -24,6 +24,9 @@ pub struct CartLine {
     pub discount: Discount,
     /// Price for one base unit. Used only before the preview arrives.
     pub price: Micros,
+    /// Old free rack text of the product. The location badge shows it when the product has no bin.
+    #[serde(default)]
+    pub rack: String,
 }
 
 impl CartLine {
@@ -103,6 +106,7 @@ impl Cart {
             unit: String::new(),
             discount: Discount::None,
             price: p.price,
+            rack: p.rack.clone(),
         });
         self.lines.len() - 1
     }
@@ -223,6 +227,7 @@ impl Cart {
                 unit: l.unit,
                 discount: l.discount,
                 price: 0,
+                rack: String::new(),
             });
         }
         self.customer = customer;

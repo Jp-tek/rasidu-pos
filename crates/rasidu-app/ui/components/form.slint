@@ -179,8 +179,15 @@ export component DateField inherits Rectangle {
                     height: 34px;
                     border-radius: Theme.radius-inner + 2px;
                     background: pta.has-hover ? Theme.overlay-hover : transparent;
+                    animate background { duration: Theme.duration-fast; }
                     accessible-role: list-item;
                     accessible-label: p.label;
+                    accessible-item-selected: false;
+                    accessible-action-default => {
+                        root.has-error = false;
+                        root.value = Fmt.preset-date(p.id);
+                        root.changed(root.value);
+                    }
                     pta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -303,6 +310,7 @@ export component ComboBox inherits Rectangle {
                 height: i < 7 ? 44px : 0px;
                 border-radius: Theme.radius-inner + 2px;
                 background: i == root.current ? Theme.accent-muted : ita.has-hover ? Theme.overlay-hover : transparent;
+                animate background { duration: Theme.duration-fast; }
                 accessible-role: list-item;
                 accessible-label: it.title + " " + it.sub;
                 ita := TouchArea {

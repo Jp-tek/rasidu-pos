@@ -289,6 +289,7 @@ export component SidebarItem inherits Rectangle {
     height: Theme.size-lg;
     border-radius: Theme.radius-element;
     background: active ? Theme.accent-muted : ta.has-hover ? Theme.overlay-hover : transparent;
+    animate background { duration: Theme.duration-fast; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }

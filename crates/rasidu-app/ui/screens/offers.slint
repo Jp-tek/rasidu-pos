@@ -1,0 +1,795 @@
+// Offers: offers, price lists, coupons, gift vouchers and loyalty rules.
+// Each record opens in a side panel. Controller: src/screens/offers.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { TableRow } from "../state.slint";
+import { Btn, IconBtn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Select, Check, Switch } from "../components/inputs.slint";
+import { KeyValueList, KeyValueItem } from "../components/card.slint";
+import { DateField, FormRow } from "../components/form.slint";
+import { Tabs, TabItem, FilterChip, Drawer } from "../components/nav.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+export global OffersState {
+    // "offers", "pricelists", "coupons", "vouchers" or "loyalty".
+    in-out property <string> tab: "offers";
+    in property <[TabItem]> tabs;
+    in property <bool> can-edit;
+    in property <bool> loading: true;
+    in property <string> error;
+    // Open side panel: "", "offer", "pricelist", "coupon", "voucher-new" or "voucher".
+    in-out property <string> drawer;
+    in property <string> form-error;
+    in property <bool> busy;
+
+    // Offers.
+    in property <TableSpec> offers-spec;
+    in property <[TableRow]> offers;
+    in property <bool> has-offers;
+    // "all", "active", "scheduled", "expired" or "paused".
+    in-out property <string> filter: "all";
+    in property <string> n-all;
+    in property <string> n-active;
+    in property <string> n-scheduled;
+    in property <string> n-expired;
+    in property <string> n-paused;
+
+    // Offer editor.
+    in property <string> o-title;
+    in-out property <string> o-name;
+    in-out property <string> o-scope: "Product";
+    in-out property <string> o-kind: "Percent";
+    in-out property <string> o-target-id;
+    in-out property <string> o-target-name;
+    in property <[TableRow]> o-targets;
+    in-out property <string> o-value;
+    in-out property <string> o-buy;
+    in-out property <string> o-get;
+    in-out property <string> o-min;
+    in-out property <string> o-from;
+    in-out property <string> o-to;
+    in-out property <string> o-priority;
+    in-out property <bool> o-stackable;
+    in-out property <bool> o-active;
+    in property <string> o-status;
+    in property <int> o-status-tone;
+    in-out property <string> oe-name;
+    in-out property <string> oe-target;
+    in-out property <string> oe-value;
+    in-out property <string> oe-buy;
+    in property <string> oe-min;
+    in property <string> oe-dates;
+    in property <string> oe-priority;
+
+    // Price lists.
+    in property <TableSpec> lists-spec;
+    in property <[TableRow]> lists;
+    in-out property <int> list-selected: -1;
+    in property <string> list-name;
+    in property <TableSpec> items-spec;
+    in property <[TableRow]> items;
+    in property <string> items-count;
+    in property <string> p-title;
+    in-out property <string> p-name;
+    in-out property <bool> p-active;
+    in-out property <string> pe-name;
+    // Price editor of one product.
+    in-out property <bool> item-open;
+    in property <string> item-name;
+    in property <string> item-facts;
+    in-out property <string> item-price;
+    in property <bool> item-is-new;
+    in property <string> item-error;
+    in property <bool> item-busy;
+
+    // Coupons.
+    in property <TableSpec> coupons-spec;
+    in property <[TableRow]> coupons;
+    in property <string> c-title;
+    in-out property <string> c-code;
+    in-out property <string> c-discount;
+    in-out property <string> c-min;
+    in-out property <string> c-from;
+    in-out property <string> c-to;
+    in-out property <string> c-max;
+    in-out property <bool> c-active;
+    in property <string> c-used;
+    in property <string> ce-code;
+    in property <string> ce-discount;
+    in property <string> ce-min;
+    in property <string> ce-dates;
+    in property <string> ce-max;
+
+    // Gift vouchers.
+    in property <TableSpec> vouchers-spec;
+    in property <[TableRow]> vouchers;
+    in property <[string]> vouchers-totals;
+    in-out property <string> v-code;
+    in-out property <string> v-amount;
+    in property <string> ve-code;
+    in property <string> ve-amount;
+    in property <string> v-title;
+    in property <string> v-state;
+    in property <string> v-balance;
+    // Balance as a share of the value at issue, from 0 to 1.
+    in property <float> v-share;
+    in property <[KeyValueItem]> v-facts;
+
+    // Loyalty.
+    in-out property <bool> l-enabled;
+    in-out property <string> l-per100;
+    in-out property <string> l-value;
+    in-out property <string> l-min;
+    in property <string> l-example;
+    in property <string> le-per100;
+    in property <string> le-value;
+    in property <string> le-min;
+    in-out property <bool> l-dirty;
+    in property <bool> l-saving;
+
+    // Runs an action. The second value is a row id, a tab id or a choice.
+    callback action(string, string);
+}
+
+// A form field: label above the control, error or help text below.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    in property <string> help;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+    }
+    @children
+    if root.error != "": HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+        Text {
+            text: root.error;
+            color: Theme.error;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+        }
+    }
+    if root.error == "" && root.help != "": Text {
+        text: root.help;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
+// A switch with its label on the left.
+component SwitchRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> help;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    spacing: Theme.s3;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text { text: root.label; color: Theme.text-primary; font-weight: Theme.weight-medium; }
+        if root.help != "": Text { text: root.help; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        Switch { label: root.label; checked: root.checked; enabled: root.enabled; toggled(v) => { root.toggled(v); } }
+    }
+}
+
+// The buttons at the bottom of a side panel.
+component PanelFooter inherits HorizontalLayout {
+    in property <string> save-text;
+    in property <bool> can-save: true;
+    callback save();
+    spacing: Theme.s2;
+    alignment: end;
+    Btn { text: root.can-save ? "Cancel" : "Close"; kind: "ghost"; clicked => { OffersState.action("close", ""); } }
+    if root.can-save: Btn { text: OffersState.busy ? "Saving…" : root.save-text; icon: "save"; kind: "primary"; enabled: !OffersState.busy; clicked => { root.save(); } }
+}
+
+export component OffersScreen inherits Rectangle {
+    private property <string> drawer: OffersState.drawer;
+    changed drawer => {
+        if (self.drawer == "offer") { o-name.focus-input(); }
+        if (self.drawer == "pricelist") { p-name.focus-input(); }
+        if (self.drawer == "coupon") { c-code.focus-input(); }
+        if (self.drawer == "voucher-new") { v-amount.focus-input(); }
+    }
+
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+
+        // Page header. The primary action follows the tab.
+        HorizontalLayout {
+            height: Theme.size-lg + 4px;
+            spacing: Theme.s2;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Offers and prices";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-xl;
+                    font-weight: Theme.weight-semibold;
+                }
+                Muted { text: "Discounts that apply at the checkout, special price lists, coupons, gift vouchers and loyalty points."; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { OffersState.action("refresh", ""); } }
+            }
+            if OffersState.can-edit && OffersState.tab == "offers": VerticalLayout {
+                alignment: center;
+                Btn { text: "New offer"; icon: "plus"; kind: "primary"; clicked => { OffersState.action("offer-new", ""); } }
+            }
+            if OffersState.can-edit && OffersState.tab == "pricelists": VerticalLayout {
+                alignment: center;
+                Btn { text: "New price list"; icon: "plus"; kind: "primary"; clicked => { OffersState.action("list-new", ""); } }
+            }
+            if OffersState.can-edit && OffersState.tab == "coupons": VerticalLayout {
+                alignment: center;
+                Btn { text: "New coupon"; icon: "plus"; kind: "primary"; clicked => { OffersState.action("coupon-new", ""); } }
+            }
+            if OffersState.can-edit && OffersState.tab == "vouchers": VerticalLayout {
+                alignment: center;
+                Btn { text: "Issue voucher"; icon: "gift"; kind: "primary"; clicked => { OffersState.action("voucher-new", ""); } }
+            }
+        }
+
+        Tabs {
+            tabs: OffersState.tabs;
+            current: OffersState.tab;
+            selected(id) => { OffersState.action("tab", id); }
+        }
+
+        if OffersState.error != "": Banner {
+            tone: 2;
+            text: "The offers did not load. " + OffersState.error;
+            action: "Try again";
+            action-clicked => { OffersState.action("refresh", ""); }
+        }
+        if !OffersState.can-edit: Banner {
+            tone: 1;
+            text: "You can see the offers and prices. Only a manager or an owner can change them.";
+        }
+
+        // ---------- Offers ----------
+        if OffersState.tab == "offers" && OffersState.has-offers: HorizontalLayout {
+            height: Theme.size-lg;
+            spacing: Theme.s2;
+            VerticalLayout { alignment: center; FilterChip { text: "All"; count: OffersState.n-all; checked: OffersState.filter == "all"; toggled => { OffersState.action("filter", "all"); } } }
+            VerticalLayout { alignment: center; FilterChip { text: "Active"; count: OffersState.n-active; checked: OffersState.filter == "active"; toggled => { OffersState.action("filter", "active"); } } }
+            VerticalLayout { alignment: center; FilterChip { text: "Scheduled"; count: OffersState.n-scheduled; checked: OffersState.filter == "scheduled"; toggled => { OffersState.action("filter", "scheduled"); } } }
+            VerticalLayout { alignment: center; FilterChip { text: "Expired"; count: OffersState.n-expired; checked: OffersState.filter == "expired"; toggled => { OffersState.action("filter", "expired"); } } }
+            VerticalLayout { alignment: center; FilterChip { text: "Paused"; count: OffersState.n-paused; checked: OffersState.filter == "paused"; toggled => { OffersState.action("filter", "paused"); } } }
+            Rectangle { horizontal-stretch: 1; }
+            Muted { text: "A higher priority applies first."; vertical-alignment: center; }
+        }
+        if OffersState.tab == "offers": Table {
+            vertical-stretch: 1;
+            label: "Offers";
+            spec: OffersState.offers-spec;
+            rows: OffersState.offers;
+            loading: OffersState.loading;
+            empty-icon: "badge-percent";
+            empty-title: OffersState.has-offers ? "No offer has this status" : "No offers yet";
+            empty-text: OffersState.has-offers ? "Select \"All\" to see all offers." : "An offer gives a discount at the checkout automatically. Example: 10% off on a category, buy 2 get 1, or ₹50 off on a bill above ₹1,000.";
+            empty-action: OffersState.has-offers ? "Show all offers" : OffersState.can-edit ? "New offer" : "";
+            empty-action-clicked => { OffersState.action(OffersState.has-offers ? "filter" : "offer-new", OffersState.has-offers ? "all" : ""); }
+            row-actions: [{ id: "offer-edit", label: OffersState.can-edit ? "Edit the offer" : "Open the offer", icon: OffersState.can-edit ? "pencil" : "eye" }];
+            row-activated(i) => { OffersState.action("offer-edit", OffersState.offers[i].id); }
+            row-action(a, id) => { OffersState.action(a, id); }
+        }
+
+        // ---------- Price lists ----------
+        if OffersState.tab == "pricelists": HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: Theme.gap;
+            Table {
+                width: Theme.compact ? 250px : 300px;
+                label: "Price lists";
+                spec: OffersState.lists-spec;
+                rows: OffersState.lists;
+                selected <=> OffersState.list-selected;
+                loading: OffersState.loading;
+                empty-icon: "tag";
+                empty-title: "No price lists";
+                empty-text: "A price list gives special prices to a group of customers. Example: Wholesale.";
+                empty-action: OffersState.can-edit ? "New price list" : "";
+                empty-action-clicked => { OffersState.action("list-new", ""); }
+                row-actions: OffersState.can-edit ? [{ id: "list-edit", label: "Rename or pause the list", icon: "pencil" }] : [];
+                row-selected(i) => { OffersState.action("list-select", OffersState.lists[i].id); }
+                row-activated(i) => { OffersState.action("list-edit", OffersState.lists[i].id); }
+                row-action(a, id) => { OffersState.action(a, id); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.gap;
+                if OffersState.list-name != "": HorizontalLayout {
+                    height: Theme.size-lg;
+                    spacing: Theme.s2;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: OffersState.list-name; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; overflow: elide; }
+                    }
+                    Muted { text: OffersState.items-count; vertical-alignment: center; }
+                    if OffersState.can-edit: Btn { text: "Add product"; icon: "plus"; clicked => { OffersState.action("item-add", ""); } }
+                }
+                // Price editor of one product. The error shows below the field.
+                if OffersState.item-open: Surface {
+                    background: Theme.popover;
+                    border-color: Theme.accent;
+                    min-height: item-lay.min-height;
+                    accessible-role: groupbox;
+                    accessible-label: "Price of " + OffersState.item-name;
+                    item-lay := VerticalLayout {
+                        padding: Theme.s3;
+                        spacing: Theme.s2;
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: OffersState.item-name; color: Theme.text-primary; font-weight: Theme.weight-semibold; overflow: elide; }
+                                Muted { text: OffersState.item-facts; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                TextField {
+                                    width: 130px;
+                                    text <=> OffersState.item-price;
+                                    label: "Price in rupees for this list";
+                                    icon: "indian-rupee";
+                                    align-end: true;
+                                    has-error: OffersState.item-error != "";
+                                    init => { self.focus-input(); self.select-all(); }
+                                    accepted => { OffersState.action("item-save", ""); }
+                                }
+                            }
+                            VerticalLayout { alignment: center; Btn { text: OffersState.item-busy ? "Saving…" : "Save price"; kind: "primary"; enabled: !OffersState.item-busy; clicked => { OffersState.action("item-save", ""); } } }
+                            if !OffersState.item-is-new: VerticalLayout { alignment: center; Btn { text: "Remove"; icon: "trash"; kind: "ghost"; enabled: !OffersState.item-busy; clicked => { OffersState.action("item-remove", ""); } } }
+                            VerticalLayout { alignment: center; IconBtn { icon: "x"; label: "Close the price editor"; tip-side: "left"; clicked => { OffersState.action("item-close", ""); } } }
+                        }
+                        if OffersState.item-error != "": HorizontalLayout {
+                            spacing: Theme.s1;
+                            alignment: start;
+                            Icon { name: "circle-alert"; size: 14px; colour: Theme.error; }
+                            Text { text: OffersState.item-error; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; accessible-role: AccessibleRole.text; }
+                        }
+                    }
+                }
+                Table {
+                    vertical-stretch: 1;
+                    label: "Prices of the list";
+                    spec: OffersState.items-spec;
+                    rows: OffersState.items;
+                    empty-icon: OffersState.list-name == "" ? "tag" : "package";
+                    empty-title: OffersState.list-name == "" ? "Select a price list" : "No special prices yet";
+                    empty-text: OffersState.list-name == "" ? "The products and prices of the selected list show here." : "Add the products that have a different price in this list. Other products keep the standard price. A price cannot be more than the MRP.";
+                    empty-action: OffersState.list-name != "" && OffersState.can-edit ? "Add product" : "";
+                    empty-action-clicked => { OffersState.action("item-add", ""); }
+                    row-actions: OffersState.can-edit ? [{ id: "item-edit", label: "Change or remove the price", icon: "pencil" }] : [];
+                    row-activated(i) => { OffersState.action("item-edit", OffersState.items[i].id); }
+                    row-action(a, id) => { OffersState.action(a, id); }
+                }
+            }
+        }
+
+        // ---------- Coupons ----------
+        if OffersState.tab == "coupons": Table {
+            vertical-stretch: 1;
+            label: "Coupons";
+            spec: OffersState.coupons-spec;
+            rows: OffersState.coupons;
+            loading: OffersState.loading;
+            empty-icon: "tag";
+            empty-title: "No coupons yet";
+            empty-text: "A coupon is a code that the cashier types at the checkout. Example: DIWALI10 gives 10% off.";
+            empty-action: OffersState.can-edit ? "New coupon" : "";
+            empty-action-clicked => { OffersState.action("coupon-new", ""); }
+            row-actions: [{ id: "coupon-edit", label: OffersState.can-edit ? "Edit the coupon" : "Open the coupon", icon: OffersState.can-edit ? "pencil" : "eye" }];
+            row-activated(i) => { OffersState.action("coupon-edit", OffersState.coupons[i].id); }
+            row-action(a, id) => { OffersState.action(a, id); }
+        }
+
+        // ---------- Gift vouchers ----------
+        if OffersState.tab == "vouchers": Table {
+            vertical-stretch: 1;
+            label: "Gift vouchers";
+            spec: OffersState.vouchers-spec;
+            rows: OffersState.vouchers;
+            totals: OffersState.vouchers-totals;
+            loading: OffersState.loading;
+            empty-icon: "gift";
+            empty-title: "No gift vouchers yet";
+            empty-text: "Issue a voucher when a customer pays for it. The customer pays a later bill with the voucher code, in one or more visits.";
+            empty-action: OffersState.can-edit ? "Issue voucher" : "";
+            empty-action-clicked => { OffersState.action("voucher-new", ""); }
+            row-actions: [{ id: "voucher-open", label: "Show the balance", icon: "eye" }];
+            row-activated(i) => { OffersState.action("voucher-open", OffersState.vouchers[i].id); }
+            row-action(a, id) => { OffersState.action(a, id); }
+        }
+
+        // ---------- Loyalty ----------
+        if OffersState.tab == "loyalty": Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: l-lay.preferred-height;
+            l-lay := VerticalLayout {
+                width: parent.width;
+                spacing: Theme.gap;
+                alignment: start;
+                // The worked example changes while the user types.
+                Surface {
+                    min-height: ex-lay.min-height;
+                    background: Theme.info-muted;
+                    border-width: 0px;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Example: " + OffersState.l-example;
+                    ex-lay := HorizontalLayout {
+                        padding: Theme.card-padding;
+                        spacing: Theme.s3;
+                        VerticalLayout { alignment: center; Icon { name: "star"; size: 20px; colour: Theme.text-info; } }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text { text: OffersState.l-enabled ? "Example" : "Loyalty is off. Example when it is on"; color: Theme.text-info; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                            Text { text: OffersState.l-example; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                        }
+                    }
+                }
+                Surface {
+                    min-height: f-lay.min-height;
+                    accessible-role: groupbox;
+                    accessible-label: "Loyalty rules";
+                    f-lay := VerticalLayout {
+                        padding-left: Theme.card-padding;
+                        padding-right: Theme.card-padding;
+                        padding-top: Theme.s1;
+                        FormRow {
+                            label: "Loyalty points";
+                            help: "On: a bill with a customer earns points. The customer can pay with points.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Loyalty points"; checked: OffersState.l-enabled; enabled: OffersState.can-edit; toggled(v) => { OffersState.l-enabled = v; OffersState.action("loyalty-changed", ""); } } }
+                        }
+                        FormRow {
+                            label: "Points for each ₹100";
+                            help: "The points that a customer earns for each ₹100 of the bill total.";
+                            error: OffersState.le-per100;
+                            control-width: 160px;
+                            TextField { text <=> OffersState.l-per100; label: "Points for each 100 rupees"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.le-per100 != ""; edited => { OffersState.action("loyalty-changed", ""); } }
+                        }
+                        FormRow {
+                            label: "Value of 1 point (₹)";
+                            help: "The rupee value of one point when the customer pays with points.";
+                            error: OffersState.le-value;
+                            control-width: 160px;
+                            TextField { text <=> OffersState.l-value; label: "Value of one point in rupees"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.le-value != ""; edited => { OffersState.action("loyalty-changed", ""); } }
+                        }
+                        FormRow {
+                            label: "Minimum points to redeem";
+                            help: "A customer with fewer points cannot pay with points. 0 = no minimum.";
+                            error: OffersState.le-min;
+                            control-width: 160px;
+                            TextField { text <=> OffersState.l-min; label: "Minimum points to redeem"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.le-min != ""; edited => { OffersState.action("loyalty-changed", ""); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Save bar of the loyalty form.
+        if OffersState.tab == "loyalty" && OffersState.l-dirty: Surface {
+            height: Theme.size-lg + 2 * Theme.s2;
+            background: Theme.popover;
+            drop-shadow-blur: Theme.shadow-low-blur;
+            drop-shadow-offset-y: Theme.shadow-low-y;
+            drop-shadow-color: Theme.shadow-color;
+            HorizontalLayout {
+                padding-left: Theme.card-padding;
+                padding-right: Theme.s2;
+                spacing: Theme.s2;
+                VerticalLayout { alignment: center; Icon { name: "circle-dot"; size: 16px; colour: Theme.text-accent; } }
+                Text { text: "You have changes that are not saved."; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                VerticalLayout { alignment: center; Btn { text: "Discard"; kind: "ghost"; enabled: !OffersState.l-saving; clicked => { OffersState.action("loyalty-discard", ""); } } }
+                VerticalLayout { alignment: center; Btn { text: OffersState.l-saving ? "Saving…" : "Save changes"; icon: "save"; kind: "primary"; enabled: !OffersState.l-saving; clicked => { OffersState.action("loyalty-save", ""); } } }
+            }
+        }
+    }
+
+    // ---------- Offer editor ----------
+    Drawer {
+        open: OffersState.drawer == "offer";
+        title: OffersState.o-title;
+        subtitle: "The checkout applies the offer automatically.";
+        panel-width: Theme.compact ? 440px : 480px;
+        close => { OffersState.action("close", ""); }
+        VerticalLayout {
+            spacing: Theme.compact ? Theme.s2 : Theme.s3;
+            alignment: start;
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    label: "Offer name";
+                    error: OffersState.oe-name;
+                    o-name := TextField { text <=> OffersState.o-name; label: "Offer name"; placeholder: "Example: Diwali 10% on tea"; enabled: OffersState.can-edit; has-error: OffersState.oe-name != ""; }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Muted { text: "Status"; font-weight: Theme.weight-medium; }
+                    HorizontalLayout { height: Theme.size-lg; VerticalLayout { alignment: center; Tag { text: OffersState.o-status; tone: OffersState.o-status-tone; } } }
+                }
+            }
+            Field {
+                label: "Applies to";
+                Select { label: "Applies to"; options: ["Product", "Category", "Brand", "Whole bill"]; value: OffersState.o-scope; selected(v) => { if (OffersState.can-edit) { OffersState.action("offer-scope", v); } } }
+            }
+            if OffersState.o-scope == "Product": Field {
+                label: "Product";
+                error: OffersState.oe-target;
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Rectangle {
+                        height: Theme.size-lg;
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-element;
+                        border-width: Theme.border-width;
+                        border-color: OffersState.oe-target != "" ? Theme.error : Theme.border-emphasized;
+                        background: Theme.muted;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: OffersState.o-target-name == "" ? "No product selected" : "Selected product: " + OffersState.o-target-name;
+                        Text {
+                            x: Theme.s3;
+                            width: parent.width - 2 * Theme.s3;
+                            text: OffersState.o-target-name == "" ? "No product selected" : OffersState.o-target-name;
+                            color: OffersState.o-target-name == "" ? Theme.text-secondary : Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if OffersState.can-edit: Btn { text: OffersState.o-target-name == "" ? "Select" : "Change"; icon: "search"; clicked => { OffersState.action("offer-product", ""); } }
+                }
+            }
+            if OffersState.o-scope == "Category" || OffersState.o-scope == "Brand": Field {
+                label: OffersState.o-scope;
+                error: OffersState.oe-target;
+                help: OffersState.o-targets.length == 0 ? "No " + (OffersState.o-scope == "Brand" ? "brand" : "category") + " exists yet. Add one in Products." : "";
+                Rectangle {
+                    height: min(OffersState.o-targets.length, Theme.compact ? 3 : 4) * Theme.size-lg + 2px;
+                    visible: OffersState.o-targets.length > 0;
+                    border-radius: Theme.radius-element;
+                    border-width: Theme.border-width;
+                    border-color: OffersState.oe-target != "" ? Theme.error : Theme.border-emphasized;
+                    clip: true;
+                    Flickable {
+                        x: Theme.s2;
+                        y: 1px;
+                        width: parent.width - 2 * Theme.s2;
+                        height: parent.height - 2px;
+                        content-height: OffersState.o-targets.length * Theme.size-lg;
+                        VerticalLayout {
+                            alignment: start;
+                            for t in OffersState.o-targets: Check {
+                                text: t.cells[0];
+                                checked: OffersState.o-target-id == t.id;
+                                enabled: OffersState.can-edit;
+                                toggled => { OffersState.action("offer-target", t.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            Field {
+                label: "Discount type";
+                Select {
+                    label: "Discount type";
+                    options: OffersState.o-scope == "Whole bill" ? ["Percent", "Amount"] : ["Percent", "Amount", "Buy X get Y"];
+                    value: OffersState.o-kind;
+                    selected(v) => { if (OffersState.can-edit) { OffersState.action("offer-kind", v); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                if OffersState.o-kind != "Buy X get Y": Field {
+                    label: OffersState.o-kind == "Percent" ? "Discount (%)" : "Discount (₹)";
+                    error: OffersState.oe-value;
+                    TextField { text <=> OffersState.o-value; label: OffersState.o-kind == "Percent" ? "Discount in percent" : "Discount in rupees"; placeholder: OffersState.o-kind == "Percent" ? "10%" : "50"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.oe-value != ""; }
+                }
+                if OffersState.o-kind == "Buy X get Y": Field {
+                    label: "Buy quantity";
+                    error: OffersState.oe-buy;
+                    TextField { text <=> OffersState.o-buy; label: "Buy quantity"; placeholder: "2"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.oe-buy != ""; }
+                }
+                if OffersState.o-kind == "Buy X get Y": Field {
+                    label: "Free quantity";
+                    TextField { text <=> OffersState.o-get; label: "Free quantity"; placeholder: "1"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.oe-buy != ""; }
+                }
+                Field {
+                    label: "Minimum bill (₹)";
+                    error: OffersState.oe-min;
+                    TextField { text <=> OffersState.o-min; label: "Minimum bill in rupees"; placeholder: "No minimum"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.oe-min != ""; }
+                }
+            }
+            Field {
+                label: "Valid from and to";
+                error: OffersState.oe-dates;
+                help: "Empty = no limit.";
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    DateField { horizontal-stretch: 1; label: "Valid from"; value <=> OffersState.o-from; enabled: OffersState.can-edit; changed => { OffersState.action("offer-status", ""); } }
+                    Muted { text: "to"; vertical-alignment: center; }
+                    DateField { horizontal-stretch: 1; label: "Valid to"; value <=> OffersState.o-to; enabled: OffersState.can-edit; changed => { OffersState.action("offer-status", ""); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s4;
+                Field {
+                    width: 110px;
+                    label: "Priority";
+                    error: OffersState.oe-priority;
+                    TextField { text <=> OffersState.o-priority; label: "Priority"; placeholder: "0"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.oe-priority != ""; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.s1;
+                    SwitchRow { label: "Stackable"; help: "Can apply with other offers."; checked: OffersState.o-stackable; enabled: OffersState.can-edit; toggled(v) => { OffersState.o-stackable = v; } }
+                    SwitchRow { label: "Active"; help: "Off = paused."; checked: OffersState.o-active; enabled: OffersState.can-edit; toggled(v) => { OffersState.o-active = v; OffersState.action("offer-status", ""); } }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if OffersState.form-error != "" && OffersState.drawer == "offer": Banner { tone: 2; text: OffersState.form-error; }
+        PanelFooter { save-text: "Save offer"; can-save: OffersState.can-edit; save => { OffersState.action("offer-save", ""); } }
+    }
+
+    // ---------- Price list editor ----------
+    Drawer {
+        open: OffersState.drawer == "pricelist";
+        title: OffersState.p-title;
+        subtitle: "Give the list to a customer in the customer form.";
+        close => { OffersState.action("close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Field {
+                label: "Name";
+                error: OffersState.pe-name;
+                p-name := TextField { text <=> OffersState.p-name; label: "Price list name"; placeholder: "Example: Wholesale"; has-error: OffersState.pe-name != ""; accepted => { OffersState.action("list-save", ""); } }
+            }
+            SwitchRow { label: "Active"; help: "Off: the customers of this list pay the standard prices."; checked: OffersState.p-active; toggled(v) => { OffersState.p-active = v; } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if OffersState.form-error != "" && OffersState.drawer == "pricelist": Banner { tone: 2; text: OffersState.form-error; }
+        PanelFooter { save-text: "Save price list"; save => { OffersState.action("list-save", ""); } }
+    }
+
+    // ---------- Coupon editor ----------
+    Drawer {
+        open: OffersState.drawer == "coupon";
+        title: OffersState.c-title;
+        subtitle: OffersState.c-used == "" ? "The cashier types the code at the checkout." : OffersState.c-used;
+        close => { OffersState.action("close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Field {
+                label: "Code";
+                error: OffersState.ce-code;
+                help: "Letters and digits. The code is saved in capital letters.";
+                c-code := TextField { text <=> OffersState.c-code; label: "Coupon code"; placeholder: "DIWALI10"; enabled: OffersState.can-edit; has-error: OffersState.ce-code != ""; }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Field {
+                    label: "Discount";
+                    error: OffersState.ce-discount;
+                    help: "10% or 50";
+                    TextField { text <=> OffersState.c-discount; label: "Discount: a percent or an amount in rupees"; placeholder: "10%"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.ce-discount != ""; }
+                }
+                Field {
+                    label: "Minimum bill (₹)";
+                    error: OffersState.ce-min;
+                    TextField { text <=> OffersState.c-min; label: "Minimum bill in rupees"; placeholder: "No minimum"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.ce-min != ""; }
+                }
+            }
+            Field {
+                label: "Valid from and to";
+                error: OffersState.ce-dates;
+                help: "Empty = no limit.";
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    DateField { horizontal-stretch: 1; label: "Valid from"; value <=> OffersState.c-from; enabled: OffersState.can-edit; }
+                    Muted { text: "to"; vertical-alignment: center; }
+                    DateField { horizontal-stretch: 1; label: "Valid to"; value <=> OffersState.c-to; enabled: OffersState.can-edit; }
+                }
+            }
+            Field {
+                label: "Maximum uses";
+                error: OffersState.ce-max;
+                help: "The number of bills that can use the coupon. Empty = no limit.";
+                TextField { text <=> OffersState.c-max; label: "Maximum uses"; placeholder: "No limit"; align-end: true; enabled: OffersState.can-edit; has-error: OffersState.ce-max != ""; }
+            }
+            SwitchRow { label: "Active"; help: "Off: the checkout refuses the code."; checked: OffersState.c-active; enabled: OffersState.can-edit; toggled(v) => { OffersState.c-active = v; } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if OffersState.form-error != "" && OffersState.drawer == "coupon": Banner { tone: 2; text: OffersState.form-error; }
+        PanelFooter { save-text: "Save coupon"; can-save: OffersState.can-edit; save => { OffersState.action("coupon-save", ""); } }
+    }
+
+    // ---------- Issue a gift voucher ----------
+    Drawer {
+        open: OffersState.drawer == "voucher-new";
+        title: "Issue gift voucher";
+        subtitle: "Take the payment first. Then give the code to the customer.";
+        close => { OffersState.action("close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Field {
+                label: "Amount (₹)";
+                error: OffersState.ve-amount;
+                v-amount := TextField { text <=> OffersState.v-amount; label: "Voucher amount in rupees"; placeholder: "500"; large: true; align-end: true; has-error: OffersState.ve-amount != ""; accepted => { OffersState.action("voucher-issue", ""); } }
+            }
+            Field {
+                label: "Code";
+                error: OffersState.ve-code;
+                help: "The code on the printed card. Empty = Rasidu makes a code.";
+                TextField { text <=> OffersState.v-code; label: "Voucher code"; placeholder: "Automatic"; has-error: OffersState.ve-code != ""; accepted => { OffersState.action("voucher-issue", ""); } }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if OffersState.form-error != "" && OffersState.drawer == "voucher-new": Banner { tone: 2; text: OffersState.form-error; }
+        PanelFooter { save-text: "Issue voucher"; save => { OffersState.action("voucher-issue", ""); } }
+    }
+
+    // ---------- Gift voucher detail ----------
+    Drawer {
+        open: OffersState.drawer == "voucher";
+        title: OffersState.v-title;
+        close => { OffersState.action("close", ""); }
+        VerticalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            HorizontalLayout {
+                spacing: Theme.s2;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Muted { text: "Balance"; }
+                    Text { text: OffersState.v-balance; color: Theme.text-primary; font-size: Theme.font-2xl; font-weight: Theme.weight-semibold; }
+                }
+                VerticalLayout { alignment: center; Tag { text: OffersState.v-state; tone: OffersState.v-state == "Active" ? 3 : 0; } }
+            }
+            // Balance bar: the part of the voucher that is not used.
+            Rectangle {
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.neutral;
+                accessible-role: AccessibleRole.text;
+                accessible-label: Math.round(OffersState.v-share * 100) + " percent of the voucher is not used";
+                Rectangle {
+                    x: 0;
+                    width: parent.width * OffersState.v-share;
+                    border-radius: 4px;
+                    background: Theme.success;
+                }
+            }
+            KeyValueList { items: OffersState.v-facts; label-width: 130px; }
+            Muted { text: "The customer pays with the voucher in the payment dialog: mode Voucher, then the code."; wrap: word-wrap; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout { alignment: end; Btn { text: "Close"; clicked => { OffersState.action("close", ""); } } }
+    }
+}

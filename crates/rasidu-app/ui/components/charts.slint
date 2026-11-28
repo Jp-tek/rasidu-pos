@@ -100,6 +100,8 @@ component Dot inherits Rectangle {
 export component SplitBar inherits VerticalLayout {
     in property <[Segment]> segments;
     in property <string> empty-text: "No data yet";
+    // The least width of the percent column. The column grows with the text, so "100%" is never cut.
+    in property <length> share-width: 44px;
     spacing: Theme.s3;
     alignment: start;
     Rectangle {
@@ -128,8 +130,8 @@ export component SplitBar inherits VerticalLayout {
             accessible-label: s.label + ": " + s.text;
             VerticalLayout { alignment: center; Dot { colour: s.colour; } }
             Text { text: s.label; color: Theme.text-primary; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-            Text { text: s.text; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; }
-            Text { text: Math.round(s.share * 100) + "%"; color: Theme.text-secondary; width: 40px; vertical-alignment: center; horizontal-alignment: right; }
+            Text { text: s.text; color: Theme.text-primary; font-weight: Theme.weight-medium; min-width: self.preferred-width; horizontal-stretch: 0; vertical-alignment: center; horizontal-alignment: right; }
+            Text { text: Math.round(s.share * 100) + "%"; color: Theme.text-secondary; min-width: max(root.share-width, self.preferred-width); horizontal-stretch: 0; vertical-alignment: center; horizontal-alignment: right; }
         }
     }
 }

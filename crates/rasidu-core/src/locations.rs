@@ -97,10 +97,22 @@ pub struct PlannedStop {
 
 /// Position of a cell in the pick pattern of its unit. 0 = first.
 pub fn cell_index(pattern: PickPattern, rows: u32, columns: u32, row: u32, col: u32) -> i64 {
-    let (rows, columns, row, col) = (i64::from(rows), i64::from(columns), i64::from(row), i64::from(col));
+    let (rows, columns, row, col) = (
+        i64::from(rows),
+        i64::from(columns),
+        i64::from(row),
+        i64::from(col),
+    );
     match pattern {
         PickPattern::RowMajor => row * columns + col,
-        PickPattern::Serpentine => row * columns + if row % 2 == 0 { col } else { (columns - 1 - col).max(0) },
+        PickPattern::Serpentine => {
+            row * columns
+                + if row % 2 == 0 {
+                    col
+                } else {
+                    (columns - 1 - col).max(0)
+                }
+        }
         PickPattern::ColumnMajor => col * rows + row,
     }
 }
@@ -118,13 +130,21 @@ type BinKey = ((i64, String, i64), i64, String);
 /// - Lines in the same bin make one stop. Stops are in walking order and have numbers 1..n.
 /// - Lines without a bin make one last stop and keep their rack text.
 /// - Lines in a stop are in product-name order. The same input gives the same output.
-pub fn plan_pick_route(units: &[PickUnit], bins: &[PickBin], lines: &[PickLine]) -> Vec<PlannedStop> {
+pub fn plan_pick_route(
+    units: &[PickUnit],
+    bins: &[PickBin],
+    lines: &[PickLine],
+) -> Vec<PlannedStop> {
     // Sort key of a bin: (walk order, unit id, cell index). The unit id breaks a tie on the walk order.
     let key_of = |bin_id: &str| -> Option<BinKey> {
         let bin = bins.iter().find(|b| b.id == bin_id)?;
         let unit = units.iter().find(|u| u.id == bin.unit_id)?;
         let cell = cell_index(unit.pattern, unit.rows, unit.columns, bin.row, bin.col);
-        Some(((unit.walk_order, unit.id.clone(), cell), walk_key(unit, bin), unit.id.clone()))
+        Some((
+            (unit.walk_order, unit.id.clone(), cell),
+            walk_key(unit, bin),
+            unit.id.clone(),
+        ))
     };
     struct Stop {
         sort: (i64, String, i64),
@@ -137,10 +157,17 @@ pub fn plan_pick_route(units: &[PickUnit], bins: &[PickBin], lines: &[PickLine])
     let mut unlocated: Vec<PlannedLine> = Vec::new();
     for line in lines {
         // Known bins of the line, with their keys.
-        let mut known: Vec<(&(String, bool), BinKey)> =
-            line.bins.iter().filter_map(|b| key_of(&b.0).map(|k| (b, k))).collect();
+        let mut known: Vec<(&(String, bool), BinKey)> = line
+            .bins
+            .iter()
+            .filter_map(|b| key_of(&b.0).map(|k| (b, k)))
+            .collect();
         known.sort_by(|a, b| a.1 .0.cmp(&b.1 .0).then_with(|| a.0 .0.cmp(&b.0 .0)));
-        let chosen = known.iter().position(|(b, _)| b.1).or(if known.is_empty() { None } else { Some(0) });
+        let chosen =
+            known
+                .iter()
+                .position(|(b, _)| b.1)
+                .or(if known.is_empty() { None } else { Some(0) });
         let mut planned = PlannedLine {
             key: line.key.clone(),
             product_id: line.product_id.clone(),
@@ -152,18 +179,32 @@ pub fn plan_pick_route(units: &[PickUnit], bins: &[PickBin], lines: &[PickLine])
         match chosen {
             None => unlocated.push(planned),
             Some(i) => {
-                planned.overflow_bin_ids = known.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (b, _))| b.0.clone()).collect();
+                planned.overflow_bin_ids = known
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, (b, _))| b.0.clone())
+                    .collect();
                 let (bin, (sort, walk_key, unit_id)) = &known[i];
                 match stops.iter_mut().find(|s| s.bin_id == bin.0) {
                     Some(stop) => stop.lines.push(planned),
-                    None => stops.push(Stop { sort: sort.clone(), walk_key: *walk_key, bin_id: bin.0.clone(), unit_id: unit_id.clone(), lines: vec![planned] }),
+                    None => stops.push(Stop {
+                        sort: sort.clone(),
+                        walk_key: *walk_key,
+                        bin_id: bin.0.clone(),
+                        unit_id: unit_id.clone(),
+                        lines: vec![planned],
+                    }),
                 }
             }
         }
     }
     stops.sort_by(|a, b| a.sort.cmp(&b.sort).then_with(|| a.bin_id.cmp(&b.bin_id)));
     let by_name = |a: &PlannedLine, b: &PlannedLine| {
-        a.product_name.to_lowercase().cmp(&b.product_name.to_lowercase()).then_with(|| a.key.cmp(&b.key))
+        a.product_name
+            .to_lowercase()
+            .cmp(&b.product_name.to_lowercase())
+            .then_with(|| a.key.cmp(&b.key))
     };
     let mut out: Vec<PlannedStop> = Vec::new();
     for mut stop in stops {
@@ -178,7 +219,13 @@ pub fn plan_pick_route(units: &[PickUnit], bins: &[PickBin], lines: &[PickLine])
     }
     if !unlocated.is_empty() {
         unlocated.sort_by(by_name);
-        out.push(PlannedStop { stop_number: out.len() as u32 + 1, bin_id: None, unit_id: None, walk_key: i64::MAX, lines: unlocated });
+        out.push(PlannedStop {
+            stop_number: out.len() as u32 + 1,
+            bin_id: None,
+            unit_id: None,
+            walk_key: i64::MAX,
+            lines: unlocated,
+        });
     }
     out
 }
@@ -197,7 +244,10 @@ pub struct GridBin {
 
 impl GridBin {
     fn covers(&self, row: u32, col: u32) -> bool {
-        row >= self.row && row < self.row + self.row_span && col >= self.col && col < self.col + self.col_span
+        row >= self.row
+            && row < self.row + self.row_span
+            && col >= self.col
+            && col < self.col + self.col_span
     }
 }
 
@@ -210,18 +260,24 @@ pub fn derive_bin_code(row: u32, col: u32) -> String {
 /// Checks the size of a unit.
 pub fn validate_unit_size(rows: u32, columns: u32) -> Result<(), String> {
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLUMNS).contains(&columns) {
-        return Err(format!("A unit has 1 to {MAX_ROWS} rows and 1 to {MAX_COLUMNS} columns."));
+        return Err(format!(
+            "A unit has 1 to {MAX_ROWS} rows and 1 to {MAX_COLUMNS} columns."
+        ));
     }
     Ok(())
 }
 
 /// Checks a bin code: 1 to 8 characters, letters, digits, and '-'.
 pub fn validate_bin_code(code: &str) -> Result<(), String> {
-    let ok = !code.is_empty() && code.len() <= MAX_BIN_CODE_LEN && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let ok = !code.is_empty()
+        && code.len() <= MAX_BIN_CODE_LEN
+        && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     if ok {
         Ok(())
     } else {
-        Err(format!("A bin code has 1 to {MAX_BIN_CODE_LEN} letters, digits, or '-'."))
+        Err(format!(
+            "A bin code has 1 to {MAX_BIN_CODE_LEN} letters, digits, or '-'."
+        ))
     }
 }
 
@@ -229,11 +285,15 @@ pub fn validate_bin_code(code: &str) -> Result<(), String> {
 pub fn validate_short_code(code: &str) -> Result<(), String> {
     let ok = !code.trim().is_empty()
         && code.len() <= MAX_SHORT_CODE_LEN
-        && code.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-');
+        && code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-');
     if ok {
         Ok(())
     } else {
-        Err(format!("A short code has 1 to {MAX_SHORT_CODE_LEN} letters, digits, spaces, or '-'."))
+        Err(format!(
+            "A short code has 1 to {MAX_SHORT_CODE_LEN} letters, digits, spaces, or '-'."
+        ))
     }
 }
 
@@ -242,17 +302,27 @@ pub fn validate_bin_grid(rows: u32, columns: u32, bins: &[GridBin]) -> Result<()
     validate_unit_size(rows, columns)?;
     let mut owner: Vec<Option<usize>> = vec![None; (rows * columns) as usize];
     for (i, bin) in bins.iter().enumerate() {
-        if bin.row_span == 0 || bin.col_span == 0 || bin.row + bin.row_span > rows || bin.col + bin.col_span > columns {
+        if bin.row_span == 0
+            || bin.col_span == 0
+            || bin.row + bin.row_span > rows
+            || bin.col + bin.col_span > columns
+        {
             return Err(format!("Bin {} is out of the grid.", bin.code));
         }
-        if bins[..i].iter().any(|b| b.code.eq_ignore_ascii_case(&bin.code)) {
+        if bins[..i]
+            .iter()
+            .any(|b| b.code.eq_ignore_ascii_case(&bin.code))
+        {
             return Err(format!("The bin code {} is used two times.", bin.code));
         }
         for r in bin.row..bin.row + bin.row_span {
             for c in bin.col..bin.col + bin.col_span {
                 let cell = &mut owner[(r * columns + c) as usize];
                 if let Some(other) = cell {
-                    return Err(format!("Bins {} and {} overlap.", bins[*other].code, bin.code));
+                    return Err(format!(
+                        "Bins {} and {} overlap.",
+                        bins[*other].code, bin.code
+                    ));
                 }
                 *cell = Some(i);
             }
@@ -277,7 +347,11 @@ pub struct ResizePlan {
 /// - A merged bin that the new edge cuts is clipped.
 /// - Each cell without a bin gets a new 1×1 bin.
 /// - Bins keep their id, so products stay attached.
-pub fn resize_unit(bins: &[GridBin], new_rows: u32, new_columns: u32) -> Result<ResizePlan, String> {
+pub fn resize_unit(
+    bins: &[GridBin],
+    new_rows: u32,
+    new_columns: u32,
+) -> Result<ResizePlan, String> {
     validate_unit_size(new_rows, new_columns)?;
     let mut plan = ResizePlan::default();
     let mut kept: Vec<GridBin> = Vec::new();
@@ -291,7 +365,11 @@ pub fn resize_unit(bins: &[GridBin], new_rows: u32, new_columns: u32) -> Result<
         if row_span != bin.row_span || col_span != bin.col_span {
             plan.clip.push((bin.id.clone(), row_span, col_span));
         }
-        kept.push(GridBin { row_span, col_span, ..bin.clone() });
+        kept.push(GridBin {
+            row_span,
+            col_span,
+            ..bin.clone()
+        });
     }
     for row in 0..new_rows {
         for col in 0..new_columns {
@@ -344,12 +422,23 @@ pub fn short_code_from_name(name: &str) -> String {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect();
-    let number = words.iter().rev().find(|w| w.chars().all(|c| c.is_ascii_digit())).cloned();
-    let text: Vec<&String> = words.iter().filter(|w| !w.chars().all(|c| c.is_ascii_digit())).collect();
+    let number = words
+        .iter()
+        .rev()
+        .find(|w| w.chars().all(|c| c.is_ascii_digit()))
+        .cloned();
+    let text: Vec<&String> = words
+        .iter()
+        .filter(|w| !w.chars().all(|c| c.is_ascii_digit()))
+        .collect();
     let capital = |w: &str, n: usize| -> String {
         let mut out = String::new();
         for (i, c) in w.chars().take(n).enumerate() {
-            out.push(if i == 0 { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() });
+            out.push(if i == 0 {
+                c.to_ascii_uppercase()
+            } else {
+                c.to_ascii_lowercase()
+            });
         }
         out
     };
@@ -358,10 +447,21 @@ pub fn short_code_from_name(name: &str) -> String {
         (None, None) => "U".to_string(),
         (Some(first), Some(n)) => {
             let n: String = n.chars().take(2).collect();
-            format!("{} {n}", capital(first, MAX_SHORT_CODE_LEN - 1 - n.len().min(3)).chars().take(3).collect::<String>())
+            format!(
+                "{} {n}",
+                capital(first, MAX_SHORT_CODE_LEN - 1 - n.len().min(3))
+                    .chars()
+                    .take(3)
+                    .collect::<String>()
+            )
         }
         (Some(first), None) if text.len() == 1 => capital(first, 3),
-        (Some(_), None) => text.iter().filter_map(|w| w.chars().next()).map(|c| c.to_ascii_uppercase()).take(4).collect(),
+        (Some(_), None) => text
+            .iter()
+            .filter_map(|w| w.chars().next())
+            .map(|c| c.to_ascii_uppercase())
+            .take(4)
+            .collect(),
     };
     code.chars().take(MAX_SHORT_CODE_LEN).collect()
 }
@@ -414,11 +514,16 @@ pub fn parse_rack_text(text: &str) -> Option<RackSlot> {
     }
     // A single "r" is a prefix only when letters come after it: "R B 12".
     if let Some(r) = rest.strip_prefix("r ") {
-        if r.trim_start().starts_with(|c: char| c.is_ascii_alphabetic()) {
+        if r.trim_start()
+            .starts_with(|c: char| c.is_ascii_alphabetic())
+        {
             rest = r.trim_start();
         }
     }
-    let letters: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let letters: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
     if letters.is_empty() || letters.len() > 2 {
         return None;
     }
@@ -437,7 +542,11 @@ pub fn parse_rack_text(text: &str) -> Option<RackSlot> {
     if slot == 0 {
         return None;
     }
-    Some(RackSlot { unit: letters.to_ascii_uppercase(), slot, is_locked: tail.contains("lock") })
+    Some(RackSlot {
+        unit: letters.to_ascii_uppercase(),
+        slot,
+        is_locked: tail.contains("lock"),
+    })
 }
 
 #[cfg(test)]
@@ -445,11 +554,22 @@ mod tests {
     use super::*;
 
     fn unit(id: &str, walk_order: i64, rows: u32, columns: u32, pattern: PickPattern) -> PickUnit {
-        PickUnit { id: id.into(), walk_order, rows, columns, pattern }
+        PickUnit {
+            id: id.into(),
+            walk_order,
+            rows,
+            columns,
+            pattern,
+        }
     }
 
     fn bin(id: &str, unit_id: &str, row: u32, col: u32) -> PickBin {
-        PickBin { id: id.into(), unit_id: unit_id.into(), row, col }
+        PickBin {
+            id: id.into(),
+            unit_id: unit_id.into(),
+            row,
+            col,
+        }
     }
 
     fn line(key: &str, name: &str, bins: &[(&str, bool)], rack: &str) -> PickLine {
@@ -464,27 +584,52 @@ mod tests {
     }
 
     fn grid(id: &str, row: u32, col: u32, row_span: u32, col_span: u32) -> GridBin {
-        GridBin { id: id.into(), code: id.into(), row, col, row_span, col_span }
+        GridBin {
+            id: id.into(),
+            code: id.into(),
+            row,
+            col,
+            row_span,
+            col_span,
+        }
     }
 
     /// A full grid of 1×1 bins. The id of a bin is its derived code.
     fn full_grid(rows: u32, columns: u32) -> Vec<GridBin> {
-        (0..rows).flat_map(|r| (0..columns).map(move |c| (r, c))).map(|(r, c)| grid(&derive_bin_code(r, c), r, c, 1, 1)).collect()
+        (0..rows)
+            .flat_map(|r| (0..columns).map(move |c| (r, c)))
+            .map(|(r, c)| grid(&derive_bin_code(r, c), r, c, 1, 1))
+            .collect()
     }
 
     #[test]
     fn cell_index_for_each_pattern() {
         // 3 rows, 4 columns.
         let order = |p: PickPattern| -> Vec<String> {
-            let mut cells: Vec<(i64, String)> =
-                (0..3).flat_map(|r| (0..4).map(move |c| (r, c))).map(|(r, c)| (cell_index(p, 3, 4, r, c), derive_bin_code(r, c))).collect();
+            let mut cells: Vec<(i64, String)> = (0..3)
+                .flat_map(|r| (0..4).map(move |c| (r, c)))
+                .map(|(r, c)| (cell_index(p, 3, 4, r, c), derive_bin_code(r, c)))
+                .collect();
             cells.sort();
             cells.into_iter().map(|c| c.1).collect()
         };
-        assert_eq!(order(PickPattern::RowMajor).join(" "), "A1 A2 A3 A4 B1 B2 B3 B4 C1 C2 C3 C4");
-        assert_eq!(order(PickPattern::Serpentine).join(" "), "A1 A2 A3 A4 B4 B3 B2 B1 C1 C2 C3 C4");
-        assert_eq!(order(PickPattern::ColumnMajor).join(" "), "A1 B1 C1 A2 B2 C2 A3 B3 C3 A4 B4 C4");
-        for p in [PickPattern::RowMajor, PickPattern::Serpentine, PickPattern::ColumnMajor] {
+        assert_eq!(
+            order(PickPattern::RowMajor).join(" "),
+            "A1 A2 A3 A4 B1 B2 B3 B4 C1 C2 C3 C4"
+        );
+        assert_eq!(
+            order(PickPattern::Serpentine).join(" "),
+            "A1 A2 A3 A4 B4 B3 B2 B1 C1 C2 C3 C4"
+        );
+        assert_eq!(
+            order(PickPattern::ColumnMajor).join(" "),
+            "A1 B1 C1 A2 B2 C2 A3 B3 C3 A4 B4 C4"
+        );
+        for p in [
+            PickPattern::RowMajor,
+            PickPattern::Serpentine,
+            PickPattern::ColumnMajor,
+        ] {
             assert_eq!(PickPattern::parse(p.as_str()), Some(p));
         }
         assert_eq!(PickPattern::parse("ZIGZAG"), None);
@@ -492,7 +637,10 @@ mod tests {
 
     #[test]
     fn route_follows_the_walk_order_and_the_pattern() {
-        let units = vec![unit("u2", 1, 2, 3, PickPattern::RowMajor), unit("u1", 0, 2, 3, PickPattern::Serpentine)];
+        let units = vec![
+            unit("u2", 1, 2, 3, PickPattern::RowMajor),
+            unit("u1", 0, 2, 3, PickPattern::Serpentine),
+        ];
         let bins = vec![
             bin("u1-a1", "u1", 0, 0),
             bin("u1-b1", "u1", 1, 0),
@@ -511,8 +659,16 @@ mod tests {
             line("8", "Avil", &[], ""),
         ];
         let stops = plan_pick_route(&units, &bins, &lines);
-        let summary: Vec<(u32, Option<&str>, Vec<&str>)> =
-            stops.iter().map(|s| (s.stop_number, s.bin_id.as_deref(), s.lines.iter().map(|l| l.product_name.as_str()).collect())).collect();
+        let summary: Vec<(u32, Option<&str>, Vec<&str>)> = stops
+            .iter()
+            .map(|s| {
+                (
+                    s.stop_number,
+                    s.bin_id.as_deref(),
+                    s.lines.iter().map(|l| l.product_name.as_str()).collect(),
+                )
+            })
+            .collect();
         // Unit u1 is first (walk order 0). Serpentine: row B goes right to left, so B3 is before B1.
         assert_eq!(
             summary,
@@ -532,45 +688,111 @@ mod tests {
 
     #[test]
     fn route_uses_the_primary_bin_and_lists_the_overflow() {
-        let units = vec![unit("u1", 0, 2, 2, PickPattern::RowMajor), unit("u2", 1, 2, 2, PickPattern::RowMajor)];
-        let bins = vec![bin("near", "u1", 0, 0), bin("far", "u2", 1, 1), bin("mid", "u1", 1, 1)];
+        let units = vec![
+            unit("u1", 0, 2, 2, PickPattern::RowMajor),
+            unit("u2", 1, 2, 2, PickPattern::RowMajor),
+        ];
+        let bins = vec![
+            bin("near", "u1", 0, 0),
+            bin("far", "u2", 1, 1),
+            bin("mid", "u1", 1, 1),
+        ];
         // The primary bin wins, also when a different bin is nearer.
-        let stops = plan_pick_route(&units, &bins, &[line("1", "A", &[("near", false), ("far", true), ("mid", false)], "")]);
+        let stops = plan_pick_route(
+            &units,
+            &bins,
+            &[line(
+                "1",
+                "A",
+                &[("near", false), ("far", true), ("mid", false)],
+                "",
+            )],
+        );
         assert_eq!(stops[0].bin_id.as_deref(), Some("far"));
-        assert_eq!(stops[0].lines[0].overflow_bin_ids, vec!["near".to_string(), "mid".to_string()]);
+        assert_eq!(
+            stops[0].lines[0].overflow_bin_ids,
+            vec!["near".to_string(), "mid".to_string()]
+        );
         // Without a primary bin, the lowest walk key wins.
-        let stops = plan_pick_route(&units, &bins, &[line("1", "A", &[("far", false), ("mid", false)], "")]);
+        let stops = plan_pick_route(
+            &units,
+            &bins,
+            &[line("1", "A", &[("far", false), ("mid", false)], "")],
+        );
         assert_eq!(stops[0].bin_id.as_deref(), Some("mid"));
         // A bin that is not in the store data (deleted unit) does not count.
         let stops = plan_pick_route(&units, &bins, &[line("1", "A", &[("gone", true)], "R1")]);
-        assert_eq!((stops.len(), stops[0].bin_id.clone(), stops[0].lines[0].fallback_text.as_str()), (1, None, "R1"));
+        assert_eq!(
+            (
+                stops.len(),
+                stops[0].bin_id.clone(),
+                stops[0].lines[0].fallback_text.as_str()
+            ),
+            (1, None, "R1")
+        );
         assert!(plan_pick_route(&units, &bins, &[]).is_empty());
     }
 
     #[test]
     fn route_uses_the_top_left_cell_of_a_merged_bin_and_breaks_ties_by_unit_id() {
         // A merged bin covers B1 and B2. Its key comes from B1.
-        let units = vec![unit("ub", 0, 2, 3, PickPattern::RowMajor), unit("ua", 0, 2, 3, PickPattern::RowMajor)];
-        let bins = vec![bin("merged", "ub", 1, 0), bin("b3", "ub", 1, 2), bin("a3", "ub", 0, 2), bin("other", "ua", 1, 2)];
-        let lines =
-            vec![line("1", "P", &[("b3", true)], ""), line("2", "Q", &[("merged", true)], ""), line("3", "R", &[("a3", true)], ""), line("4", "S", &[("other", true)], "")];
+        let units = vec![
+            unit("ub", 0, 2, 3, PickPattern::RowMajor),
+            unit("ua", 0, 2, 3, PickPattern::RowMajor),
+        ];
+        let bins = vec![
+            bin("merged", "ub", 1, 0),
+            bin("b3", "ub", 1, 2),
+            bin("a3", "ub", 0, 2),
+            bin("other", "ua", 1, 2),
+        ];
+        let lines = vec![
+            line("1", "P", &[("b3", true)], ""),
+            line("2", "Q", &[("merged", true)], ""),
+            line("3", "R", &[("a3", true)], ""),
+            line("4", "S", &[("other", true)], ""),
+        ];
         let stops = plan_pick_route(&units, &bins, &lines);
         // Same walk order: unit "ua" is before "ub" by id.
-        assert_eq!(stops.iter().map(|s| s.bin_id.clone().unwrap_or_default()).collect::<Vec<_>>(), vec!["other", "a3", "merged", "b3"]);
+        assert_eq!(
+            stops
+                .iter()
+                .map(|s| s.bin_id.clone().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            vec!["other", "a3", "merged", "b3"]
+        );
     }
 
     #[test]
     fn route_properties_hold_for_many_inputs() {
         let units: Vec<PickUnit> = (0..4)
-            .map(|i| unit(&format!("u{i}"), i64::from(3 - i), 3, 4, [PickPattern::RowMajor, PickPattern::Serpentine, PickPattern::ColumnMajor][(i % 3) as usize]))
+            .map(|i| {
+                unit(
+                    &format!("u{i}"),
+                    i64::from(3 - i),
+                    3,
+                    4,
+                    [
+                        PickPattern::RowMajor,
+                        PickPattern::Serpentine,
+                        PickPattern::ColumnMajor,
+                    ][(i % 3) as usize],
+                )
+            })
             .collect();
         let bins: Vec<PickBin> = units
             .iter()
-            .flat_map(|u| (0..3).flat_map(move |r| (0..4).map(move |c| (r, c))).map(move |(r, c)| bin(&format!("{}-{r}-{c}", u.id), &u.id, r, c)))
+            .flat_map(|u| {
+                (0..3)
+                    .flat_map(move |r| (0..4).map(move |c| (r, c)))
+                    .map(move |(r, c)| bin(&format!("{}-{r}-{c}", u.id), &u.id, r, c))
+            })
             .collect();
         let mut seed: u64 = 7;
         let mut next = |m: u64| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) % m
         };
         for _ in 0..200 {
@@ -578,29 +800,53 @@ mod tests {
             let lines: Vec<PickLine> = (0..count)
                 .map(|i| {
                     let n = next(4) as usize;
-                    let picked: Vec<(String, bool)> = (0..n).map(|j| (bins[next(bins.len() as u64) as usize].id.clone(), j == 1)).collect();
-                    PickLine { key: format!("k{i}"), product_id: format!("p{i}"), product_name: format!("N{}", next(50)), qty: 1000, bins: picked, fallback_text: String::new() }
+                    let picked: Vec<(String, bool)> = (0..n)
+                        .map(|j| (bins[next(bins.len() as u64) as usize].id.clone(), j == 1))
+                        .collect();
+                    PickLine {
+                        key: format!("k{i}"),
+                        product_id: format!("p{i}"),
+                        product_name: format!("N{}", next(50)),
+                        qty: 1000,
+                        bins: picked,
+                        fallback_text: String::new(),
+                    }
                 })
                 .collect();
             let stops = plan_pick_route(&units, &bins, &lines);
             // Each line is in exactly one stop.
-            let mut keys: Vec<&str> = stops.iter().flat_map(|s| s.lines.iter().map(|l| l.key.as_str())).collect();
+            let mut keys: Vec<&str> = stops
+                .iter()
+                .flat_map(|s| s.lines.iter().map(|l| l.key.as_str()))
+                .collect();
             keys.sort_unstable();
             let mut expected: Vec<&str> = lines.iter().map(|l| l.key.as_str()).collect();
             expected.sort_unstable();
             assert_eq!(keys, expected);
             // Stop numbers are 1..n. Walk keys do not decrease. Only the last stop can be without a bin.
-            assert!(stops.iter().enumerate().all(|(i, s)| s.stop_number as usize == i + 1));
+            assert!(stops
+                .iter()
+                .enumerate()
+                .all(|(i, s)| s.stop_number as usize == i + 1));
             assert!(stops.windows(2).all(|w| w[0].walk_key <= w[1].walk_key));
             assert!(stops.iter().rev().skip(1).all(|s| s.bin_id.is_some()));
             // The same input gives the same output.
             assert_eq!(stops, plan_pick_route(&units, &bins, &lines));
             // One more line does not change the relative order of the stops.
             let mut more = lines.clone();
-            more.push(PickLine { key: "extra".into(), product_name: "Extra".into(), bins: vec![(bins[next(bins.len() as u64) as usize].id.clone(), true)], ..PickLine::default() });
-            let after: Vec<Option<String>> = plan_pick_route(&units, &bins, &more).into_iter().map(|s| s.bin_id).collect();
+            more.push(PickLine {
+                key: "extra".into(),
+                product_name: "Extra".into(),
+                bins: vec![(bins[next(bins.len() as u64) as usize].id.clone(), true)],
+                ..PickLine::default()
+            });
+            let after: Vec<Option<String>> = plan_pick_route(&units, &bins, &more)
+                .into_iter()
+                .map(|s| s.bin_id)
+                .collect();
             let before: Vec<Option<String>> = stops.into_iter().map(|s| s.bin_id).collect();
-            let kept: Vec<Option<String>> = after.into_iter().filter(|b| before.contains(b)).collect();
+            let kept: Vec<Option<String>> =
+                after.into_iter().filter(|b| before.contains(b)).collect();
             assert_eq!(kept, before);
         }
     }
@@ -632,14 +878,26 @@ mod tests {
         // Overlap: the merged bin and a cell under it.
         let mut overlap = merged.clone();
         overlap.push(grid("B2", 1, 1, 1, 1));
-        assert!(validate_bin_grid(2, 3, &overlap).unwrap_err().contains("overlap"));
+        assert!(validate_bin_grid(2, 3, &overlap)
+            .unwrap_err()
+            .contains("overlap"));
         // Out of the grid.
-        assert!(validate_bin_grid(2, 3, &[grid("A3", 0, 2, 1, 2)]).unwrap_err().contains("out of the grid"));
+        assert!(validate_bin_grid(2, 3, &[grid("A3", 0, 2, 1, 2)])
+            .unwrap_err()
+            .contains("out of the grid"));
         assert!(validate_bin_grid(2, 3, &[grid("C1", 2, 0, 1, 1)]).is_err());
         assert!(validate_bin_grid(2, 3, &[grid("A1", 0, 0, 0, 1)]).is_err());
         // The same code two times, with a different case.
-        let twice = vec![grid("a1", 0, 0, 1, 1), GridBin { id: "x".into(), ..grid("A1", 0, 1, 1, 1) }];
-        assert!(validate_bin_grid(2, 3, &twice).unwrap_err().contains("two times"));
+        let twice = vec![
+            grid("a1", 0, 0, 1, 1),
+            GridBin {
+                id: "x".into(),
+                ..grid("A1", 0, 1, 1, 1)
+            },
+        ];
+        assert!(validate_bin_grid(2, 3, &twice)
+            .unwrap_err()
+            .contains("two times"));
         // Size limits.
         assert!(validate_bin_grid(0, 3, &[]).is_err());
         assert!(validate_bin_grid(27, 3, &[]).is_err());
@@ -670,10 +928,20 @@ mod tests {
         assert_eq!(plan.remove, vec!["A2".to_string()]);
         assert!(plan.create.is_empty());
         // Grow again after a clip: the cells that the bin lost come back as new bins.
-        let clipped: Vec<GridBin> = vec![grid("A1", 0, 0, 1, 1), grid("A2", 0, 1, 2, 1), grid("B1", 1, 0, 1, 1)];
-        assert_eq!(resize_unit(&clipped, 2, 3).unwrap().create, vec![(0, 2), (1, 2)]);
+        let clipped: Vec<GridBin> = vec![
+            grid("A1", 0, 0, 1, 1),
+            grid("A2", 0, 1, 2, 1),
+            grid("B1", 1, 0, 1, 1),
+        ];
+        assert_eq!(
+            resize_unit(&clipped, 2, 3).unwrap().create,
+            vec![(0, 2), (1, 2)]
+        );
         // No change.
-        assert_eq!(resize_unit(&full_grid(2, 2), 2, 2).unwrap(), ResizePlan::default());
+        assert_eq!(
+            resize_unit(&full_grid(2, 2), 2, 2).unwrap(),
+            ResizePlan::default()
+        );
         assert!(resize_unit(&full_grid(2, 2), 0, 2).is_err());
         assert!(resize_unit(&full_grid(2, 2), 2, 31).is_err());
     }
@@ -681,17 +949,32 @@ mod tests {
     #[test]
     fn merge_and_split_rules() {
         let bins = full_grid(3, 3);
-        let pick = |ids: &[&str]| -> Vec<GridBin> { bins.iter().filter(|b| ids.contains(&b.id.as_str())).cloned().collect() };
+        let pick = |ids: &[&str]| -> Vec<GridBin> {
+            bins.iter()
+                .filter(|b| ids.contains(&b.id.as_str()))
+                .cloned()
+                .collect()
+        };
         assert_eq!(merge_rect(&pick(&["A1", "A2"])), Ok((0, 0, 1, 2)));
-        assert_eq!(merge_rect(&pick(&["B2", "B3", "C2", "C3"])), Ok((1, 1, 2, 2)));
+        assert_eq!(
+            merge_rect(&pick(&["B2", "B3", "C2", "C3"])),
+            Ok((1, 1, 2, 2))
+        );
         // An L shape and two cells that do not touch are not rectangles.
         assert!(merge_rect(&pick(&["A1", "A2", "B1"])).is_err());
         assert!(merge_rect(&pick(&["A1", "A3"])).is_err());
         assert!(merge_rect(&pick(&["A1"])).is_err());
         // A merged bin plus a cell make a larger rectangle.
-        let merged = vec![grid("A1", 0, 0, 2, 1), grid("A2", 0, 1, 1, 1), grid("B2", 1, 1, 1, 1)];
+        let merged = vec![
+            grid("A1", 0, 0, 2, 1),
+            grid("A2", 0, 1, 1, 1),
+            grid("B2", 1, 1, 1, 1),
+        ];
         assert_eq!(merge_rect(&merged), Ok((0, 0, 2, 2)));
-        assert_eq!(split_cells(&grid("A1", 0, 0, 2, 2)), vec![(0, 1), (1, 0), (1, 1)]);
+        assert_eq!(
+            split_cells(&grid("A1", 0, 0, 2, 2)),
+            vec![(0, 1), (1, 0), (1, 1)]
+        );
         assert!(split_cells(&grid("A1", 0, 0, 1, 1)).is_empty());
     }
 
@@ -706,7 +989,13 @@ mod tests {
         assert_eq!(short_code_from_name("7"), "7");
         assert_eq!(short_code_from_name(""), "U");
         assert_eq!(short_code_from_name("Top shelf near the door"), "TSNT");
-        for name in ["Cabinet 3", "A very long name 123456", "x", "Fridge-2", "ab cd ef gh ij"] {
+        for name in [
+            "Cabinet 3",
+            "A very long name 123456",
+            "x",
+            "Fridge-2",
+            "ab cd ef gh ij",
+        ] {
             let code = short_code_from_name(name);
             assert!(validate_short_code(&code).is_ok(), "{name} -> {code}");
         }
@@ -715,8 +1004,14 @@ mod tests {
     #[test]
     fn scan_codes() {
         assert_eq!(bin_scan_code("Cab 2", "B3"), "LOC:Cab 2:B3");
-        assert_eq!(parse_bin_scan_code("LOC:Cab 2:B3"), Some(("Cab 2".into(), "B3".into())));
-        assert_eq!(parse_bin_scan_code(" loc:F:a1 "), Some(("F".into(), "a1".into())));
+        assert_eq!(
+            parse_bin_scan_code("LOC:Cab 2:B3"),
+            Some(("Cab 2".into(), "B3".into()))
+        );
+        assert_eq!(
+            parse_bin_scan_code(" loc:F:a1 "),
+            Some(("F".into(), "a1".into()))
+        );
         assert_eq!(parse_bin_scan_code("8901000000035"), None);
         assert_eq!(parse_bin_scan_code("LOC:B3"), None);
         assert_eq!(parse_bin_scan_code("LOC::B3"), None);
@@ -725,7 +1020,13 @@ mod tests {
 
     #[test]
     fn rack_text() {
-        let slot = |unit: &str, slot: u32, is_locked: bool| Some(RackSlot { unit: unit.into(), slot, is_locked });
+        let slot = |unit: &str, slot: u32, is_locked: bool| {
+            Some(RackSlot {
+                unit: unit.into(),
+                slot,
+                is_locked,
+            })
+        };
         assert_eq!(parse_rack_text("A1"), slot("A", 1, false));
         assert_eq!(parse_rack_text("a-1"), slot("A", 1, false));
         assert_eq!(parse_rack_text("Rack B 12"), slot("B", 12, false));

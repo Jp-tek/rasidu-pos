@@ -4,9 +4,9 @@
 mod admin;
 mod bill_edit;
 mod catalog;
-mod expiry;
 mod checkout;
 pub mod db;
+mod expiry;
 mod foundation;
 mod import_export;
 mod inventory;

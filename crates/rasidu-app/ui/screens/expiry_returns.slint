@@ -1,0 +1,181 @@
+// Expiry returns: lots that expire soon or have expired, grouped by supplier. The user selects
+// lots and returns them to the supplier. The Credits tab records the credit that the supplier gives.
+// Controller: src/screens/expiry_returns.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Surface } from "../components/base.slint";
+import { Select } from "../components/inputs.slint";
+import { Tabs, TabItem, FilterChip } from "../components/nav.slint";
+import { Banner } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Field, Stat } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
+
+export global ExpiryReturnsState {
+    in property <bool> can-edit;
+    in property <[TabItem]> tabs;
+    in-out property <string> tab: "lots";
+    callback tab-changed();
+
+    // Lots
+    in property <bool> loading;
+    in-out property <string> window: "90 days";
+    in-out property <bool> show-expired: true;
+    in property <GridSpec> spec;
+    in property <[GridRow]> rows;
+    in-out property <int> focus-row;
+    in-out property <int> focus-col;
+    in-out property <int> focus-seq;
+    in property <string> n-selected;
+    in property <string> n-suppliers;
+    in property <string> total;
+    in property <string> expired-value;
+    in property <string> error;
+    in property <bool> saving;
+    callback refresh();
+    callback cell-edited(int, int, string);
+    callback cell-accepted(int, int);
+    callback toggled(int, bool);
+    callback header-action(int);
+    callback create();
+    callback select-expired();
+
+    // Credits
+    in property <TableSpec> c-spec;
+    in property <[TableRow]> c-rows;
+    in property <[string]> c-tag-texts;
+    in property <[int]> c-tag-tones;
+    in property <bool> c-loading;
+    in property <string> c-count-text;
+    in property <string> c-open-total;
+    callback c-open(int);
+    callback open-purchases();
+}
+
+component LotsView inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        spacing: Theme.s3;
+        Field {
+            label: "Expires within";
+            horizontal-stretch: 0;
+            Select {
+                width: Theme.compact ? 300px : 340px;
+                label: "Expires within";
+                options: ["30 days", "60 days", "90 days", "180 days"];
+                value: ExpiryReturnsState.window;
+                selected(v) => { ExpiryReturnsState.window = v; ExpiryReturnsState.refresh(); }
+            }
+        }
+        VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+            FilterChip {
+                text: "Show expired lots";
+                checked: ExpiryReturnsState.show-expired;
+                toggled(v) => { ExpiryReturnsState.show-expired = v; ExpiryReturnsState.refresh(); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if ExpiryReturnsState.can-edit: VerticalLayout {
+            alignment: end;
+            horizontal-stretch: 0;
+            Btn { text: "Select expired"; icon: "check"; kind: "ghost"; clicked => { ExpiryReturnsState.select-expired(); } }
+        }
+    }
+    if ExpiryReturnsState.error != "": Banner { tone: 2; text: ExpiryReturnsState.error; }
+    EditGrid {
+        vertical-stretch: 1;
+        label: "Lots that expire";
+        spec: ExpiryReturnsState.spec;
+        rows: ExpiryReturnsState.rows;
+        checkable: ExpiryReturnsState.can-edit;
+        hint: "Select the lots to send back. Change the quantity of a lot when you return a part of it.";
+        focus-row <=> ExpiryReturnsState.focus-row;
+        focus-col <=> ExpiryReturnsState.focus-col;
+        focus-seq <=> ExpiryReturnsState.focus-seq;
+        empty-icon: "calendar-x";
+        empty-title: ExpiryReturnsState.loading ? "Loading…" : "No lot to return";
+        empty-text: ExpiryReturnsState.loading ? "" : "No lot with stock expires in this time. Choose a longer time, or open Inventory to see all lots.";
+        empty-action: ExpiryReturnsState.loading ? "" : "Show 180 days";
+        empty-action-clicked => { ExpiryReturnsState.window = "180 days"; ExpiryReturnsState.refresh(); }
+        edited(r, c, t) => { ExpiryReturnsState.cell-edited(r, c, t); }
+        accepted(r, c) => { ExpiryReturnsState.cell-accepted(r, c); }
+        toggled(r, v) => { ExpiryReturnsState.toggled(r, v); }
+        header-action(r) => { ExpiryReturnsState.header-action(r); }
+    }
+    Surface {
+        height: Theme.compact ? 50px : 58px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            Stat { label: "Lots selected"; value: ExpiryReturnsState.n-selected; }
+            Stat { label: "Debit notes to make"; value: ExpiryReturnsState.n-suppliers; }
+            Stat { label: "Expired stock at cost"; value: ExpiryReturnsState.expired-value; tone: ExpiryReturnsState.expired-value == "₹0.00" ? 0 : 2; }
+            Rectangle { horizontal-stretch: 1; }
+            Stat { label: "Selected, at cost"; value: ExpiryReturnsState.total; strong: true; end: true; }
+        }
+    }
+}
+
+component CreditsView inherits VerticalLayout {
+    spacing: Theme.gap;
+    Surface {
+        height: Theme.compact ? 50px : 58px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            Stat { label: "Returns"; value: ExpiryReturnsState.c-count-text; }
+            Rectangle { horizontal-stretch: 1; }
+            Stat { label: "Credit not received yet"; value: ExpiryReturnsState.c-open-total; tone: ExpiryReturnsState.c-open-total == "₹0.00" ? 0 : 4; strong: true; end: true; }
+        }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Returns to suppliers";
+        spec: ExpiryReturnsState.c-spec;
+        rows: ExpiryReturnsState.c-rows;
+        tag-column: 6;
+        tag-texts: ExpiryReturnsState.c-tag-texts;
+        tag-tones: ExpiryReturnsState.c-tag-tones;
+        loading: ExpiryReturnsState.c-loading;
+        empty-icon: "undo-2";
+        empty-title: "No returns yet";
+        empty-text: "When you send lots back to a supplier, the debit note shows here. Select a note to record the credit that the supplier gives.";
+        empty-action: "Return expiring lots";
+        empty-action-clicked => { ExpiryReturnsState.tab = "lots"; ExpiryReturnsState.tab-changed(); }
+        row-actions: ExpiryReturnsState.can-edit ? [{ id: "credit", label: "Record credit", icon: "banknote" }] : [];
+        row-activated(i) => { ExpiryReturnsState.c-open(i); }
+        row-action(a, id) => { ExpiryReturnsState.c-open(self.selected); }
+    }
+}
+
+export component ExpiryReturnsScreen inherits Rectangle {
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            title: "Expiry returns";
+            subtitle: "Send lots that expire soon back to the supplier, and record the credit.";
+            if ExpiryReturnsState.can-edit && ExpiryReturnsState.tab == "lots": VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: ExpiryReturnsState.saving ? "Saving…" : "Return selected lots";
+                    icon: "undo-2";
+                    kind: "primary";
+                    enabled: !ExpiryReturnsState.saving && ExpiryReturnsState.n-selected != "0";
+                    clicked => { ExpiryReturnsState.create(); }
+                }
+            }
+        }
+        Tabs {
+            tabs: ExpiryReturnsState.tabs;
+            current: ExpiryReturnsState.tab;
+            selected(id) => { ExpiryReturnsState.tab = id; ExpiryReturnsState.tab-changed(); }
+        }
+        if ExpiryReturnsState.tab == "lots": LotsView { vertical-stretch: 1; }
+        if ExpiryReturnsState.tab == "credits": CreditsView { vertical-stretch: 1; }
+    }
+}

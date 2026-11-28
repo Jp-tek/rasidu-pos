@@ -4,7 +4,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { TableRow } from "../state.slint";
-import { IconBtn, Muted } from "base.slint";
+import { IconBtn, Muted, Tag } from "base.slint";
 import { EmptyState, Skeleton } from "feedback.slint";
 import { Pagination } from "nav.slint";
 
@@ -36,6 +36,11 @@ export component Table inherits Rectangle {
     in property <string> label;
     // false = no border and no radius, for a table that fills a Card.
     in property <bool> framed: true;
+    // Optional status tags (added by agent U2). The cells of column `tag-column` stay empty in `rows`;
+    // `tag-texts` and `tag-tones` have one entry for each row. Tone: 0 neutral, 1 info, 2 error, 3 success, 4 warning.
+    in property <int> tag-column: -1;
+    in property <[string]> tag-texts;
+    in property <[int]> tag-tones;
     callback sort(int);
     callback row-selected(int);
     callback row-activated(int);
@@ -134,6 +139,7 @@ export component Table inherits Rectangle {
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: r.cells[0];
                 accessible-item-selected: i == root.selected;
+                accessible-action-default => { root.row-selected(i); root.row-activated(i); }
                 rta := TouchArea {
                     clicked => {
                         root.selected = i;
@@ -150,6 +156,15 @@ export component Table inherits Rectangle {
                     horizontal-alignment: root.spec.columns[j].right ? right : left;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                if root.tag-column >= 0 && i < root.tag-texts.length && root.tag-texts[i] != "": HorizontalLayout {
+                    x: root.side + root.tag-column * root.gap + (root.tag-column == 0 ? 0px : root.x-of(root.tag-column));
+                    width: root.col-width(root.tag-column);
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Tag { text: root.tag-texts[i]; tone: root.tag-tones[i]; }
+                    }
                 }
                 if root.row-actions.length > 0 && (rta.has-hover || i == root.selected): HorizontalLayout {
                     x: parent.width - root.actions-width - root.side;

@@ -125,8 +125,13 @@ mod tests {
     fn matrix() {
         assert!(has_permission(RoleKind::Owner, ADMIN_MANAGE));
         for perm in [SALE_EDIT_ANY, LOCATION_MANAGE] {
-            assert!(has_permission(RoleKind::Owner, perm) && has_permission(RoleKind::Manager, perm));
-            assert!(!has_permission(RoleKind::Cashier, perm) && !has_permission(RoleKind::Accountant, perm));
+            assert!(
+                has_permission(RoleKind::Owner, perm) && has_permission(RoleKind::Manager, perm)
+            );
+            assert!(
+                !has_permission(RoleKind::Cashier, perm)
+                    && !has_permission(RoleKind::Accountant, perm)
+            );
         }
         assert!(!has_permission(RoleKind::Manager, ADMIN_MANAGE));
         assert!(has_permission(RoleKind::Manager, SALE_VOID));

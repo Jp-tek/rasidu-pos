@@ -1,0 +1,537 @@
+// Purchases: list, bill entry as an editable grid, bill detail, and return to the supplier.
+// Controller: src/screens/purchases.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField, Check } from "../components/inputs.slint";
+import { DateField } from "../components/form.slint";
+import { FilterChip, SplitButton } from "../components/nav.slint";
+import { Banner } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Field, Stat } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow, GridCol } from "../components/edit_grid.slint";
+import { ProductPick, SupplierPick, ProductPicker, SupplierPicker } from "../components/product_picker.slint";
+
+export { GridSpec, GridRow, GridCol, ProductPick, SupplierPick }
+
+export global PurchasesState {
+    // "list" | "entry" | "detail" | "return"
+    in-out property <string> view: "list";
+    in property <bool> can-edit;
+
+    // List
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <bool> loading;
+    in property <string> count-text;
+    in property <int> page;
+    in property <int> page-count;
+    in-out property <string> query;
+    in-out property <string> from;
+    in-out property <string> to;
+    // "all" | "bills" | "opening"
+    in-out property <string> kind: "all";
+    in property <string> n-all;
+    in property <string> n-bills;
+    in property <string> n-opening;
+    callback filter();
+    callback page-changed(int);
+    callback open(int);
+    callback open-id(string);
+    callback new-purchase();
+    callback new-opening();
+    callback new-return();
+    callback import-opening();
+
+    // Entry
+    in property <string> entry-title;
+    in property <string> entry-note;
+    in property <bool> opening;
+    // true = the supplier comes from a purchase order and cannot change.
+    in property <bool> supplier-locked;
+    in-out property <string> supplier-text;
+    in property <string> supplier-error;
+    in-out property <string> invoice-no;
+    in property <string> invoice-error;
+    in-out property <string> invoice-date;
+    in property <GridSpec> grid-spec;
+    in property <[GridRow]> lines;
+    in-out property <int> focus-row;
+    in-out property <int> focus-col;
+    in-out property <int> focus-seq;
+    in property <string> hint;
+    // One text for each line: product, tax rate, MRP and stock. The bottom strip shows it for the current row.
+    in property <[string]> notes;
+    in property <string> t-lines;
+    in property <string> t-qty;
+    in property <string> t-taxable;
+    in property <string> t-tax;
+    in property <string> t-total;
+    in-out property <string> entered-total;
+    in property <string> entered-error;
+    in-out property <string> paid;
+    in property <string> paid-error;
+    // Warning text when the lines and the invoice total differ by more than one rupee. Empty = no warning.
+    in property <string> mismatch;
+    // Text when lines change the price or the MRP of a product. Empty = no change.
+    in property <string> price-note;
+    in-out property <bool> update-prices: true;
+    in property <bool> saving;
+    in property <string> save-error;
+    callback supplier-picked(string, string);
+    callback new-supplier();
+    callback cell-edited(int, int, string);
+    callback cell-accepted(int, int);
+    callback product-picked(int, int, string);
+    callback remove-line(int);
+    callback add-line();
+    callback totals-edited();
+    callback resized(int);
+    callback save();
+    callback cancel();
+
+    // Detail
+    in property <string> d-title;
+    in property <string> d-sub;
+    in property <string> d-date;
+    in property <string> d-lines;
+    in property <string> d-taxable;
+    in property <string> d-tax;
+    in property <string> d-total;
+    in property <string> d-paid;
+    in property <bool> d-opening;
+    in property <TableSpec> d-spec;
+    in property <[TableRow]> d-rows;
+    in property <bool> d-loading;
+    callback detail-labels();
+    callback detail-return();
+    callback back();
+
+    // Return to the supplier
+    in-out property <string> r-supplier-text;
+    in property <string> r-supplier-error;
+    in-out property <string> r-reason;
+    in property <GridSpec> r-spec;
+    in property <[GridRow]> r-lines;
+    in-out property <int> r-focus-row;
+    in-out property <int> r-focus-col;
+    in-out property <int> r-focus-seq;
+    in property <string> r-count;
+    in property <string> r-total;
+    in property <bool> r-saving;
+    in property <string> r-error;
+    callback r-supplier-picked(string, string);
+    callback r-product-picked(string);
+    callback r-cell-edited(int, int, string);
+    callback r-cell-accepted(int, int);
+    callback r-remove(int);
+    callback r-save();
+}
+
+component ListView_ inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        title: "Purchases";
+        subtitle: "Supplier bills and opening stock. Each bill adds stock.";
+        if PurchasesState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Return to supplier"; icon: "undo-2"; kind: "ghost"; clicked => { PurchasesState.new-return(); } }
+        }
+        if PurchasesState.can-edit: VerticalLayout {
+            alignment: center;
+            SplitButton {
+                text: "Opening stock";
+                icon: "package-open";
+                kind: "outline";
+                menu-width: 280px;
+                items: [{ id: "import", label: "Import opening stock from CSV", icon: "file-up" }];
+                clicked => { PurchasesState.new-opening(); }
+                picked(id) => { PurchasesState.import-opening(); }
+            }
+        }
+        if PurchasesState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "New purchase"; icon: "plus"; kind: "primary"; clicked => { PurchasesState.new-purchase(); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        search := TextField {
+            icon: "search";
+            placeholder: "Supplier or invoice number";
+            label: "Search purchases";
+            text <=> PurchasesState.query;
+            min-width: 160px;
+            init => { self.focus-input(); }
+            edited => { PurchasesState.filter(); }
+        }
+        DateField {
+            label: "From date";
+            width: Theme.compact ? 170px : 190px;
+            value <=> PurchasesState.from;
+            changed(v) => { PurchasesState.filter(); }
+        }
+        DateField {
+            label: "To date";
+            width: Theme.compact ? 170px : 190px;
+            value <=> PurchasesState.to;
+            changed(v) => { PurchasesState.filter(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: start;
+        FilterChip {
+            text: "All";
+            count: PurchasesState.n-all;
+            checked: PurchasesState.kind == "all";
+            toggled => { PurchasesState.kind = "all"; PurchasesState.filter(); }
+        }
+        FilterChip {
+            text: "Supplier bills";
+            count: PurchasesState.n-bills;
+            checked: PurchasesState.kind == "bills";
+            toggled => { PurchasesState.kind = "bills"; PurchasesState.filter(); }
+        }
+        FilterChip {
+            text: "Opening stock";
+            count: PurchasesState.n-opening;
+            checked: PurchasesState.kind == "opening";
+            toggled => { PurchasesState.kind = "opening"; PurchasesState.filter(); }
+        }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Purchases";
+        spec: PurchasesState.spec;
+        rows: PurchasesState.rows;
+        loading: PurchasesState.loading;
+        count-text: PurchasesState.count-text;
+        page: PurchasesState.page;
+        page-count: PurchasesState.page-count;
+        empty-icon: "truck";
+        empty-title: PurchasesState.query != "" || PurchasesState.kind != "all" ? "No purchase matches" : "No purchases in these dates";
+        empty-text: PurchasesState.query != "" || PurchasesState.kind != "all" ? "Change the search text, the dates or the filter." : "Enter a supplier bill to add stock. Use opening stock for the stock that you have now.";
+        empty-action: PurchasesState.can-edit && PurchasesState.query == "" ? "New purchase" : "";
+        empty-action-clicked => { PurchasesState.new-purchase(); }
+        row-actions: [{ id: "open", label: "Open the purchase", icon: "chevron-right" }];
+        row-activated(i) => { PurchasesState.open(i); }
+        row-action(a, id) => { PurchasesState.open-id(id); }
+        page-changed(p) => { PurchasesState.page-changed(p); }
+    }
+}
+
+component EntryView inherits Rectangle {
+    changed width => { PurchasesState.resized(self.width / 1px); }
+    init => { PurchasesState.resized(self.width / 1px); }
+    FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
+        focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "s" || e.text == "S")) {
+                PurchasesState.save();
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "n" || e.text == "N")) {
+                PurchasesState.add-line();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
+            PageHeader {
+                back: true;
+                title: PurchasesState.entry-title;
+                subtitle: PurchasesState.entry-note;
+                back-clicked => { PurchasesState.cancel(); }
+                VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add line"; icon: "plus"; kind: "ghost"; key-hint: "Ctrl N"; clicked => { PurchasesState.add-line(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: PurchasesState.saving ? "Saving…" : "Save purchase";
+                        icon: "save";
+                        kind: "primary";
+                        key-hint: "Ctrl S";
+                        enabled: !PurchasesState.saving;
+                        clicked => { PurchasesState.save(); }
+                    }
+                }
+            }
+            // The pickers open over the grid: this row has a higher z.
+            HorizontalLayout {
+                z: 5;
+                spacing: Theme.s3;
+                if !PurchasesState.opening: Field {
+                    label: "Supplier";
+                    error: PurchasesState.supplier-error;
+                    horizontal-stretch: 2;
+                    HorizontalLayout {
+                        spacing: Theme.s1;
+                        sp := SupplierPicker {
+                            text <=> PurchasesState.supplier-text;
+                            enabled: !PurchasesState.supplier-locked;
+                            init => {
+                                if (!PurchasesState.supplier-locked && PurchasesState.supplier-text == "") { self.focus-input(); }
+                            }
+                            picked(id, name) => { PurchasesState.supplier-picked(id, name); }
+                        }
+                        if !PurchasesState.supplier-locked: Btn { text: "New"; icon: "plus"; kind: "outline"; accessible-label: "New supplier"; clicked => { PurchasesState.new-supplier(); } }
+                    }
+                }
+                if PurchasesState.opening: Field {
+                    label: "Source";
+                    horizontal-stretch: 2;
+                    HorizontalLayout {
+                        height: Theme.size-lg;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Tag { text: "Opening stock, no supplier"; icon: "package-open"; tone: 1; }
+                        }
+                    }
+                }
+                Field {
+                    label: PurchasesState.opening ? "Reference (optional)" : "Invoice number";
+                    error: PurchasesState.invoice-error;
+                    horizontal-stretch: 1;
+                    TextField {
+                        label: "Invoice number";
+                        placeholder: PurchasesState.opening ? "Note" : "Number on the supplier bill";
+                        text <=> PurchasesState.invoice-no;
+                        has-error: PurchasesState.invoice-error != "";
+                        edited => { PurchasesState.totals-edited(); }
+                    }
+                }
+                Field {
+                    label: "Invoice date";
+                    horizontal-stretch: 0;
+                    DateField {
+                        label: "Invoice date";
+                        width: Theme.compact ? 170px : 190px;
+                        value <=> PurchasesState.invoice-date;
+                    }
+                }
+            }
+            if PurchasesState.mismatch != "": Banner { tone: 4; text: PurchasesState.mismatch; }
+            if PurchasesState.price-note != "": HorizontalLayout {
+                spacing: Theme.s3;
+                Banner { tone: 1; text: PurchasesState.price-note; horizontal-stretch: 1; }
+                Check {
+                    horizontal-stretch: 0;
+                    width: 250px;
+                    text: "Update the product prices";
+                    checked: PurchasesState.update-prices;
+                    toggled(v) => { PurchasesState.update-prices = v; }
+                }
+            }
+            if PurchasesState.save-error != "": Banner { tone: 2; text: PurchasesState.save-error; }
+            EditGrid {
+                vertical-stretch: 1;
+                label: "Purchase lines";
+                spec: PurchasesState.grid-spec;
+                rows: PurchasesState.lines;
+                removable: true;
+                hint: self.active && self.focus-row < PurchasesState.notes.length && PurchasesState.notes[self.focus-row] != "" ? PurchasesState.notes[self.focus-row] : PurchasesState.hint;
+                suggestions: ProductPick.items;
+                focus-row <=> PurchasesState.focus-row;
+                focus-col <=> PurchasesState.focus-col;
+                focus-seq <=> PurchasesState.focus-seq;
+                empty-icon: "scan-barcode";
+                empty-title: "No lines yet";
+                empty-text: "Add a line, then scan a barcode or type a product name.";
+                empty-action: "Add line";
+                empty-action-clicked => { PurchasesState.add-line(); }
+                edited(r, c, t) => {
+                    if (self.spec.cols[c].kind == "pick") { ProductPick.search(t); }
+                    PurchasesState.cell-edited(r, c, t);
+                }
+                accepted(r, c) => { PurchasesState.cell-accepted(r, c); }
+                picked(r, c, id) => { PurchasesState.product-picked(r, c, id); }
+                remove(r) => { PurchasesState.remove-line(r); }
+            }
+            Surface {
+                height: Theme.compact ? 62px : 70px;
+                accessible-role: groupbox;
+                accessible-label: "Totals";
+                HorizontalLayout {
+                    padding-left: Theme.card-padding;
+                    padding-right: Theme.card-padding;
+                    spacing: Theme.compact ? Theme.s4 : Theme.s6;
+                    Stat { label: "Lines"; value: PurchasesState.t-lines; }
+                    Stat { label: "Quantity"; value: PurchasesState.t-qty; }
+                    Stat { label: "Taxable"; value: PurchasesState.t-taxable; end: true; }
+                    Stat { label: "Tax"; value: PurchasesState.t-tax; end: true; }
+                    Stat { label: "Lines total"; value: PurchasesState.t-total; strong: true; end: true; }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        width: Theme.compact ? 120px : 140px;
+                        Field {
+                            label: "Invoice total";
+                            error: PurchasesState.entered-error;
+                            TextField {
+                                label: "Invoice total";
+                                placeholder: "0.00";
+                                align-end: true;
+                                text <=> PurchasesState.entered-total;
+                                has-error: PurchasesState.entered-error != "";
+                                edited => { PurchasesState.totals-edited(); }
+                            }
+                        }
+                    }
+                    if !PurchasesState.opening: VerticalLayout {
+                        alignment: center;
+                        width: Theme.compact ? 120px : 140px;
+                        Field {
+                            label: "Paid now";
+                            error: PurchasesState.paid-error;
+                            TextField {
+                                label: "Paid now";
+                                placeholder: "0.00";
+                                align-end: true;
+                                text <=> PurchasesState.paid;
+                                has-error: PurchasesState.paid-error != "";
+                                edited => { PurchasesState.totals-edited(); }
+                                accepted => { PurchasesState.save(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DetailView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: PurchasesState.d-title;
+        subtitle: PurchasesState.d-sub;
+        back-clicked => { PurchasesState.back(); }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Print labels"; icon: "tag"; kind: "outline"; clicked => { PurchasesState.detail-labels(); } }
+        }
+        if PurchasesState.can-edit && !PurchasesState.d-opening: VerticalLayout {
+            alignment: center;
+            Btn { text: "Return items"; icon: "undo-2"; kind: "outline"; clicked => { PurchasesState.detail-return(); } }
+        }
+    }
+    Surface {
+        height: Theme.compact ? 58px : 66px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            Stat { label: "Invoice date"; value: PurchasesState.d-date; }
+            Stat { label: "Lines"; value: PurchasesState.d-lines; }
+            Rectangle { horizontal-stretch: 1; }
+            Stat { label: "Taxable"; value: PurchasesState.d-taxable; end: true; }
+            Stat { label: "Tax"; value: PurchasesState.d-tax; end: true; }
+            Stat { label: "Paid"; value: PurchasesState.d-paid; end: true; }
+            Stat { label: "Total"; value: PurchasesState.d-total; strong: true; end: true; }
+        }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Lines of the purchase";
+        spec: PurchasesState.d-spec;
+        rows: PurchasesState.d-rows;
+        loading: PurchasesState.d-loading;
+        empty-title: "No lines";
+    }
+}
+
+component ReturnView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: "Return to supplier";
+        subtitle: "The stock goes out and the dues of the supplier go down. One debit note covers all lines.";
+        back-clicked => { PurchasesState.back(); }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: PurchasesState.r-saving ? "Saving…" : "Make debit note";
+                icon: "save";
+                kind: "primary";
+                enabled: !PurchasesState.r-saving;
+                clicked => { PurchasesState.r-save(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        z: 5;
+        vertical-stretch: 0;
+        height: Theme.size-lg + 24px;
+        spacing: Theme.s3;
+        Field {
+            label: "Supplier";
+            error: PurchasesState.r-supplier-error;
+            SupplierPicker {
+                text <=> PurchasesState.r-supplier-text;
+                init => {
+                    if (PurchasesState.r-supplier-text == "") { self.focus-input(); }
+                }
+                picked(id, name) => { PurchasesState.r-supplier-picked(id, name); }
+            }
+        }
+        Field {
+            label: "Reason";
+            TextField { label: "Reason"; placeholder: "Example: expired, damaged"; text <=> PurchasesState.r-reason; }
+        }
+        Field {
+            label: "Add a product";
+            ProductPicker {
+                placeholder: "Scan or search a product";
+                picked(id, name) => { PurchasesState.r-product-picked(id); }
+            }
+        }
+    }
+    if PurchasesState.r-error != "": Banner { tone: 2; text: PurchasesState.r-error; }
+    EditGrid {
+        vertical-stretch: 1;
+        label: "Lots to return";
+        spec: PurchasesState.r-spec;
+        rows: PurchasesState.r-lines;
+        removable: true;
+        hint: "Type the quantity to return for each lot. A lot without a quantity stays in stock.";
+        focus-row <=> PurchasesState.r-focus-row;
+        focus-col <=> PurchasesState.r-focus-col;
+        focus-seq <=> PurchasesState.r-focus-seq;
+        empty-icon: "undo-2";
+        empty-title: "No lots in the list";
+        empty-text: "Search a product above. Each lot with stock comes into the list.";
+        edited(r, c, t) => { PurchasesState.r-cell-edited(r, c, t); }
+        accepted(r, c) => { PurchasesState.r-cell-accepted(r, c); }
+        remove(r) => { PurchasesState.r-remove(r); }
+    }
+    Surface {
+        height: Theme.compact ? 50px : 58px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            Stat { label: "Lots to return"; value: PurchasesState.r-count; }
+            Rectangle { horizontal-stretch: 1; }
+            Stat { label: "Value at cost, with tax"; value: PurchasesState.r-total; strong: true; end: true; }
+        }
+    }
+}
+
+export component PurchasesScreen inherits Rectangle {
+    if PurchasesState.view == "list": ListView_ { }
+    if PurchasesState.view == "entry": EntryView { }
+    if PurchasesState.view == "detail": DetailView { }
+    if PurchasesState.view == "return": ReturnView { }
+}

@@ -23,6 +23,21 @@ macro_rules! screens {
 
 // --- screens: one line for each screen, in alphabetical order ---
 screens! {
+    bills,
+    customers,
+    expiry_returns,
     home,
+    inventory,
+    labels,
+    locations,
+    offers,
+    products,
+    purchase_orders,
+    purchases,
+    reorder,
+    reports,
     settings,
+    shift,
+    stock_take,
+    suppliers,
 }

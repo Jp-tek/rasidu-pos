@@ -539,7 +539,10 @@ fn allow_negative_stock_off_and_on() {
     assert_eq!(stock(&env, &pen), -1_000);
     // The integrity check finds no problem other than a possible note about the negative lot.
     let problems = be.integrity_check().unwrap();
-    assert!(problems.iter().all(|p| p.contains("negative stock")), "{problems:?}");
+    assert!(
+        problems.iter().all(|p| p.contains("negative stock")),
+        "{problems:?}"
+    );
     // A product without a lot cannot sell, also with the setting on: there is no lot for the movement.
     let ghost = product(&env, "Ghost", 10 * R, 1800, "802");
     assert!(matches!(
@@ -1427,23 +1430,64 @@ fn edited_bill_shows_net_payments_and_void_reverses_the_net() {
     let pen = product(&env, "Pen", 100 * R, 1800, "1601");
     stock_in(&env, &pen, 10_000, 50 * R);
     be.open_shift(&env.ctx, 500 * R).unwrap();
-    let who = be.save_customer(&env.ctx, Customer { name: "Kiran".into(), phone: "9000000006".into(), credit_limit: 1000 * R, ..Customer::default() }).unwrap();
-    let c = CartInput { customer_id: Some(who.id.clone()), ..cart(&pen, 2_000) };
-    let sale = be.complete_sale(&env.ctx, &c, vec![pay(PaymentMode::Khata, 150 * R), pay(PaymentMode::Cash, 50 * R)], "e1").unwrap();
+    let who = be
+        .save_customer(
+            &env.ctx,
+            Customer {
+                name: "Kiran".into(),
+                phone: "9000000006".into(),
+                credit_limit: 1000 * R,
+                ..Customer::default()
+            },
+        )
+        .unwrap();
+    let c = CartInput {
+        customer_id: Some(who.id.clone()),
+        ..cart(&pen, 2_000)
+    };
+    let sale = be
+        .complete_sale(
+            &env.ctx,
+            &c,
+            vec![
+                pay(PaymentMode::Khata, 150 * R),
+                pay(PaymentMode::Cash, 50 * R),
+            ],
+            "e1",
+        )
+        .unwrap();
     assert_eq!(be.sale_version(&sale.id).unwrap(), 1);
-    assert!(matches!(be.sale_version(&"missing".to_string()), Err(ApiError::NotFound(_))));
-    let tenders = |s: &Sale| s.payments.iter().map(|p| (p.mode, p.amount)).collect::<Vec<_>>();
-    assert_eq!(tenders(&sale), vec![(PaymentMode::Khata, 150 * R), (PaymentMode::Cash, 50 * R)]);
+    assert!(matches!(
+        be.sale_version(&"missing".to_string()),
+        Err(ApiError::NotFound(_))
+    ));
+    let tenders = |s: &Sale| {
+        s.payments
+            .iter()
+            .map(|p| (p.mode, p.amount))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tenders(&sale),
+        vec![(PaymentMode::Khata, 150 * R), (PaymentMode::Cash, 50 * R)]
+    );
 
     // Edit 1: three pens. The customer pays the difference of 100 on khata.
     let mut edit = be.sale_edit_input(&env.ctx, &sale.id).unwrap();
     edit.lines[0].qty = 3_000;
-    edit.settlement = vec![SettlementLine { mode: PaymentMode::Khata, amount: 100 * R, ..SettlementLine::default() }];
+    edit.settlement = vec![SettlementLine {
+        mode: PaymentMode::Khata,
+        amount: 100 * R,
+        ..SettlementLine::default()
+    }];
     edit.reason = "One more pen".into();
     be.sale_edit_commit(&env.ctx, edit, "e2").unwrap();
     // One line for each tender with the net amount, not one line for each payment row.
     let after = be.sale(&sale.id).unwrap();
-    assert_eq!(tenders(&after), vec![(PaymentMode::Khata, 250 * R), (PaymentMode::Cash, 50 * R)]);
+    assert_eq!(
+        tenders(&after),
+        vec![(PaymentMode::Khata, 250 * R), (PaymentMode::Cash, 50 * R)]
+    );
     assert_eq!(be.sale_version(&sale.id).unwrap(), 2);
     assert_eq!(be.customer(&who.id).unwrap().khata_balance, 250 * R);
 
@@ -1458,27 +1502,64 @@ fn edited_bill_shows_net_payments_and_void_reverses_the_net() {
     let after = be.sale(&sale.id).unwrap();
     assert_eq!(be.sale_version(&sale.id).unwrap(), 3);
     assert_eq!(after.preview.grand_total, 100 * R);
-    assert_eq!(after.payments.iter().map(|p| p.amount).sum::<i64>(), 100 * R);
+    assert_eq!(
+        after.payments.iter().map(|p| p.amount).sum::<i64>(),
+        100 * R
+    );
     // No tender is there two times, and no tender has a zero amount.
     assert!(after.payments.iter().all(|p| p.amount != 0));
-    let mut modes: Vec<String> = after.payments.iter().map(|p| format!("{:?}{}", p.mode, p.reference)).collect();
+    let mut modes: Vec<String> = after
+        .payments
+        .iter()
+        .map(|p| format!("{:?}{}", p.mode, p.reference))
+        .collect();
     modes.sort();
     modes.dedup();
     assert_eq!(modes.len(), after.payments.len());
     let khata_before_void = be.customer(&who.id).unwrap().khata_balance;
-    assert_eq!(khata_before_void, after.payments.iter().filter(|p| p.mode == PaymentMode::Khata).map(|p| p.amount).sum::<i64>());
+    assert_eq!(
+        khata_before_void,
+        after
+            .payments
+            .iter()
+            .filter(|p| p.mode == PaymentMode::Khata)
+            .map(|p| p.amount)
+            .sum::<i64>()
+    );
 
     // Void: stock, khata, and the shift totals go back to the start.
-    let voided = be.void_sale(&env.ctx, &sale.id, "Customer cancelled").unwrap();
+    let voided = be
+        .void_sale(&env.ctx, &sale.id, "Customer cancelled")
+        .unwrap();
     assert_eq!(voided.status, "VOIDED");
     assert_eq!(stock(&env, &pen), 10_000);
     assert_eq!(be.customer(&who.id).unwrap().khata_balance, 0);
     let shift = be.current_shift(&env.ctx).unwrap().unwrap();
-    let expected = |m: PaymentMode| shift.totals.iter().find(|t| t.mode == m).map(|t| t.expected).unwrap_or(0);
-    assert_eq!((expected(PaymentMode::Cash), expected(PaymentMode::Khata), shift.bill_count), (500 * R, 0, 0));
+    let expected = |m: PaymentMode| {
+        shift
+            .totals
+            .iter()
+            .find(|t| t.mode == m)
+            .map(|t| t.expected)
+            .unwrap_or(0)
+    };
+    assert_eq!(
+        (
+            expected(PaymentMode::Cash),
+            expected(PaymentMode::Khata),
+            shift.bill_count
+        ),
+        (500 * R, 0, 0)
+    );
     // Each khata entry has one positive side. The integrity check needs no exception.
     let ledger = be.customer_ledger(&who.id, "", "").unwrap();
-    assert!(ledger.iter().all(|e| e.debit >= 0 && e.credit >= 0), "{ledger:?}");
-    assert_eq!(ledger.iter().filter(|e| e.kind == "SALE_VOID").count(), if khata_before_void == 0 { 0 } else { 1 });
+    assert!(
+        ledger.iter().all(|e| e.debit >= 0 && e.credit >= 0),
+        "{ledger:?}"
+    );
+    assert_eq!(
+        ledger.iter().filter(|e| e.kind == "SALE_VOID").count(),
+        if khata_before_void == 0 { 0 } else { 1 }
+    );
     assert!(be.integrity_check().unwrap().is_empty());
 }

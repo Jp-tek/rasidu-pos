@@ -578,6 +578,55 @@ pub(crate) fn export_gstr1_json(
                 "itms": item_list(&items)
             }));
         }
+        // Credit notes to unregistered buyers. A large inter-state bill (B2CL) gets a note in `cdnur`.
+        // The notes of the other bills reduce the `b2cs` table, like the bills they undo.
+        let mut st = conn
+            .prepare(
+                "SELECT r.id, r.credit_note_no, substr(r.at, 1, 10), r.total, s.place_of_supply, s.is_inter_state, s.grand_total FROM sale_return r
+                 JOIN sale s ON s.id = r.sale_id
+                 WHERE s.buyer_gstin = '' AND s.invoice_type = 'TAX_INVOICE' AND r.store_id = ?1 AND substr(r.at, 1, 10) >= ?2 AND substr(r.at, 1, 10) <= ?3 ORDER BY r.at",
+            )
+            .map_err(internal)?;
+        let plain_notes = st
+            .query_map(params![ctx.store_id, f, t], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, bool>(5)?,
+                    r.get::<_, i64>(6)?,
+                ))
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        let mut cdnur: Vec<serde_json::Value> = Vec::new();
+        for (id, no, date, total, pos, inter, sale_total) in plain_notes {
+            let pos = if pos.is_empty() { state.clone() } else { pos };
+            let items = note_items
+                .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+                .map_err(internal)?
+                .collect::<Result<Vec<TaxRow>, _>>()
+                .map_err(internal)?;
+            if inter && sale_total > B2CL_LIMIT {
+                cdnur.push(serde_json::json!({
+                    "typ": "B2CL", "ntty": "C", "nt_num": no, "nt_dt": gst_date(&date), "val": jnum(total), "pos": pos,
+                    "itms": item_list(&items)
+                }));
+            } else {
+                let ty = if inter { "INTER" } else { "INTRA" }.to_string();
+                for (rt, tx, ig, cg, sg, cs) in items {
+                    let e = b2cs.entry((ty.clone(), pos.clone(), rt)).or_insert([0; 5]);
+                    e[0] -= tx;
+                    e[1] -= ig;
+                    e[2] -= cg;
+                    e[3] -= sg;
+                    e[4] -= cs;
+                }
+            }
+        }
         // HSN summary, net of credit notes.
         let mut hsn: std::collections::BTreeMap<(String, i64), (String, String, [i64; 7])> = Default::default();
         let mut add = |sql: &str, sign: i64| -> ApiResult<()> {
@@ -631,6 +680,7 @@ pub(crate) fn export_gstr1_json(
                 "sply_ty": ty, "pos": pos, "typ": "OE", "rt": jrate(rt), "txval": jnum(v[0]), "iamt": jnum(v[1]), "camt": jnum(v[2]), "samt": jnum(v[3]), "csamt": jnum(v[4])
             })).collect::<Vec<_>>(),
             "cdnr": party(cdnr, "ctin", "nt"),
+            "cdnur": cdnur,
             "hsn": {"data": hsn.into_iter().enumerate().map(|(i, ((code, rt), (name, unit, v)))| serde_json::json!({
                 "num": i + 1, "hsn_sc": code, "desc": name, "uqc": uqc(&unit), "qty": serde_json::Value::String(format!("{NUM}{}", rasidu_core::money::format_qty(v[0]))),
                 "rt": jrate(rt), "txval": jnum(v[1]), "iamt": jnum(v[2]), "camt": jnum(v[3]), "samt": jnum(v[4]), "csamt": jnum(v[5]), "val": jnum(v[6])
@@ -696,7 +746,21 @@ fn tally_voucher(
         p = xml_escape(party),
         r = xml_escape(narration),
     ));
-    for (l, a) in entries {
+    // Tally reads amounts in paise. Round each entry first. Then the "Round Off" entry takes the rest,
+    // so the voucher always balances after the rounding.
+    let paise = |m: Micros| rasidu_core::money::mul_div_round(m, 1, 10_000) * 10_000;
+    let mut rounded: Vec<(String, Micros)> = entries
+        .iter()
+        .map(|(l, a)| (l.clone(), paise(*a)))
+        .collect();
+    let diff: Micros = rounded.iter().map(|(_, a)| *a).sum();
+    if diff != 0 {
+        match rounded.iter_mut().find(|(l, _)| l == "Round Off") {
+            Some(e) => e.1 -= diff,
+            None => rounded.push(("Round Off".into(), -diff)),
+        }
+    }
+    for (l, a) in &rounded {
         tally_ledger(out, l, *a);
     }
     out.push_str("    </VOUCHER>\n   </TALLYMESSAGE>\n");
@@ -755,6 +819,41 @@ pub(crate) fn export_tally_xml(
                 ("Output IGST".into(), -ig),
                 ("Output Cess".into(), -cs),
                 ("Round Off".into(), -rest),
+            ]);
+        }
+        // Credit notes of sale returns. Each one undoes the sales and tax of the returned items.
+        let mut st = conn
+            .prepare(
+                "SELECT substr(r.at, 1, 10), r.credit_note_no, s.customer_name, r.total,
+                 COALESCE(SUM(x.taxable), 0), COALESCE(SUM(x.cgst), 0), COALESCE(SUM(x.sgst), 0), COALESCE(SUM(x.igst), 0), COALESCE(SUM(x.cess), 0)
+                 FROM sale_return r JOIN sale s ON s.id = r.sale_id LEFT JOIN sale_return_line x ON x.sale_return_id = r.id
+                 WHERE r.store_id = ?1 AND substr(r.at, 1, 10) >= ?2 AND substr(r.at, 1, 10) <= ?3
+                 GROUP BY r.id ORDER BY r.at",
+            )
+            .map_err(internal)?;
+        let rows = st
+            .query_map(params![ctx.store_id, f, t], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    [r.get::<_, i64>(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?],
+                ))
+            })
+            .map_err(internal)?;
+        for r in rows {
+            let (date, no, cust, v) = r.map_err(internal)?;
+            let party = if cust.is_empty() { "Cash".to_string() } else { cust };
+            let [total, taxable, cg, sg, ig, cs] = v;
+            let rest = total - taxable - cg - sg - ig - cs;
+            tally_voucher(&mut out, "Credit Note", &date, &no, &party, "", &[
+                ("Sales Return".into(), taxable),
+                ("Output CGST".into(), cg),
+                ("Output SGST".into(), sg),
+                ("Output IGST".into(), ig),
+                ("Output Cess".into(), cs),
+                ("Round Off".into(), rest),
+                (party.clone(), -total),
             ]);
         }
         // Purchases (not opening stock).
@@ -830,7 +929,13 @@ pub(crate) fn export_tally_xml(
 /// Rows: 3.1(a) taxable outward supplies, 3.1(c) nil-rated supplies, 3.2 inter-state supplies to
 /// unregistered persons by place of supply, 4(A)(5) ITC from purchases, 4(B)(2) ITC reversed by debit notes.
 /// ITC split: IGST when the supplier state differs from the store state, else half CGST and half SGST.
-pub(crate) fn export_gstr3b_csv(db: &Db, ctx: &Ctx, from: &str, to: &str, path: &str) -> ApiResult<()> {
+pub(crate) fn export_gstr3b_csv(
+    db: &Db,
+    ctx: &Ctx,
+    from: &str,
+    to: &str,
+    path: &str,
+) -> ApiResult<()> {
     crate::admin::check(db, ctx, rasidu_core::perm::REPORTS_VIEW)?;
     let (f, t) = date_bounds(from, to);
     let csv = db.with_conn(|conn| {

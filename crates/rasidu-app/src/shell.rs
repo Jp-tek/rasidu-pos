@@ -33,50 +33,140 @@ const fn nav(
     perm: Option<&'static str>,
     key: &'static str,
 ) -> NavDef {
-    NavDef { id, label, icon, group, perm, key }
+    NavDef {
+        id,
+        label,
+        icon,
+        group,
+        perm,
+        key,
+    }
 }
 
 /// The navigation catalogue. The order is the order in the sidebar.
 /// A screen id is the name of its Rust module in `src/screens/`.
 pub const NAV: &[NavDef] = &[
-    nav("sell", "Checkout", "shopping-cart", "Sell", Some(perm::SALE_CREATE), "F12"),
+    nav(
+        "sell",
+        "Checkout",
+        "shopping-cart",
+        "Sell",
+        Some(perm::SALE_CREATE),
+        "F12",
+    ),
     nav("bills", "Bills", "receipt-text", "Sell", None, ""),
     nav("shift", "Shift", "clock", "Sell", Some(perm::SHIFT_USE), ""),
-    nav("products", "Products", "package", "Stock", Some(perm::CATALOG_VIEW), ""),
-    nav("inventory", "Inventory", "boxes", "Stock", Some(perm::STOCK_VIEW), ""),
-    nav("locations", "Locations", "map-pin", "Stock", Some(perm::STOCK_VIEW), ""),
-    nav("stock_take", "Stock take", "clipboard-check", "Stock", Some(perm::STOCK_ADJUST), ""),
-    nav("labels", "Labels", "tag", "Stock", Some(perm::CATALOG_VIEW), ""),
-    nav("purchases", "Purchases", "truck", "Buy", Some(perm::PURCHASE_VIEW), ""),
-    nav("purchase_orders", "Purchase orders", "clipboard-list", "Buy", Some(perm::PURCHASE_VIEW), ""),
-    nav("reorder", "Reorder", "repeat", "Buy", Some(perm::PURCHASE_VIEW), ""),
-    nav("suppliers", "Suppliers", "building", "Buy", Some(perm::PURCHASE_VIEW), ""),
-    nav("expiry_returns", "Expiry returns", "calendar-x", "Buy", Some(perm::PURCHASE_VIEW), ""),
+    nav(
+        "products",
+        "Products",
+        "package",
+        "Stock",
+        Some(perm::CATALOG_VIEW),
+        "",
+    ),
+    nav(
+        "inventory",
+        "Inventory",
+        "boxes",
+        "Stock",
+        Some(perm::STOCK_VIEW),
+        "",
+    ),
+    nav(
+        "locations",
+        "Locations",
+        "map-pin",
+        "Stock",
+        Some(perm::STOCK_VIEW),
+        "",
+    ),
+    nav(
+        "stock_take",
+        "Stock take",
+        "clipboard-check",
+        "Stock",
+        Some(perm::STOCK_ADJUST),
+        "",
+    ),
+    nav(
+        "labels",
+        "Labels",
+        "tag",
+        "Stock",
+        Some(perm::CATALOG_VIEW),
+        "",
+    ),
+    nav(
+        "purchases",
+        "Purchases",
+        "truck",
+        "Buy",
+        Some(perm::PURCHASE_VIEW),
+        "",
+    ),
+    nav(
+        "purchase_orders",
+        "Purchase orders",
+        "clipboard-list",
+        "Buy",
+        Some(perm::PURCHASE_VIEW),
+        "",
+    ),
+    nav(
+        "reorder",
+        "Reorder",
+        "repeat",
+        "Buy",
+        Some(perm::PURCHASE_VIEW),
+        "",
+    ),
+    nav(
+        "suppliers",
+        "Suppliers",
+        "building",
+        "Buy",
+        Some(perm::PURCHASE_VIEW),
+        "",
+    ),
+    nav(
+        "expiry_returns",
+        "Expiry returns",
+        "calendar-x",
+        "Buy",
+        Some(perm::PURCHASE_VIEW),
+        "",
+    ),
     nav("customers", "Customers", "users", "People", None, ""),
-    nav("offers", "Offers", "badge-percent", "Pricing", Some(perm::CATALOG_VIEW), ""),
+    nav(
+        "offers",
+        "Offers",
+        "badge-percent",
+        "Pricing",
+        Some(perm::CATALOG_VIEW),
+        "",
+    ),
     nav("home", "Home", "layout-dashboard", "Insights", None, ""),
-    nav("reports", "Reports", "chart-column", "Insights", Some(perm::REPORTS_VIEW), ""),
+    nav(
+        "reports",
+        "Reports",
+        "chart-column",
+        "Insights",
+        Some(perm::REPORTS_VIEW),
+        "",
+    ),
     nav("settings", "Settings", "settings", "Admin", None, ""),
-];
-
-/// Screens that the old generic page (`LegacyPage`, `src/pages.rs`) still draws.
-/// A screen leaves this group automatically when it is in the registry of `src/screens/mod.rs`.
-pub const LEGACY: &[&str] = &[
-    "bills", "products", "inventory", "purchases", "customers", "suppliers", "offers", "reports", "shift",
 ];
 
 pub fn nav_def(id: &str) -> Option<&'static NavDef> {
     NAV.iter().find(|n| n.id == id)
 }
 
-/// "sell", "built", "legacy" or "placeholder".
+/// "sell", "built" or "placeholder".
 pub fn kind(id: &str) -> &'static str {
     if id == "sell" {
         "sell"
     } else if crate::screens::BUILT.contains(&id) {
         "built"
-    } else if LEGACY.contains(&id) {
-        "legacy"
     } else {
         "placeholder"
     }
@@ -84,7 +174,9 @@ pub fn kind(id: &str) -> &'static str {
 
 /// `true` if the user of the session can open the screen.
 pub fn can_open(id: &str) -> bool {
-    nav_def(id).map(|n| n.perm.map(can).unwrap_or(true)).unwrap_or(false)
+    nav_def(id)
+        .map(|n| n.perm.map(can).unwrap_or(true))
+        .unwrap_or(false)
 }
 
 type ShowFn = Rc<dyn Fn(&AppWindow)>;
@@ -137,7 +229,7 @@ pub fn navigate(ui: &AppWindow, id: &str) {
     sh.set_screen_title(def.label.into());
     sh.set_screen_icon(def.icon.into());
     match kind {
-        "sell" | "legacy" => crate::pages::navigate_legacy(ui, id),
+        "sell" => crate::forms::navigate_sell(ui),
         _ => {
             with(|s| {
                 s.page = id.to_string();
@@ -152,7 +244,7 @@ pub fn navigate(ui: &AppWindow, id: &str) {
 }
 
 /// Opens a screen with one parameter (a search text or a section name).
-/// A built screen reads it with `take_param` in its show function. A legacy page uses it as the search text.
+/// A built screen reads it with `take_param` in its show function.
 pub fn navigate_with(ui: &AppWindow, id: &str, param: &str) {
     PARAM.with(|p| *p.borrow_mut() = Some(param.to_string()));
     navigate(ui, id);
@@ -166,10 +258,8 @@ pub fn take_param() -> Option<String> {
 /// Loads the current screen again. Shared dialogs call this after a save.
 pub fn reload(ui: &AppWindow) {
     let id = with(|s| s.page.clone());
-    match kind(&id) {
-        "legacy" => crate::pages::load(ui),
-        "built" => show(ui, &id),
-        _ => {}
+    if kind(&id) == "built" {
+        show(ui, &id);
     }
 }
 
@@ -193,7 +283,10 @@ pub fn set_badge(ui: &AppWindow, id: &str, text: &str) {
 }
 
 /// Builds the sidebar rows for a permission check. This function has no UI dependency, for tests.
-pub fn nav_rows(allowed: impl Fn(&NavDef) -> bool, badge: impl Fn(&str) -> String) -> Vec<(bool, &'static NavDef, String)> {
+pub fn nav_rows(
+    allowed: impl Fn(&NavDef) -> bool,
+    badge: impl Fn(&str) -> String,
+) -> Vec<(bool, &'static NavDef, String)> {
     let mut out: Vec<(bool, &'static NavDef, String)> = Vec::new();
     let mut group = "";
     for def in NAV.iter().filter(|d| allowed(d)) {
@@ -215,12 +308,24 @@ pub fn refresh_nav(ui: &AppWindow) {
     let entries: Vec<NavEntry> = rows
         .into_iter()
         .map(|(header, d, badge)| NavEntry {
-            id: if header { SharedString::new() } else { d.id.into() },
-            label: if header { d.group.into() } else { d.label.into() },
+            id: if header {
+                SharedString::new()
+            } else {
+                d.id.into()
+            },
+            label: if header {
+                d.group.into()
+            } else {
+                d.label.into()
+            },
             icon: d.icon.into(),
             header,
             badge: badge.into(),
-            key: if header { SharedString::new() } else { d.key.into() },
+            key: if header {
+                SharedString::new()
+            } else {
+                d.key.into()
+            },
         })
         .collect();
     ui.global::<Shell>().set_nav(model(entries));
@@ -248,7 +353,11 @@ pub fn apply_prefs(ui: &AppWindow) {
     };
     t.set_dark(dark);
     t.set_compact(prefs.compact);
-    t.set_font_scale(if (0.8..=1.6).contains(&prefs.font_scale) { prefs.font_scale } else { 1.0 });
+    t.set_font_scale(if (0.8..=1.6).contains(&prefs.font_scale) {
+        prefs.font_scale
+    } else {
+        1.0
+    });
     t.set_reduce_motion(prefs.reduce_motion);
     ui.global::<Shell>().set_rail(prefs.rail);
     crate::shell_menu::refresh_user_menu(ui);
@@ -279,19 +388,43 @@ pub struct Col {
 impl Col {
     /// Text column. It takes a share of the free space and can elide.
     pub fn text(title: &'static str, min_width: f32, stretch: f32) -> Self {
-        Col { title, width: min_width, stretch, right: false, sortable: false }
+        Col {
+            title,
+            width: min_width,
+            stretch,
+            right: false,
+            sortable: false,
+        }
     }
     /// Number or money column: right-aligned, fixed width. Give a width that fits the largest value.
     pub fn num(title: &'static str, width: f32) -> Self {
-        Col { title, width, stretch: 0.0, right: true, sortable: false }
+        Col {
+            title,
+            width,
+            stretch: 0.0,
+            right: true,
+            sortable: false,
+        }
     }
     /// Date column ("27 Nov 2026"): fixed width, no truncation.
     pub fn date(title: &'static str) -> Self {
-        Col { title, width: 104.0, stretch: 0.0, right: false, sortable: false }
+        Col {
+            title,
+            width: 104.0,
+            stretch: 0.0,
+            right: false,
+            sortable: false,
+        }
     }
     /// Date and time column ("27 Nov, 3:46 pm").
     pub fn date_time(title: &'static str) -> Self {
-        Col { title, width: 148.0, stretch: 0.0, right: false, sortable: false }
+        Col {
+            title,
+            width: 148.0,
+            stretch: 0.0,
+            right: false,
+            sortable: false,
+        }
     }
     pub fn sortable(mut self) -> Self {
         self.sortable = true;
@@ -314,7 +447,11 @@ pub fn table_spec(ui: &AppWindow, cols: &[Col]) -> TableSpec {
             sortable: c.sortable,
         })
         .collect();
-    TableSpec { columns: model(columns), fixed, stretch }
+    TableSpec {
+        columns: model(columns),
+        fixed,
+        stretch,
+    }
 }
 
 /// SVG path data for a `Sparkline` in a view box of `w` x `h`.
@@ -324,13 +461,22 @@ pub fn spark_path(values: &[f64], w: f64, h: f64) -> String {
     }
     let max = values.iter().cloned().fold(f64::MIN, f64::max);
     let min = values.iter().cloned().fold(f64::MAX, f64::min);
-    let span = if (max - min).abs() < f64::EPSILON { 1.0 } else { max - min };
+    let span = if (max - min).abs() < f64::EPSILON {
+        1.0
+    } else {
+        max - min
+    };
     let step = w / (values.len() - 1) as f64;
     let mut out = String::new();
     for (i, v) in values.iter().enumerate() {
         let x = step * i as f64;
         let y = (h - 2.0) - (v - min) / span * (h - 4.0);
-        out.push_str(&format!("{}{:.1} {:.1}", if i == 0 { "M" } else { "L" }, x, y));
+        out.push_str(&format!(
+            "{}{:.1} {:.1}",
+            if i == 0 { "M" } else { "L" },
+            x,
+            y
+        ));
     }
     out
 }
@@ -368,7 +514,10 @@ pub fn init(ui: &AppWindow) {
     fmt.on_time(|s| dates::fmt_time(&s).into());
     fmt.on_date_time(|s| dates::fmt_date_time(&s).into());
     fmt.on_parse_date(|s| {
-        dates::parse_user_date(&s, dates::today_local()).map(dates::iso).unwrap_or_default().into()
+        dates::parse_user_date(&s, dates::today_local())
+            .map(dates::iso)
+            .unwrap_or_default()
+            .into()
     });
     fmt.on_preset_date(|s| {
         let fy = with(|st| u32::from(st.settings.fy_start_month));
@@ -385,11 +534,12 @@ mod tests {
     #[test]
     fn catalogue_ids_are_unique_and_known() {
         for (i, a) in NAV.iter().enumerate() {
-            assert!(NAV.iter().skip(i + 1).all(|b| b.id != a.id), "duplicate id {}", a.id);
+            assert!(
+                NAV.iter().skip(i + 1).all(|b| b.id != a.id),
+                "duplicate id {}",
+                a.id
+            );
             assert!(!a.label.is_empty() && !a.icon.is_empty() && !a.group.is_empty());
-        }
-        for id in LEGACY {
-            assert!(nav_def(id).is_some(), "legacy id {id} is not in the catalogue");
         }
         for id in crate::screens::BUILT {
             assert!(nav_def(id).is_some(), "screen {id} is not in the catalogue");
@@ -399,20 +549,25 @@ mod tests {
     #[test]
     fn kinds_follow_the_registry() {
         assert_eq!(kind("sell"), "sell");
-        assert_eq!(kind("home"), "built");
-        assert_eq!(kind("settings"), "built");
-        assert_eq!(kind("locations"), "placeholder");
-        assert_eq!(kind("stock_take"), "placeholder");
-        for id in LEGACY {
-            let expected = if crate::screens::BUILT.contains(id) { "built" } else { "legacy" };
-            assert_eq!(kind(id), expected);
+        // The expectation comes from the registry, so a new registration does not break the test.
+        for id in crate::screens::BUILT {
+            assert_eq!(kind(id), "built");
+        }
+        for n in NAV
+            .iter()
+            .filter(|n| n.id != "sell" && !crate::screens::BUILT.contains(&n.id))
+        {
+            assert_eq!(kind(n.id), "placeholder");
         }
     }
 
     #[test]
     fn sidebar_hides_entries_without_permission() {
         let cashier = perm::permissions(rasidu_api::RoleKind::Cashier);
-        let rows = nav_rows(|d| d.perm.map(|p| cashier.contains(&p)).unwrap_or(true), |_| String::new());
+        let rows = nav_rows(
+            |d| d.perm.map(|p| cashier.contains(&p)).unwrap_or(true),
+            |_| String::new(),
+        );
         let ids: Vec<&str> = rows.iter().filter(|r| !r.0).map(|r| r.1.id).collect();
         assert!(ids.contains(&"sell") && ids.contains(&"bills") && ids.contains(&"home"));
         assert!(!ids.contains(&"purchases") && !ids.contains(&"stock_take"));
@@ -421,7 +576,16 @@ mod tests {
         assert!(!headers.contains(&"Buy"));
         assert!(headers.contains(&"Sell"));
         // The owner sees all entries, and each group has one header.
-        let all = nav_rows(|_| true, |id| if id == "inventory" { "3".into() } else { String::new() });
+        let all = nav_rows(
+            |_| true,
+            |id| {
+                if id == "inventory" {
+                    "3".into()
+                } else {
+                    String::new()
+                }
+            },
+        );
         assert_eq!(all.iter().filter(|r| !r.0).count(), NAV.len());
         assert_eq!(all.iter().filter(|r| r.0).count(), 7);
         assert!(all.iter().any(|r| r.1.id == "inventory" && r.2 == "3"));

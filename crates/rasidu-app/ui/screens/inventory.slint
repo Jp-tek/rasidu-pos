@@ -1,0 +1,364 @@
+// Inventory: stock by state with a lot drawer, the movement ledger of a product, and transfers between stores.
+// Controller: src/screens/inventory.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField } from "../components/inputs.slint";
+import { Tabs, TabItem, FilterChip, Drawer, MenuItem } from "../components/nav.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { LocationBadge } from "../components/cabinet.slint";
+import { PageHeader, Field, Stat, Dropdown } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
+import { ProductPicker } from "../components/product_picker.slint";
+
+export struct LotRow { id: string, batch: string, expiry: string, note: string, tone: int, qty: string, cost: string }
+
+export global InventoryState {
+    // "main" | "send" | "receive"
+    in-out property <string> view: "main";
+    // "stock" | "moves" | "transfers"
+    in-out property <string> tab: "stock";
+    in property <[TabItem]> tabs;
+    in property <bool> can-adjust;
+    in property <bool> can-cost;
+
+    // Stock
+    in-out property <string> query;
+    in-out property <string> stock: "all";
+    in property <string> n-all;
+    in property <string> n-in;
+    in property <string> n-low;
+    in property <string> n-out;
+    in property <string> n-expiring;
+    in property <string> n-expired;
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> tag-texts;
+    in property <[int]> tag-tones;
+    in property <bool> loading;
+    in property <string> count-text;
+    in property <int> page;
+    in property <int> page-count;
+    callback search();
+    callback page-changed(int);
+    callback open(int);
+
+    // Lot drawer
+    in-out property <bool> d-open;
+    in property <string> d-title;
+    in property <string> d-sub;
+    in property <string> d-loc;
+    in property <string> d-loc-more;
+    in property <bool> d-loc-locked;
+    in property <string> d-total;
+    in property <string> d-value;
+    in property <[LotRow]> d-lots;
+    in property <bool> d-loading;
+    callback adjust(string);
+    callback d-ledger();
+    callback d-product();
+
+    // Movements
+    in property <string> m-product;
+    in property <TableSpec> m-spec;
+    in property <[TableRow]> m-rows;
+    in property <bool> m-loading;
+    callback m-picked(string, string);
+
+    // Transfers
+    in property <bool> has-stores;
+    in property <TableSpec> t-spec;
+    in property <[TableRow]> t-rows;
+    in property <[string]> t-tag-texts;
+    in property <[int]> t-tag-tones;
+    in property <bool> t-loading;
+    callback t-open(int);
+    callback t-new();
+
+    // Send or receive a transfer
+    in property <string> x-title;
+    in property <string> x-note-text;
+    in property <[MenuItem]> x-stores;
+    in property <string> x-store;
+    in property <string> x-store-error;
+    in-out property <string> x-note;
+    in property <GridSpec> x-spec;
+    in property <[GridRow]> x-lines;
+    in-out property <int> x-focus-row;
+    in-out property <int> x-focus-col;
+    in-out property <int> x-focus-seq;
+    in property <string> x-count;
+    in property <string> x-error;
+    in property <bool> x-saving;
+    callback x-store-picked(string);
+    callback x-product-picked(string);
+    callback x-cell-edited(int, int, string);
+    callback x-cell-accepted(int, int);
+    callback x-remove(int);
+    callback x-save();
+    callback x-back();
+}
+
+component StockPane inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        TextField {
+            icon: "search";
+            placeholder: "Name, SKU or barcode";
+            label: "Search stock";
+            text <=> InventoryState.query;
+            max-width: 460px;
+            init => { self.focus-input(); }
+            edited => { InventoryState.search(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: Theme.s1-5;
+        alignment: start;
+        FilterChip { text: "All"; count: InventoryState.n-all; checked: InventoryState.stock == "all"; toggled => { InventoryState.stock = "all"; InventoryState.search(); } }
+        FilterChip { text: "In stock"; count: InventoryState.n-in; checked: InventoryState.stock == "in"; toggled => { InventoryState.stock = "in"; InventoryState.search(); } }
+        FilterChip { text: "Low"; count: InventoryState.n-low; checked: InventoryState.stock == "low"; toggled => { InventoryState.stock = "low"; InventoryState.search(); } }
+        FilterChip { text: "Out"; count: InventoryState.n-out; checked: InventoryState.stock == "out"; toggled => { InventoryState.stock = "out"; InventoryState.search(); } }
+        FilterChip { text: "Expiring"; count: InventoryState.n-expiring; checked: InventoryState.stock == "expiring"; toggled => { InventoryState.stock = "expiring"; InventoryState.search(); } }
+        FilterChip { text: "Expired"; count: InventoryState.n-expired; checked: InventoryState.stock == "expired"; toggled => { InventoryState.stock = "expired"; InventoryState.search(); } }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Stock by product";
+        spec: InventoryState.spec;
+        rows: InventoryState.rows;
+        tag-column: 5;
+        tag-texts: InventoryState.tag-texts;
+        tag-tones: InventoryState.tag-tones;
+        loading: InventoryState.loading;
+        count-text: InventoryState.count-text;
+        page: InventoryState.page;
+        page-count: InventoryState.page-count;
+        empty-icon: "boxes";
+        empty-title: InventoryState.query != "" || InventoryState.stock != "all" ? "No product matches" : "No stock yet";
+        empty-text: InventoryState.query != "" || InventoryState.stock != "all" ? "Change the search text or select the filter All." : "Stock comes in with a purchase or with opening stock.";
+        row-actions: [{ id: "open", label: "Show the lots", icon: "chevron-right" }];
+        row-selected(i) => { InventoryState.open(i); }
+        row-activated(i) => { InventoryState.open(i); }
+        row-action(a, id) => { InventoryState.open(self.selected); }
+    }
+}
+
+component MovesPane inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        z: 5;
+        spacing: Theme.s3;
+        ProductPicker {
+            max-width: 460px;
+            placeholder: "Scan or search the product";
+            keep-text: true;
+            init => { self.focus-input(); }
+            picked(id, name) => { InventoryState.m-picked(id, name); }
+        }
+        Muted { text: InventoryState.m-product; horizontal-stretch: 1; }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Stock movements";
+        spec: InventoryState.m-spec;
+        rows: InventoryState.m-rows;
+        loading: InventoryState.m-loading;
+        empty-icon: "history";
+        empty-title: InventoryState.m-product == "" ? "Select a product" : "No movement yet";
+        empty-text: InventoryState.m-product == "" ? "The ledger shows each change of the stock of one product: purchases, sales, returns, adjustments and transfers." : "This product has no stock change in this store.";
+    }
+}
+
+component TransfersPane inherits VerticalLayout {
+    spacing: Theme.gap;
+    if !InventoryState.has-stores: Banner { tone: 1; text: "A transfer moves stock to a different store. This shop has one store. Add a store in Settings to use transfers."; }
+    Table {
+        vertical-stretch: 1;
+        label: "Transfers";
+        spec: InventoryState.t-spec;
+        rows: InventoryState.t-rows;
+        tag-column: 5;
+        tag-texts: InventoryState.t-tag-texts;
+        tag-tones: InventoryState.t-tag-tones;
+        loading: InventoryState.t-loading;
+        empty-icon: "truck";
+        empty-title: "No transfers yet";
+        empty-text: "Send stock to a different store. The other store receives it and confirms the quantities.";
+        empty-action: InventoryState.has-stores && InventoryState.can-adjust ? "New transfer" : "";
+        empty-action-clicked => { InventoryState.t-new(); }
+        row-actions: [{ id: "open", label: "Open the transfer", icon: "chevron-right" }];
+        row-activated(i) => { InventoryState.t-open(i); }
+        row-action(a, id) => { InventoryState.t-open(self.selected); }
+    }
+}
+
+component TransferView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: InventoryState.x-title;
+        subtitle: InventoryState.x-note-text;
+        back-clicked => { InventoryState.x-back(); }
+        if InventoryState.view != "show": VerticalLayout {
+            alignment: center;
+            Btn {
+                text: InventoryState.x-saving ? "Saving…" : InventoryState.view == "send" ? "Send transfer" : "Receive stock";
+                icon: "save";
+                kind: "primary";
+                enabled: !InventoryState.x-saving;
+                clicked => { InventoryState.x-save(); }
+            }
+        }
+    }
+    if InventoryState.view != "show": HorizontalLayout {
+        z: 5;
+        vertical-stretch: 0;
+        height: Theme.size-lg + 24px;
+        spacing: Theme.s3;
+        if InventoryState.view == "send": Field {
+            label: "To store";
+            error: InventoryState.x-store-error;
+            Dropdown { label: "To store"; placeholder: "Select the store"; text: InventoryState.x-store; items: InventoryState.x-stores; has-error: InventoryState.x-store-error != ""; picked(id) => { InventoryState.x-store-picked(id); } }
+        }
+        Field {
+            label: "Note";
+            horizontal-stretch: 2;
+            TextField { label: "Note"; placeholder: "Optional"; text <=> InventoryState.x-note; }
+        }
+        if InventoryState.view == "send": Field {
+            label: "Add a product";
+            horizontal-stretch: 2;
+            ProductPicker {
+                placeholder: "Scan or search. Its lots come into the list.";
+                picked(id, name) => { InventoryState.x-product-picked(id); }
+            }
+        }
+    }
+    if InventoryState.x-error != "": Banner { tone: 2; text: InventoryState.x-error; }
+    EditGrid {
+        vertical-stretch: 1;
+        label: "Transfer lines";
+        spec: InventoryState.x-spec;
+        rows: InventoryState.x-lines;
+        removable: InventoryState.view == "send";
+        hint: InventoryState.view == "send" ? "Type the quantity to send for each lot. A lot without a quantity stays here." : InventoryState.view == "receive" ? "Check each line. Change the quantity when less stock came." : "";
+        focus-row <=> InventoryState.x-focus-row;
+        focus-col <=> InventoryState.x-focus-col;
+        focus-seq <=> InventoryState.x-focus-seq;
+        empty-icon: "truck";
+        empty-title: "No lots in the list";
+        empty-text: "Search a product above. Each lot with stock comes into the list.";
+        edited(r, c, t) => { InventoryState.x-cell-edited(r, c, t); }
+        accepted(r, c) => { InventoryState.x-cell-accepted(r, c); }
+        remove(r) => { InventoryState.x-remove(r); }
+    }
+    Surface {
+        height: Theme.compact ? 46px : 54px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            Stat { label: InventoryState.view == "send" ? "Lots to send" : "Lines"; value: InventoryState.x-count; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+component LotsBody inherits VerticalLayout {
+    spacing: Theme.s3;
+    HorizontalLayout {
+        spacing: Theme.s5;
+        alignment: start;
+        Stat { label: "On hand"; value: InventoryState.d-total; strong: true; }
+        if InventoryState.can-cost: Stat { label: "Value at cost"; value: InventoryState.d-value; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Muted { text: "Location"; }
+            HorizontalLayout {
+                alignment: start;
+                LocationBadge { text: InventoryState.d-loc; more: InventoryState.d-loc-more; locked: InventoryState.d-loc-locked; }
+                if InventoryState.d-loc == "": Text { text: "Not mapped"; color: Theme.text-disabled; }
+            }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    Text { text: "Lots"; color: Theme.text-primary; font-weight: Theme.weight-semibold; }
+    Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: lots.preferred-height;
+        lots := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            if InventoryState.d-lots.length == 0: Muted { height: 40px; text: InventoryState.d-loading ? "Loading…" : "No lot. A purchase makes the first lot."; }
+            for l in InventoryState.d-lots: Rectangle {
+                height: Theme.compact ? 46px : 52px;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: "Batch " + l.batch + ", expiry " + l.expiry + " " + l.note + ", quantity " + l.qty;
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            alignment: start;
+                            Text { text: l.batch == "" ? "No batch" : l.batch; color: l.batch == "" ? Theme.text-secondary : Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; }
+                            if l.note != "": Tag { text: l.note; tone: l.tone; }
+                        }
+                        Muted { text: (l.expiry == "" ? "No expiry date" : "Expiry " + l.expiry) + (InventoryState.can-cost ? " · cost " + l.cost : ""); }
+                    }
+                    Text { text: l.qty; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-alignment: right; }
+                    if InventoryState.can-adjust: VerticalLayout {
+                        alignment: center;
+                        Btn { text: "Adjust"; small: true; kind: "outline"; accessible-label: "Adjust the stock of batch " + l.batch; clicked => { InventoryState.adjust(l.id); } }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        Btn { text: "Movement ledger"; icon: "history"; kind: "outline"; clicked => { InventoryState.d-ledger(); } }
+        Btn { text: "Open the product"; icon: "package"; kind: "outline"; clicked => { InventoryState.d-product(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+export component InventoryScreen inherits Rectangle {
+    if InventoryState.view == "main": VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            title: "Inventory";
+            subtitle: "Stock on hand by product and lot, each stock change, and transfers.";
+            if InventoryState.can-adjust && InventoryState.has-stores: VerticalLayout {
+                alignment: center;
+                Btn { text: "New transfer"; icon: "truck"; kind: "outline"; clicked => { InventoryState.t-new(); } }
+            }
+        }
+        Tabs {
+            tabs: InventoryState.tabs;
+            current: InventoryState.tab;
+            selected(id) => { InventoryState.tab = id; InventoryState.search(); }
+        }
+        if InventoryState.tab == "stock": StockPane { vertical-stretch: 1; }
+        if InventoryState.tab == "moves": MovesPane { vertical-stretch: 1; }
+        if InventoryState.tab == "transfers": TransfersPane { vertical-stretch: 1; }
+    }
+    if InventoryState.view != "main": TransferView { }
+    Drawer {
+        open: InventoryState.d-open && InventoryState.view == "main";
+        title: InventoryState.d-title;
+        subtitle: InventoryState.d-sub;
+        close => { InventoryState.d-open = false; }
+        LotsBody { }
+    }
+}

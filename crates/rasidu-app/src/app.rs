@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::cart::Cart;
 use crate::prefs::Prefs;
-use crate::{ActionDef, AppWindow, Form, FormField, Page, Shell, TableColumn, TableRow, KV};
+use crate::{AppWindow, Form, FormField, Shell, TableRow, KV};
 
 /// Fallback back end. All methods return `ApiError::NotImplemented`.
 pub struct NullBackend;
@@ -46,31 +46,15 @@ pub struct State {
     pub picker_id: String,
     pub picker_customers: Vec<Customer>,
     pub picker_held: Vec<HeldSale>,
-    // Generic pages
     pub offset: u32,
-    pub products: Vec<Product>,
-    pub lots: Vec<Lot>,
-    pub customers: Vec<Customer>,
-    pub suppliers: Vec<Supplier>,
-    pub sale: Option<Sale>,
-    pub reports: Vec<ReportInfo>,
-    pub report: Option<ReportTable>,
     pub connections: Vec<SyncConnection>,
     pub selected_id: String,
-    pub transfers: Vec<StockTransfer>,
     pub stores: Vec<Store>,
     pub registers: Vec<Register>,
     pub users: Vec<User>,
-    pub offers: Vec<Offer>,
-    pub price_lists: Vec<PriceList>,
-    pub coupons: Vec<Coupon>,
-    pub loyalty: LoyaltySettings,
     pub import_preview: Option<ImportPreview>,
     pub import_result: Option<ImportResult>,
-    pub report_product: Option<Id>,
     pub tax_rates: Vec<TaxRate>,
-    pub draft: Option<crate::purchases::Draft>,
-    pub pending_line: Option<crate::purchases::DraftLine>,
     /// Sale to print again from the toast action.
     pub retry_print: Option<Sale>,
     /// Credit note for an exchange: (number, amount).
@@ -214,69 +198,6 @@ pub fn has_perm(permissions: &[String], perm: &str) -> bool {
     permissions.iter().any(|p| p == perm)
 }
 
-/// The permission that an action needs. `None` = all users can do it.
-pub fn action_perm(id: &str) -> Option<&'static str> {
-    use rasidu_core::perm::*;
-    let starts = |list: &[&str]| list.iter().any(|p| id.starts_with(p));
-    if starts(&[
-        "product-",
-        "voucher-",
-        "offer-",
-        "pricelist-",
-        "coupon-",
-        "loyalty-",
-    ]) {
-        Some(CATALOG_EDIT)
-    } else if starts(&["stock-adjust", "transfer-"]) {
-        Some(STOCK_ADJUST)
-    } else if starts(&[
-        "customer-",
-        "supplier-new",
-        "supplier-edit",
-        "khata-collect",
-        "supplier-pay",
-    ]) {
-        Some(PARTY_EDIT)
-    } else if id == "bill-return" {
-        Some(SALE_RETURN)
-    } else if id == "bill-void" {
-        Some(SALE_VOID)
-    } else if starts(&["purchase-", "supplier-return"]) {
-        Some(PURCHASE_EDIT)
-    } else if starts(&["export-", "report-csv"]) {
-        Some(REPORTS_VIEW)
-    } else if starts(&[
-        "settings-",
-        "store-",
-        "register-",
-        "user-",
-        "tax-",
-        "backup-",
-        "import-",
-    ]) {
-        Some(ADMIN_MANAGE)
-    } else if starts(&["sync-"]) {
-        Some(INTEGRATIONS_MANAGE)
-    } else if starts(&["shift-open", "shift-in", "shift-out", "shift-close"]) {
-        Some(SHIFT_USE)
-    } else {
-        None
-    }
-}
-
-pub fn allowed(id: &str) -> bool {
-    action_perm(id).map(can).unwrap_or(true)
-}
-
-/// Makes an action model. It removes the actions that the user cannot do.
-pub fn acts(list: Vec<ActionDef>) -> ModelRc<ActionDef> {
-    model(
-        list.into_iter()
-            .filter(|a| allowed(a.id.as_str()))
-            .collect(),
-    )
-}
-
 pub fn toast_err(ui: &AppWindow, e: &ApiError) {
     let tone = if *e == ApiError::NotImplemented { 0 } else { 2 };
     toast(ui, &err_text(e), tone);
@@ -284,10 +205,6 @@ pub fn toast_err(ui: &AppWindow, e: &ApiError) {
 
 pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
-pub fn month_start() -> String {
-    chrono::Local::now().format("%Y-%m-01").to_string()
 }
 
 /// Shows only the date and time part of an RFC 3339 instant.
@@ -334,107 +251,11 @@ pub fn row<S: AsRef<str>>(id: &str, cells: &[S], tone: i32) -> TableRow {
     }
 }
 
-pub fn columns(defs: &[(&str, f32, bool)]) -> (ModelRc<TableColumn>, f32) {
-    let total: f32 = defs.iter().map(|d| d.1).sum();
-    let cols = defs
-        .iter()
-        .map(|d| TableColumn {
-            title: d.0.into(),
-            weight: d.1,
-            right: d.2,
-        })
-        .collect();
-    (model(cols), if total > 0.0 { total } else { 1.0 })
-}
-
-pub fn action(id: &str, label: &str, kind: &str) -> ActionDef {
-    ActionDef {
-        id: id.into(),
-        label: label.into(),
-        kind: kind.into(),
-        key: "".into(),
-    }
-}
-
 pub fn kv(label: &str, value: impl AsRef<str>) -> KV {
     KV {
         label: label.into(),
         value: value.as_ref().into(),
     }
-}
-
-// ---------- Generic page ----------
-
-/// Clears the generic page before a controller fills it.
-pub fn page_reset(ui: &AppWindow, title: &str, subtitle: &str) {
-    let p = ui.global::<Page>();
-    p.set_title(title.into());
-    p.set_subtitle(subtitle.into());
-    p.set_message("Loading…".into());
-    p.set_show_search(false);
-    p.set_show_dates(false);
-    p.set_search_placeholder("Search".into());
-    p.set_actions(model(vec![]));
-    p.set_stats(model(vec![]));
-    p.set_columns(model(vec![]));
-    p.set_rows(model(vec![]));
-    p.set_totals(model(vec![]));
-    p.set_selected(-1);
-    p.set_has_more(false);
-    page_detail_clear(ui);
-}
-
-pub fn page_detail_clear(ui: &AppWindow) {
-    let p = ui.global::<Page>();
-    p.set_show_detail(false);
-    p.set_detail_title("".into());
-    p.set_detail_kv(model(vec![]));
-    p.set_detail_actions(model(vec![]));
-    p.set_detail_columns(model(vec![]));
-    p.set_detail_rows(model(vec![]));
-}
-
-pub fn page_table(ui: &AppWindow, defs: &[(&str, f32, bool)], rows: Vec<TableRow>, empty: &str) {
-    let p = ui.global::<Page>();
-    let (cols, total) = columns(defs);
-    p.set_columns(cols);
-    p.set_total_weight(total);
-    p.set_message(if rows.is_empty() {
-        empty.into()
-    } else {
-        "".into()
-    });
-    p.set_rows(model(rows));
-    p.set_selected(-1);
-}
-
-pub fn page_detail_table(ui: &AppWindow, defs: &[(&str, f32, bool)], rows: Vec<TableRow>) {
-    let p = ui.global::<Page>();
-    let (cols, total) = columns(defs);
-    p.set_detail_columns(cols);
-    p.set_detail_total_weight(total);
-    p.set_detail_rows(model(rows));
-}
-
-/// Shows a calm message in place of the table for a failed load.
-pub fn page_error(ui: &AppWindow, e: &ApiError) {
-    let p = ui.global::<Page>();
-    p.set_rows(model(vec![]));
-    p.set_message(err_text(e).into());
-}
-
-/// `true` if the user still looks at `page` (and `tab`). Drops stale results.
-pub fn on_page(page: &str, tab: usize) -> bool {
-    with(|s| s.page == page && s.tab == tab)
-}
-
-pub fn selected_row_id(ui: &AppWindow) -> Option<String> {
-    let p = ui.global::<Page>();
-    let i = p.get_selected();
-    if i < 0 {
-        return None;
-    }
-    p.get_rows().row_data(i as usize).map(|r| r.id.to_string())
 }
 
 // ---------- Form dialog ----------
@@ -513,16 +334,6 @@ pub fn open_form(
 pub struct Values(HashMap<String, String>);
 
 impl Values {
-    #[cfg(test)]
-    pub fn from_pairs(pairs: &[(&str, &str)]) -> Self {
-        Values(
-            pairs
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-        )
-    }
-
     pub fn get(&self, key: &str) -> String {
         self.0
             .get(key)

@@ -1,0 +1,307 @@
+// Purchase orders: list by status, order form with a line grid, and detail with the status actions.
+// Controller: src/screens/purchase_orders.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { TextField } from "../components/inputs.slint";
+import { DateField } from "../components/form.slint";
+import { Tabs, TabItem } from "../components/nav.slint";
+import { Banner } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Field, Stat } from "../components/page.slint";
+import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
+import { ProductPick, SupplierPicker } from "../components/product_picker.slint";
+
+export global PurchaseOrdersState {
+    // "list" | "form" | "detail"
+    in-out property <string> view: "list";
+    in property <bool> can-edit;
+
+    // List
+    in property <[TabItem]> tabs;
+    in-out property <string> tab: "all";
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <[string]> tag-texts;
+    in property <[int]> tag-tones;
+    in property <bool> loading;
+    in property <string> count-text;
+    callback tab-changed();
+    callback open(int);
+    callback new-order();
+    callback open-reorder();
+
+    // Form
+    in property <string> f-title;
+    in-out property <string> f-supplier-text;
+    in property <string> f-supplier-error;
+    in-out property <string> f-expected;
+    in-out property <string> f-note;
+    in property <GridSpec> f-spec;
+    in property <[GridRow]> f-lines;
+    in-out property <int> f-focus-row;
+    in-out property <int> f-focus-col;
+    in-out property <int> f-focus-seq;
+    in property <string> f-count;
+    in property <string> f-total;
+    in property <string> f-error;
+    in property <bool> f-saving;
+    callback f-supplier-picked(string, string);
+    callback f-cell-edited(int, int, string);
+    callback f-cell-accepted(int, int);
+    callback f-product-picked(int, int, string);
+    callback f-remove(int);
+    callback f-add();
+    callback f-save();
+    callback f-cancel();
+
+    // Detail
+    in property <string> d-title;
+    in property <string> d-sub;
+    in property <string> d-status;
+    in property <int> d-status-tone;
+    // "DRAFT" | "SENT" | "PARTIAL" | "RECEIVED" | "CANCELLED" | "CLOSED"
+    in property <string> d-code;
+    in property <string> d-lines;
+    in property <string> d-received;
+    in property <string> d-total;
+    in property <string> d-note;
+    in property <TableSpec> d-spec;
+    in property <[TableRow]> d-rows;
+    in property <bool> d-loading;
+    in property <bool> d-busy;
+    // Text of the order for a message. The view copies it when `copy-seq` changes.
+    in property <string> doc-text;
+    in property <int> copy-seq;
+    // "edit" | "send" | "receive" | "close" | "cancel" | "print" | "copy"
+    callback d-action(string);
+    callback back();
+}
+
+component OrdersList inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        title: "Purchase orders";
+        subtitle: "What the shop asks from each supplier, and what came.";
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Reorder suggestions"; icon: "repeat"; kind: "outline"; clicked => { PurchaseOrdersState.open-reorder(); } }
+        }
+        if PurchaseOrdersState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "New order"; icon: "plus"; kind: "primary"; clicked => { PurchaseOrdersState.new-order(); } }
+        }
+    }
+    Tabs {
+        tabs: PurchaseOrdersState.tabs;
+        current: PurchaseOrdersState.tab;
+        selected(id) => { PurchaseOrdersState.tab = id; PurchaseOrdersState.tab-changed(); }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Purchase orders";
+        spec: PurchaseOrdersState.spec;
+        rows: PurchaseOrdersState.rows;
+        tag-column: 6;
+        tag-texts: PurchaseOrdersState.tag-texts;
+        tag-tones: PurchaseOrdersState.tag-tones;
+        loading: PurchaseOrdersState.loading;
+        count-text: PurchaseOrdersState.count-text;
+        empty-icon: "clipboard-list";
+        empty-title: PurchaseOrdersState.tab == "all" ? "No purchase orders yet" : "No order with this status";
+        empty-text: PurchaseOrdersState.tab == "all" ? "Make an order by hand, or let the reorder suggestions make the orders from the low stock." : "Select the tab All to see each order.";
+        empty-action: PurchaseOrdersState.tab == "all" && PurchaseOrdersState.can-edit ? "New order" : "";
+        empty-action-clicked => { PurchaseOrdersState.new-order(); }
+        row-actions: [{ id: "open", label: "Open the order", icon: "chevron-right" }];
+        row-activated(i) => { PurchaseOrdersState.open(i); }
+        row-action(a, id) => { PurchaseOrdersState.open(self.selected); }
+    }
+}
+
+component OrderForm inherits Rectangle {
+    FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
+        focus-on-click: false;
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "s" || e.text == "S")) {
+                PurchaseOrdersState.f-save();
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "n" || e.text == "N")) {
+                PurchaseOrdersState.f-add();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
+            PageHeader {
+                back: true;
+                title: PurchaseOrdersState.f-title;
+                subtitle: "The order stays a draft until you mark it as sent.";
+                back-clicked => { PurchaseOrdersState.f-cancel(); }
+                VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add line"; icon: "plus"; kind: "ghost"; key-hint: "Ctrl N"; clicked => { PurchaseOrdersState.f-add(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn {
+                        text: PurchaseOrdersState.f-saving ? "Saving…" : "Save draft";
+                        icon: "save";
+                        kind: "primary";
+                        key-hint: "Ctrl S";
+                        enabled: !PurchaseOrdersState.f-saving;
+                        clicked => { PurchaseOrdersState.f-save(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                z: 5;
+                spacing: Theme.s3;
+                Field {
+                    label: "Supplier";
+                    error: PurchaseOrdersState.f-supplier-error;
+                    horizontal-stretch: 2;
+                    SupplierPicker {
+                        text <=> PurchaseOrdersState.f-supplier-text;
+                        init => {
+                            if (PurchaseOrdersState.f-supplier-text == "") { self.focus-input(); }
+                        }
+                        picked(id, name) => { PurchaseOrdersState.f-supplier-picked(id, name); }
+                    }
+                }
+                Field {
+                    label: "Expected on";
+                    horizontal-stretch: 0;
+                    DateField { label: "Expected date"; width: Theme.compact ? 170px : 190px; value <=> PurchaseOrdersState.f-expected; }
+                }
+                Field {
+                    label: "Note for the supplier";
+                    horizontal-stretch: 2;
+                    TextField { label: "Note"; placeholder: "Optional"; text <=> PurchaseOrdersState.f-note; }
+                }
+            }
+            if PurchaseOrdersState.f-error != "": Banner { tone: 2; text: PurchaseOrdersState.f-error; }
+            EditGrid {
+                vertical-stretch: 1;
+                label: "Order lines";
+                spec: PurchaseOrdersState.f-spec;
+                rows: PurchaseOrdersState.f-lines;
+                removable: true;
+                hint: "Enter moves to the next cell. The rate is the expected cost of one unit without tax.";
+                suggestions: ProductPick.items;
+                focus-row <=> PurchaseOrdersState.f-focus-row;
+                focus-col <=> PurchaseOrdersState.f-focus-col;
+                focus-seq <=> PurchaseOrdersState.f-focus-seq;
+                empty-icon: "clipboard-list";
+                empty-title: "No lines yet";
+                empty-text: "Add a line, then scan a barcode or type a product name.";
+                empty-action: "Add line";
+                empty-action-clicked => { PurchaseOrdersState.f-add(); }
+                edited(r, c, t) => {
+                    if (self.spec.cols[c].kind == "pick") { ProductPick.search(t); }
+                    PurchaseOrdersState.f-cell-edited(r, c, t);
+                }
+                accepted(r, c) => { PurchaseOrdersState.f-cell-accepted(r, c); }
+                picked(r, c, id) => { PurchaseOrdersState.f-product-picked(r, c, id); }
+                remove(r) => { PurchaseOrdersState.f-remove(r); }
+            }
+            Surface {
+                height: Theme.compact ? 50px : 58px;
+                HorizontalLayout {
+                    padding-left: Theme.card-padding;
+                    padding-right: Theme.card-padding;
+                    spacing: Theme.s6;
+                    Stat { label: "Lines"; value: PurchaseOrdersState.f-count; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Stat { label: "Order total, without tax"; value: PurchaseOrdersState.f-total; strong: true; end: true; }
+                }
+            }
+        }
+    }
+}
+
+component OrderDetail inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    private property <int> seq: PurchaseOrdersState.copy-seq;
+    changed seq => {
+        copy-box.text = PurchaseOrdersState.doc-text;
+        copy-box.select-all();
+        copy-box.copy();
+    }
+    PageHeader {
+        back: true;
+        title: PurchaseOrdersState.d-title;
+        subtitle: PurchaseOrdersState.d-sub;
+        back-clicked => { PurchaseOrdersState.back(); }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Copy as text"; icon: "copy"; kind: "ghost"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("copy"); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Print"; icon: "printer"; kind: "outline"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("print"); } }
+        }
+        if PurchaseOrdersState.can-edit && PurchaseOrdersState.d-code == "DRAFT": VerticalLayout {
+            alignment: center;
+            Btn { text: "Edit"; icon: "pencil"; kind: "outline"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("edit"); } }
+        }
+        if PurchaseOrdersState.can-edit && (PurchaseOrdersState.d-code == "SENT" || PurchaseOrdersState.d-code == "PARTIAL"): VerticalLayout {
+            alignment: center;
+            Btn { text: "Close order"; kind: "outline"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("close"); } }
+        }
+        if PurchaseOrdersState.can-edit && PurchaseOrdersState.d-code == "DRAFT": VerticalLayout {
+            alignment: center;
+            Btn { text: "Mark as sent"; icon: "check"; kind: "primary"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("send"); } }
+        }
+        if PurchaseOrdersState.can-edit && (PurchaseOrdersState.d-code == "SENT" || PurchaseOrdersState.d-code == "PARTIAL"): VerticalLayout {
+            alignment: center;
+            Btn { text: "Receive stock"; icon: "truck"; kind: "primary"; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("receive"); } }
+        }
+    }
+    Surface {
+        height: Theme.compact ? 54px : 62px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            spacing: Theme.s6;
+            VerticalLayout {
+                alignment: center;
+                Tag { text: PurchaseOrdersState.d-status; tone: PurchaseOrdersState.d-status-tone; }
+            }
+            Stat { label: "Lines"; value: PurchaseOrdersState.d-lines; }
+            Stat { label: "Received"; value: PurchaseOrdersState.d-received; }
+            Muted { text: PurchaseOrdersState.d-note; horizontal-stretch: 1; }
+            if PurchaseOrdersState.can-edit && (PurchaseOrdersState.d-code == "DRAFT" || PurchaseOrdersState.d-code == "SENT"): VerticalLayout {
+                alignment: center;
+                Btn { text: "Cancel order"; kind: "ghost"; small: true; enabled: !PurchaseOrdersState.d-busy; clicked => { PurchaseOrdersState.d-action("cancel"); } }
+            }
+            Stat { label: "Order total, without tax"; value: PurchaseOrdersState.d-total; strong: true; end: true; }
+        }
+    }
+    Table {
+        vertical-stretch: 1;
+        label: "Lines of the order";
+        spec: PurchaseOrdersState.d-spec;
+        rows: PurchaseOrdersState.d-rows;
+        loading: PurchaseOrdersState.d-loading;
+        empty-title: "No lines";
+    }
+    // Holds the text for the clipboard. It has no size on the screen.
+    Rectangle {
+        height: 0px;
+        clip: true;
+        copy-box := TextInput { accessible-role: none; enabled: false; }
+    }
+}
+
+export component PurchaseOrdersScreen inherits Rectangle {
+    if PurchaseOrdersState.view == "list": OrdersList { }
+    if PurchaseOrdersState.view == "form": OrderForm { }
+    if PurchaseOrdersState.view == "detail": OrderDetail { }
+}

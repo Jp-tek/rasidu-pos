@@ -570,9 +570,10 @@ fn gstr1_json_and_tally_xml() {
     assert!(xml.contains("<DATE>20260101</DATE>"));
     assert_eq!(
         xml.matches("<VOUCHER ").count(),
-        1,
-        "the voided bill is not exported"
+        2,
+        "the sale and its credit note are exported; the voided bill is not"
     );
+    assert_eq!(xml.matches("VCHTYPE=\"Credit Note\"").count(), 1);
     assert!(xml.contains("<AMOUNT>-236.00</AMOUNT>"));
 }
 

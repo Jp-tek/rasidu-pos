@@ -6,6 +6,7 @@ import { Btn, IconBtn, Muted, Surface, Badge, FocusRing } from "../components/ba
 import { Card } from "../components/card.slint";
 import { BarChart, BarPoint, SplitBar, Segment } from "../components/charts.slint";
 import { EmptyState, Skeleton } from "../components/feedback.slint";
+import { MenuList, MenuItem } from "../components/nav.slint";
 
 // One number of the day. `id` is the screen that opens on a click.
 export struct HomeStat { id: string, label: string, value: string, hint: string }
@@ -31,6 +32,10 @@ export global HomeState {
     in property <int> steps-done;
     in property <bool> show-steps;
     in property <bool> can-sell;
+    // Store selector. It shows only for a user who can see the reports of all stores, and with 2 stores or more.
+    in property <[MenuItem]> stores;
+    in property <string> store-label;
+    callback pick-store(string);
     // Opens a screen: "bills", "customers", "inventory-low", "inventory-expiring", "sell".
     callback open(string);
     callback step-action(string);
@@ -84,6 +89,33 @@ export component HomeScreen inherits Rectangle {
                     font-weight: Theme.weight-semibold;
                 }
                 Muted { text: HomeState.day-text; }
+            }
+            if HomeState.stores.length > 1: Rectangle {
+                width: sb.preferred-width;
+                horizontal-stretch: 0;
+                VerticalLayout {
+                    alignment: center;
+                    sb := Btn {
+                        text: HomeState.store-label;
+                        icon: "store";
+                        accessible-label: "Store of the numbers: " + HomeState.store-label;
+                        clicked => { store-menu.show(); }
+                    }
+                }
+                store-menu := PopupWindow {
+                    x: parent.width - 240px;
+                    y: parent.height + 4px;
+                    width: 240px;
+                    height: store-list.wanted-height;
+                    store-list := MenuList {
+                        heading: "Show the numbers of";
+                        items: HomeState.stores;
+                        picked(id) => {
+                            store-menu.close();
+                            HomeState.pick-store(id);
+                        }
+                    }
+                }
             }
             VerticalLayout {
                 alignment: center;
@@ -170,7 +202,7 @@ export component HomeScreen inherits Rectangle {
 
         // Numbers of the day: one strip, not four cards.
         if HomeState.error == "": Surface {
-            height: Theme.compact ? 68px : 82px;
+            height: (Theme.compact ? 68px : 82px) * max(1.0, Theme.font-scale);
             HorizontalLayout {
                 padding: 4px;
                 for s[i] in HomeState.stats: HorizontalLayout {
@@ -244,7 +276,7 @@ export component HomeScreen inherits Rectangle {
         // Items that need attention, and the top products.
         if HomeState.error == "": HorizontalLayout {
             spacing: Theme.gap;
-            height: (Theme.compact ? 44px : 56px) + 3 * (Theme.compact ? 40px : 46px) + Theme.card-padding;
+            height: ((Theme.compact ? 44px : 56px) + 3 * (Theme.compact ? 40px : 46px)) * max(1.0, Theme.font-scale) + Theme.card-padding;
             Card {
                 title: "Needs attention";
                 icon: "circle-alert";
@@ -255,7 +287,7 @@ export component HomeScreen inherits Rectangle {
                     padding-right: Theme.card-padding - Theme.s2;
                     alignment: start;
                     for a in HomeState.alerts: ClickRow {
-                        height: Theme.compact ? 40px : 46px;
+                        height: (Theme.compact ? 40px : 46px) * max(1.0, Theme.font-scale);
                         label: a.title + ". " + a.text;
                         clicked => { HomeState.open(a.id); }
                         HorizontalLayout {
@@ -302,7 +334,7 @@ export component HomeScreen inherits Rectangle {
                     alignment: start;
                     spacing: Theme.s1;
                     for t in HomeState.top: Rectangle {
-                        height: Theme.compact ? 22px : 26px;
+                        height: (Theme.compact ? 22px : 26px) * max(1.0, Theme.font-scale);
                         accessible-role: AccessibleRole.text;
                         accessible-label: t.name + ": " + t.amount;
                         // The bar shows the share of the best seller.

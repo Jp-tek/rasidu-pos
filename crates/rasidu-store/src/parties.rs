@@ -479,7 +479,12 @@ pub(crate) fn pay_supplier(
 }
 
 /// Bills of one customer in the store of the context, newest first.
-pub(crate) fn customer_sales(db: &Db, ctx: &Ctx, customer_id: &Id, limit: u32) -> ApiResult<Vec<SaleSummary>> {
+pub(crate) fn customer_sales(
+    db: &Db,
+    ctx: &Ctx,
+    customer_id: &Id,
+    limit: u32,
+) -> ApiResult<Vec<SaleSummary>> {
     let limit = if limit == 0 { 100 } else { limit.min(1000) };
     db.with_conn(|conn| {
         crate::db::require_perm(conn, ctx, rasidu_core::perm::SALE_CREATE)

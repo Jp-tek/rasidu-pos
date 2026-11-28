@@ -4,13 +4,16 @@ import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { TableRow } from "../state.slint";
 import { Btn, Muted, Surface, FocusRing, Tag } from "../components/base.slint";
-import { TextField, Select, Switch } from "../components/inputs.slint";
+import { TextField, Select, Switch, Check } from "../components/inputs.slint";
+import { Tabs, FilterChip, Drawer } from "../components/nav.slint";
 import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
-import { FormRow } from "../components/form.slint";
+import { FormRow, DateField } from "../components/form.slint";
 import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec, RowAction } from "../components/data_table.slint";
 
 export struct SettingsNav { id: string, label: string, icon: string, text: string }
+// One store in the user form.
+export struct SettingsCheck { id: string, label: string, checked: bool }
 
 export global SettingsState {
     in-out property <string> section: "shop";
@@ -87,6 +90,53 @@ export global SettingsState {
     in property <string> density;
     in property <string> font-size;
     in property <bool> reduce-motion;
+
+    // Users: "users" or "roles".
+    in-out property <string> users-tab: "users";
+    in property <TableSpec> roles-spec;
+    in property <[TableRow]> roles;
+
+    // Books lock (ISO date; empty = no lock).
+    in-out property <string> books-lock;
+    in property <string> books-lock-text;
+    in property <bool> is-owner;
+
+    // Sync: result of the last test or run. Tone 0 = no message.
+    in property <string> sync-note;
+    in property <int> sync-note-tone;
+
+    // Editor drawer: "", "store", "register", "user" or "sync".
+    in property <string> x-kind;
+    in property <string> x-title;
+    in property <string> x-sub;
+    in property <bool> x-new;
+    in property <bool> x-busy;
+    in property <string> x-error;
+    in-out property <string> x-name;
+    in-out property <string> x-username;
+    in-out property <string> x-address;
+    in-out property <string> x-state;
+    in-out property <string> x-gstin;
+    in-out property <string> x-licence;
+    in-out property <string> x-phone;
+    in-out property <string> x-prefix;
+    in-out property <string> x-password;
+    in-out property <string> x-pin;
+    in-out property <string> x-url;
+    in-out property <string> x-every;
+    in-out property <string> x-time;
+    in-out property <string> x-role: "Cashier";
+    in-out property <string> x-db: "PostgreSQL";
+    in-out property <string> x-mode: "Manual";
+    in-out property <int> x-day: 1;
+    in-out property <bool> x-active: true;
+    in-out property <bool> x-consent;
+    in property <[SettingsCheck]> x-stores;
+    // Error text for each field. Index: 0 name, 1 username, 2 state, 3 GSTIN, 4 password, 5 PIN, 6 stores, 7 URL, 8 schedule, 9 consent.
+    in property <[string]> x-errors: ["", "", "", "", "", "", "", "", "", ""];
+    in property <string> x-test;
+    in property <int> x-test-tone;
+    callback x-store-toggled(int, bool);
 
     callback search(string);
     callback open-section(string);
@@ -175,12 +225,24 @@ component FormCard inherits Surface {
     }
 }
 
+// One field of the editor drawer: label, control, help and error.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> help;
+    in property <string> error;
+    spacing: 4px;
+    Text { text: root.label; color: Theme.text-primary; font-weight: Theme.weight-medium; }
+    @children
+    if root.error != "": Text { text: root.error; color: Theme.error; font-size: Theme.font-sm; wrap: word-wrap; }
+    if root.error == "" && root.help != "": Text { text: root.help; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+}
+
 export component SettingsScreen inherits Rectangle {
     private property <bool> form-section: SettingsState.section == "shop" || SettingsState.section == "billing" || SettingsState.section == "printers";
     HorizontalLayout {
         // Section list with search.
         Rectangle {
-            width: Theme.compact ? 196px : 228px;
+            width: (Theme.compact ? 196px : 228px) * max(1.0, Theme.font-scale);
             VerticalLayout {
                 padding: Theme.page-padding;
                 padding-right: Theme.s2;
@@ -240,7 +302,7 @@ export component SettingsScreen inherits Rectangle {
                     alignment: center;
                     Btn { text: "Add store"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("store-new", ""); } }
                 }
-                if SettingsState.section == "users" && SettingsState.can-edit: VerticalLayout {
+                if SettingsState.section == "users" && SettingsState.users-tab != "roles" && SettingsState.can-edit: VerticalLayout {
                     alignment: center;
                     Btn { text: "Add user"; icon: "plus"; kind: "primary"; clicked => { SettingsState.action("user-new", ""); } }
                 }
@@ -364,6 +426,28 @@ export component SettingsScreen inherits Rectangle {
                             HorizontalLayout { alignment: end; Switch { label: "Allow negative stock"; checked: SettingsState.negative-stock; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.negative-stock = v; SettingsState.dirty = true; } } }
                         }
                     }
+                    FormCard {
+                        title: "Books lock";
+                        FormRow {
+                            label: "Lock the books up to";
+                            help: "Bills on or before this date cannot change: no edit and no void. Set it after you file the GST return of a month. Only the owner can change it.";
+                            error: "";
+                            HorizontalLayout {
+                                spacing: Theme.s2;
+                                DateField { label: "Books lock date"; value <=> SettingsState.books-lock; enabled: SettingsState.is-owner; }
+                            }
+                        }
+                        FormRow {
+                            label: SettingsState.books-lock-text;
+                            help: "";
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: Theme.s2;
+                                Btn { text: "Remove the lock"; kind: "ghost"; enabled: SettingsState.is-owner; clicked => { SettingsState.action("books-unlock", ""); } }
+                                Btn { text: "Set the lock"; icon: "lock"; enabled: SettingsState.is-owner && SettingsState.books-lock != ""; clicked => { SettingsState.action("books-lock", ""); } }
+                            }
+                        }
+                    }
                 }
 
                 if SettingsState.section == "stores": VerticalLayout {
@@ -389,21 +473,41 @@ export component SettingsScreen inherits Rectangle {
                         empty-icon: "monitor";
                         empty-title: "Select a store";
                         empty-text: "The registers of the selected store show here. A register is one billing counter.";
-                        row-actions: SettingsState.can-edit ? [{ id: "register-edit", label: "Edit the registers of this store", icon: "pencil" }] : [];
+                        row-actions: SettingsState.can-edit ? [{ id: "register-edit", label: "Edit the register", icon: "pencil" }] : [];
+                        row-activated(i) => { SettingsState.action("register-edit", SettingsState.registers[i].id); }
                         row-action(a, id) => { SettingsState.action(a, id); }
                     }
                 }
 
-                if SettingsState.section == "users": Table {
-                    label: "Users";
-                    spec: SettingsState.users-spec;
-                    rows: SettingsState.users;
-                    loading: SettingsState.loading;
-                    empty-icon: "users";
-                    empty-title: "No users";
-                    row-actions: SettingsState.can-edit ? [{ id: "user-edit", label: "Edit the user", icon: "pencil" }] : [];
-                    row-activated(i) => { SettingsState.action("user-edit", SettingsState.users[i].id); }
-                    row-action(a, id) => { SettingsState.action(a, id); }
+                if SettingsState.section == "users": VerticalLayout {
+                    spacing: Theme.gap;
+                    Tabs {
+                        tabs: [{ id: "users", label: "Users" }, { id: "roles", label: "What each role can do" }];
+                        current: SettingsState.users-tab;
+                        selected(id) => { SettingsState.users-tab = id; }
+                    }
+                    if SettingsState.users-tab == "users": Table {
+                        vertical-stretch: 1;
+                        label: "Users";
+                        spec: SettingsState.users-spec;
+                        rows: SettingsState.users;
+                        loading: SettingsState.loading;
+                        empty-icon: "users";
+                        empty-title: "No users";
+                        empty-text: "Add one user for each person who signs in.";
+                        empty-action: SettingsState.can-edit ? "Add user" : "";
+                        empty-action-clicked => { SettingsState.action("user-new", ""); }
+                        row-actions: SettingsState.can-edit ? [{ id: "user-edit", label: "Edit the user", icon: "pencil" }] : [];
+                        row-activated(i) => { SettingsState.action("user-edit", SettingsState.users[i].id); }
+                        row-action(a, id) => { SettingsState.action(a, id); }
+                    }
+                    if SettingsState.users-tab == "roles": Table {
+                        vertical-stretch: 1;
+                        label: "Permissions of each role";
+                        spec: SettingsState.roles-spec;
+                        rows: SettingsState.roles;
+                        count-text: "The roles are fixed. Give each user the role that fits the work.";
+                    }
                 }
 
                 if SettingsState.section == "taxes": Table {
@@ -494,7 +598,8 @@ export component SettingsScreen inherits Rectangle {
 
                 if SettingsState.section == "sync": VerticalLayout {
                     spacing: Theme.gap;
-                    Banner { tone: 1; text: "Sync sends a copy of your shop data to your own database. Rasidu sends nothing without your consent."; }
+                    if SettingsState.sync-note-tone == 0: Banner { tone: 1; text: "Sync sends a copy of your shop data to your own database. Rasidu sends nothing without your consent."; }
+                    if SettingsState.sync-note-tone != 0: Banner { tone: SettingsState.sync-note-tone; text: SettingsState.sync-note; dismissible: true; dismissed => { SettingsState.action("sync-note-clear", ""); } }
                     Table {
                         label: "Sync connections";
                         spec: SettingsState.sync-spec;
@@ -513,6 +618,7 @@ export component SettingsScreen inherits Rectangle {
                             { id: "sync-remove", label: "Remove the connection", icon: "trash" },
                         ] : [];
                         row-selected(i) => { SettingsState.action("sync-select", SettingsState.sync[i].id); }
+                        row-activated(i) => { if (SettingsState.can-sync) { SettingsState.action("sync-edit", SettingsState.sync[i].id); } }
                         row-action(a, id) => { SettingsState.action(a, id); }
                     }
                     if SettingsState.history-title != "": Table {
@@ -607,6 +713,189 @@ export component SettingsScreen inherits Rectangle {
                     VerticalLayout { alignment: center; Btn { text: SettingsState.saving ? "Saving…" : "Save changes"; icon: "save"; kind: "primary"; enabled: !SettingsState.saving; clicked => { SettingsState.action("save", ""); } } }
                 }
             }
+        }
+    }
+
+    Drawer {
+        open: SettingsState.x-kind != "";
+        title: SettingsState.x-title;
+        subtitle: SettingsState.x-sub;
+        panel-width: Theme.compact ? 420px : 480px;
+        close => { SettingsState.action("x-cancel", ""); }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: xl.preferred-height;
+            xl := VerticalLayout {
+                width: parent.width;
+                spacing: Theme.s3;
+                alignment: start;
+
+                if SettingsState.x-error != "": Banner { tone: 2; text: SettingsState.x-error; }
+
+                Field {
+                    label: SettingsState.x-kind == "store" ? "Store name" : SettingsState.x-kind == "register" ? "Register name" : SettingsState.x-kind == "sync" ? "Connection name" : "Name";
+                    error: SettingsState.x-errors[0];
+                    help: SettingsState.x-kind == "register" ? "A register is one billing counter. Example: Counter 2" : SettingsState.x-kind == "sync" ? "A name for you. Example: Office database" : "";
+                    TextField { text <=> SettingsState.x-name; label: "Name"; has-error: SettingsState.x-errors[0] != ""; enabled: !SettingsState.x-busy; }
+                }
+
+                // ----- Store -----
+                if SettingsState.x-kind == "store": Field {
+                    label: "Address";
+                    help: "The receipt shows the address below the store name.";
+                    TextField { text <=> SettingsState.x-address; label: "Address"; }
+                }
+                if SettingsState.x-kind == "store": HorizontalLayout {
+                    spacing: Theme.s3;
+                    Field {
+                        width: 130px;
+                        label: "GST state code";
+                        error: SettingsState.x-errors[2];
+                        help: "2 digits. Example: 36";
+                        TextField { text <=> SettingsState.x-state; label: "GST state code"; has-error: SettingsState.x-errors[2] != ""; }
+                    }
+                    Field {
+                        label: "GSTIN";
+                        error: SettingsState.x-errors[3];
+                        help: "15 characters. Empty = no GST registration.";
+                        TextField { text <=> SettingsState.x-gstin; label: "GSTIN"; has-error: SettingsState.x-errors[3] != ""; }
+                    }
+                }
+                if SettingsState.x-kind == "store": HorizontalLayout {
+                    spacing: Theme.s3;
+                    Field {
+                        label: "Phone";
+                        TextField { text <=> SettingsState.x-phone; label: "Phone"; }
+                    }
+                    Field {
+                        width: 130px;
+                        label: "Bill prefix";
+                        help: "Example: MAI";
+                        TextField { text <=> SettingsState.x-prefix; label: "Bill prefix"; }
+                    }
+                }
+                if SettingsState.x-kind == "store": Field {
+                    label: "Drug licence numbers";
+                    help: "For a pharmacy. Put a comma between two numbers.";
+                    TextField { text <=> SettingsState.x-licence; label: "Drug licence numbers"; }
+                }
+
+                // ----- User -----
+                if SettingsState.x-kind == "user": Field {
+                    label: "Username";
+                    error: SettingsState.x-errors[1];
+                    help: SettingsState.x-new ? "The user signs in with this name. You cannot change it later." : "The username cannot change.";
+                    TextField { text <=> SettingsState.x-username; label: "Username"; enabled: SettingsState.x-new && !SettingsState.x-busy; has-error: SettingsState.x-errors[1] != ""; }
+                }
+                if SettingsState.x-kind == "user": Field {
+                    label: "Role";
+                    help: SettingsState.x-role == "Owner" ? "All functions, with settings and users." : SettingsState.x-role == "Manager" ? "Sales, stock, purchases, approvals, bill edit. No settings." : SettingsState.x-role == "Accountant" ? "Reports, purchases and stock to read. No sales." : "Sales, returns, shift, customers.";
+                    Select { label: "Role"; options: ["Owner", "Manager", "Cashier", "Accountant"]; value: SettingsState.x-role; selected(v) => { SettingsState.x-role = v; } }
+                }
+                if SettingsState.x-kind == "user": Field {
+                    label: "Stores";
+                    error: SettingsState.x-errors[6];
+                    help: "The user can sign in to the selected stores.";
+                    VerticalLayout {
+                        spacing: Theme.s1;
+                        for st[i] in SettingsState.x-stores: Check {
+                            text: st.label;
+                            checked: st.checked;
+                            toggled(v) => { SettingsState.x-store-toggled(i, v); }
+                        }
+                    }
+                }
+                if SettingsState.x-kind == "user": HorizontalLayout {
+                    spacing: Theme.s3;
+                    Field {
+                        label: SettingsState.x-new ? "Password" : "New password";
+                        error: SettingsState.x-errors[4];
+                        help: SettingsState.x-new ? "4 characters or more." : "Empty = keep the password.";
+                        TextField { text <=> SettingsState.x-password; label: "Password"; password: true; has-error: SettingsState.x-errors[4] != ""; }
+                    }
+                    Field {
+                        label: SettingsState.x-new ? "PIN" : "New PIN";
+                        error: SettingsState.x-errors[5];
+                        help: SettingsState.x-new ? "4 to 6 digits, for a fast sign-in. Optional." : "Empty = keep the PIN.";
+                        TextField { text <=> SettingsState.x-pin; label: "PIN"; password: true; has-error: SettingsState.x-errors[5] != ""; }
+                    }
+                }
+
+                // ----- Sync connection -----
+                if SettingsState.x-kind == "sync": Field {
+                    label: "Database";
+                    Select { label: "Database kind"; options: ["PostgreSQL", "MySQL", "MongoDB", "SQL Server"]; value: SettingsState.x-db; selected(v) => { SettingsState.x-db = v; } }
+                }
+                if SettingsState.x-kind == "sync": Field {
+                    label: "Connection URL";
+                    error: SettingsState.x-errors[7];
+                    help: SettingsState.x-db == "MySQL" ? "Example: mysql://user:password@host:3306/database" : SettingsState.x-db == "MongoDB" ? "Example: mongodb://user:password@host:27017/database" : SettingsState.x-db == "SQL Server" ? "Example: sqlserver://user:password@host:1433/database" : "Example: postgres://user:password@host:5432/database";
+                    TextField { text <=> SettingsState.x-url; label: "Connection URL"; has-error: SettingsState.x-errors[7] != ""; }
+                }
+                if SettingsState.x-kind == "sync": HorizontalLayout {
+                    spacing: Theme.s2;
+                    alignment: start;
+                    Btn { text: "Test the connection"; icon: "activity"; enabled: !SettingsState.x-busy; clicked => { SettingsState.action("x-test", ""); } }
+                }
+                if SettingsState.x-kind == "sync" && SettingsState.x-test-tone != 0: Banner { tone: SettingsState.x-test-tone; text: SettingsState.x-test; }
+                if SettingsState.x-kind == "sync": Field {
+                    label: "Schedule";
+                    error: SettingsState.x-errors[8];
+                    help: SettingsState.x-mode == "Manual" ? "Sync runs only when you select \"Sync now\"." : SettingsState.x-mode == "Minutes" ? "The shortest time is 5 minutes." : SettingsState.x-mode == "Hours" ? "Sync runs each N hours while Rasidu is open." : "Use the 24-hour time. Example: 21:00";
+                    VerticalLayout {
+                        spacing: Theme.s2;
+                        Select { label: "Schedule"; options: ["Manual", "Minutes", "Hours", "Daily", "Weekly"]; value: SettingsState.x-mode; selected(v) => { SettingsState.x-mode = v; } }
+                        if SettingsState.x-mode == "Minutes" || SettingsState.x-mode == "Hours": HorizontalLayout {
+                            spacing: Theme.s2;
+                            alignment: start;
+                            Text { text: "Every"; color: Theme.text-primary; vertical-alignment: center; }
+                            TextField { width: 80px; text <=> SettingsState.x-every; align-end: true; label: SettingsState.x-mode == "Minutes" ? "Number of minutes" : "Number of hours"; has-error: SettingsState.x-errors[8] != ""; }
+                            Text { text: SettingsState.x-mode == "Minutes" ? "minutes" : "hours"; color: Theme.text-primary; vertical-alignment: center; }
+                        }
+                        if SettingsState.x-mode == "Weekly": HorizontalLayout {
+                            spacing: Theme.s1;
+                            alignment: start;
+                            for d[i] in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: FilterChip {
+                                text: d;
+                                checked: SettingsState.x-day == i + 1;
+                                toggled => { SettingsState.x-day = i + 1; }
+                            }
+                        }
+                        if SettingsState.x-mode == "Daily" || SettingsState.x-mode == "Weekly": HorizontalLayout {
+                            spacing: Theme.s2;
+                            alignment: start;
+                            Text { text: "At"; color: Theme.text-primary; vertical-alignment: center; }
+                            TextField { width: 90px; text <=> SettingsState.x-time; placeholder: "21:00"; label: "Time of the sync, in hours and minutes"; has-error: SettingsState.x-errors[8] != ""; }
+                        }
+                    }
+                }
+                if SettingsState.x-kind == "sync": Field {
+                    label: "Consent";
+                    error: SettingsState.x-errors[9];
+                    help: "Rasidu copies your products, stock, bills, customers and purchases to this database. The data leaves this computer. Rasidu sends nothing to Rasidu or to other companies.";
+                    Check { text: "I agree to send a copy of the shop data to this database"; checked: SettingsState.x-consent; toggled(v) => { SettingsState.x-consent = v; } }
+                }
+
+                if SettingsState.x-kind != "": HorizontalLayout {
+                    spacing: Theme.s2;
+                    Text {
+                        text: SettingsState.x-kind == "sync" ? "Sync is on for this connection" : "Active";
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Switch { label: SettingsState.x-kind == "sync" ? "Sync is on for this connection" : "Active"; checked: SettingsState.x-active; toggled(v) => { SettingsState.x-active = v; } }
+                }
+                if SettingsState.x-kind == "user" && !SettingsState.x-active: Muted { text: "A user that is not active cannot sign in. The bills of the user stay."; wrap: word-wrap; }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            alignment: end;
+            Btn { text: "Cancel"; kind: "ghost"; enabled: !SettingsState.x-busy; clicked => { SettingsState.action("x-cancel", ""); } }
+            Btn { text: SettingsState.x-busy ? "Saving…" : "Save"; icon: "save"; kind: "primary"; enabled: !SettingsState.x-busy; clicked => { SettingsState.action("x-save", ""); } }
         }
     }
 }

@@ -62,6 +62,8 @@ export component PickerModal inherits Modal {
     title: Picker.title;
     card-width: 560px;
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
         capture-key-pressed(e) => {
@@ -87,6 +89,11 @@ export component PickerModal inherits Modal {
                     for r[i] in Picker.rows: Rectangle {
                         height: 40px;
                         background: i == Picker.selected ? Theme.accent-muted : pta.has-hover ? Theme.overlay-hover : transparent;
+                        animate background { duration: Theme.duration-fast; }
+                        accessible-role: list-item;
+                        accessible-label: r.cells[0] + ", " + r.cells[1] + ", " + r.cells[2];
+                        accessible-item-selected: i == Picker.selected;
+                        accessible-action-default => { Picker.chosen(i); }
                         pta := TouchArea { clicked => { Picker.chosen(i); } }
                         HorizontalLayout {
                             padding-left: Theme.s3;
@@ -115,6 +122,8 @@ export component PaymentModal inherits Modal {
     title: "Payment";
     card-width: 720px;
     FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
         key-pressed(e) => {

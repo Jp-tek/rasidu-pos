@@ -81,9 +81,11 @@ export component CommandMenu inherits Rectangle {
                             height: root.row-h;
                             border-radius: Theme.radius-element;
                             background: i == Shell.command-index ? Theme.accent-muted : cta.has-hover ? Theme.overlay-hover : transparent;
+                            animate background { duration: Theme.duration-fast; }
                             accessible-role: list-item;
                             accessible-label: c.group + ": " + c.title;
                             accessible-item-selected: i == Shell.command-index;
+                            accessible-action-default => { Shell.command-run(i); }
                             cta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { Shell.command-run(i); }
