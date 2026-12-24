@@ -23,6 +23,9 @@ pub const INTEGRATIONS_MANAGE: &str = "integrations.manage";
 pub const LOCATION_MANAGE: &str = "location.manage";
 /// Edit a bill of a different user or of a closed shift. Default: owner and manager.
 pub const SALE_EDIT_ANY: &str = "sale.edit_any";
+/// Bulk edit of products, the bulk edit history, and revert. Default: the roles with `catalog.edit`.
+/// On hand cells also need `stock.adjust`.
+pub const CATALOG_BULK_EDIT: &str = "catalog.bulk_edit";
 
 const ALL: &[&str] = &[
     SALE_CREATE,
@@ -45,6 +48,7 @@ const ALL: &[&str] = &[
     INTEGRATIONS_MANAGE,
     LOCATION_MANAGE,
     SALE_EDIT_ANY,
+    CATALOG_BULK_EDIT,
 ];
 const MANAGER: &[&str] = &[
     SALE_CREATE,
@@ -64,6 +68,7 @@ const MANAGER: &[&str] = &[
     REPORTS_VIEW,
     LOCATION_MANAGE,
     SALE_EDIT_ANY,
+    CATALOG_BULK_EDIT,
 ];
 const CASHIER: &[&str] = &[
     SALE_CREATE,
@@ -124,7 +129,7 @@ mod tests {
     #[test]
     fn matrix() {
         assert!(has_permission(RoleKind::Owner, ADMIN_MANAGE));
-        for perm in [SALE_EDIT_ANY, LOCATION_MANAGE] {
+        for perm in [SALE_EDIT_ANY, LOCATION_MANAGE, CATALOG_BULK_EDIT] {
             assert!(
                 has_permission(RoleKind::Owner, perm) && has_permission(RoleKind::Manager, perm)
             );
@@ -139,6 +144,18 @@ mod tests {
         assert!(!has_permission(RoleKind::Cashier, PURCHASE_EDIT));
         assert!(!has_permission(RoleKind::Accountant, SALE_CREATE));
         assert!(has_permission(RoleKind::Accountant, COST_VIEW));
+        // Bulk edit goes to each role that can edit the catalog.
+        for role in [
+            RoleKind::Owner,
+            RoleKind::Manager,
+            RoleKind::Cashier,
+            RoleKind::Accountant,
+        ] {
+            assert_eq!(
+                has_permission(role, CATALOG_BULK_EDIT),
+                has_permission(role, CATALOG_EDIT)
+            );
+        }
         assert_eq!(parse_role(role_name(RoleKind::Manager)), RoleKind::Manager);
     }
 }

@@ -9,8 +9,9 @@ const SCHEMA_V1: &str = include_str!("schema.sql");
 const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
 const SCHEMA_V4: &str = include_str!("schema_v4.sql");
+const SCHEMA_V5: &str = include_str!("schema_v5.sql");
 /// Current schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 /// Tables without change_log triggers.
 const NO_SYNC_TABLES: &[&str] = &["change_log", "idempotency_key"];
 /// Prefix of the search index tables (FTS5 and its shadow tables). They are local only.
@@ -109,7 +110,10 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     if version < 4 {
         tx.execute_batch(SCHEMA_V4).map_err(internal)?;
     }
-    // Add later versions here, in order: `if version < 4 { ... }`. Keep the entries above.
+    if version < 5 {
+        tx.execute_batch(SCHEMA_V5).map_err(internal)?;
+    }
+    // Add later versions here, in order: `if version < 6 { ... }`. Keep the entries above.
     create_change_log_triggers(&tx)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
         .map_err(internal)?;
@@ -555,6 +559,113 @@ mod tests {
         conn.execute("UPDATE location_unit SET deleted_at='t' WHERE id='u1'", [])
             .unwrap();
         conn.execute("INSERT INTO location_unit(id,store_id,name,short_code,row_count,col_count,created_at,updated_at) VALUES('u3','s1','X','Cab 1',1,1,'t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn version_4_database_upgrades_to_custom_fields() {
+        // Make a version 4 database with one product, then run the migrations.
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4] {
+            conn.execute_batch(sql).unwrap();
+        }
+        create_change_log_triggers(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 4").unwrap();
+        conn.execute("INSERT INTO product(id,name,sku,created_at,updated_at) VALUES('p1','Lipstick Matte','LIP-1','t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let find = |q: &str| -> Vec<String> {
+            let mut st = conn
+                .prepare("SELECT m.product_id FROM product_fts JOIN product_fts_map m ON m.id=product_fts.rowid WHERE product_fts MATCH ?1 ORDER BY product_fts.rank")
+                .unwrap();
+            let rows = st.query_map([q], |r| r.get::<_, String>(0)).unwrap();
+            rows.collect::<Result<_, _>>().unwrap()
+        };
+        // The old product is in the new index.
+        assert_eq!(find("\"lip\"*"), vec!["p1"]);
+        conn.execute_batch(
+            "INSERT INTO product(id,name,sku,created_at,updated_at) VALUES('p2','Ruby Hair Oil','RHO','t','t');
+             INSERT INTO custom_field_def(id,key,label,field_type,searchable,created_at,updated_at) VALUES('f1','custom.colour','Colour','text',1,'t','t');
+             INSERT INTO custom_field_def(id,key,label,field_type,created_at,updated_at) VALUES('f2','custom.size','Size','text','t','t');
+             INSERT INTO product_custom_value(id,product_id,field_id,value,created_at,updated_at) VALUES('v1','p1','f1','Ruby Red','t','t');
+             INSERT INTO product_custom_value(id,product_id,field_id,value,created_at,updated_at) VALUES('v2','p1','f2','Large','t','t');",
+        )
+        .unwrap();
+        // A custom match ranks after a name match. A field that is not searchable is not in the index.
+        assert_eq!(find("\"ruby\"*"), vec!["p2", "p1"]);
+        assert!(find("\"large\"*").is_empty());
+        // Value change, field change, and value delete keep the index current.
+        conn.execute(
+            "UPDATE product_custom_value SET value='Nude' WHERE id='v1'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            (find("\"ruby\"*"), find("\"nude\"*")),
+            (vec!["p2".to_string()], vec!["p1".to_string()])
+        );
+        conn.execute("UPDATE custom_field_def SET searchable=1 WHERE id='f2'", [])
+            .unwrap();
+        assert_eq!(find("\"large\"*"), vec!["p1"]);
+        conn.execute("UPDATE custom_field_def SET is_active=0 WHERE id='f1'", [])
+            .unwrap();
+        assert!(find("\"nude\"*").is_empty());
+        conn.execute("UPDATE custom_field_def SET is_active=1 WHERE id='f1'", [])
+            .unwrap();
+        conn.execute("UPDATE product SET name='Gloss' WHERE id='p1'", [])
+            .unwrap();
+        assert_eq!(find("\"nude\"*"), vec!["p1"]);
+        conn.execute("DELETE FROM product_custom_value WHERE id='v1'", [])
+            .unwrap();
+        assert!(find("\"nude\"*").is_empty());
+        // Only one key for each field, and one value for each product and field.
+        assert!(conn.execute("INSERT INTO custom_field_def(id,key,label,field_type,created_at,updated_at) VALUES('f3','custom.colour','C','text','t','t')", []).is_err());
+        assert!(conn.execute("INSERT INTO product_custom_value(id,product_id,field_id,value,created_at,updated_at) VALUES('v3','p1','f2','S','t','t')", []).is_err());
+        // A date field cannot be searchable.
+        assert!(conn.execute("INSERT INTO custom_field_def(id,key,label,field_type,searchable,created_at,updated_at) VALUES('f4','custom.d','D','date',1,'t','t')", []).is_err());
+        // The new tables write to the change_log. The search tables do not.
+        conn.execute_batch(
+            "INSERT INTO store(id,name,created_at,updated_at) VALUES('s1','S','t','t');
+             INSERT INTO bulk_edit_batch(id,store_id,kind,user_id,at,created_at,updated_at) VALUES('b1','s1','BULK_EDIT','u1','t','t','t');
+             INSERT INTO bulk_edit_change(id,batch_id,product_id,column_id,old_value,new_value,created_at,updated_at) VALUES('c1','b1','p1','price','1','2','t','t');",
+        )
+        .unwrap();
+        for entity in [
+            "custom_field_def",
+            "product_custom_value",
+            "bulk_edit_batch",
+            "bulk_edit_change",
+        ] {
+            let logged: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM change_log WHERE entity=?1",
+                    [entity],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(logged > 0, "{entity}");
+        }
+        let fts_logged: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity LIKE 'product_fts%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fts_logged, 0);
+        // Only one revert for each batch.
+        conn.execute_batch(
+            "INSERT INTO bulk_edit_batch(id,store_id,kind,user_id,at,revert_of,created_at,updated_at) VALUES('b2','s1','REVERT','u1','t','b1','t','t');",
+        )
+        .unwrap();
+        assert!(conn.execute("INSERT INTO bulk_edit_batch(id,store_id,kind,user_id,at,revert_of,created_at,updated_at) VALUES('b3','s1','REVERT','u1','t','b1','t','t')", []).is_err());
+        let check: String = conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
         migrate(&mut conn).unwrap();
     }
 

@@ -3,8 +3,10 @@
 
 mod admin;
 mod bill_edit;
+mod bulk;
 mod catalog;
 mod checkout;
+mod custom_fields;
 pub mod db;
 mod expiry;
 mod foundation;
@@ -182,4 +184,29 @@ impl Backend for SqliteBackend {
     fn sale_version(&self, sale_id: &Id) -> ApiResult<u32> { checkout::sale_version(&self.db, sale_id) }
     fn delete_category(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { catalog::delete_category(&self.db, ctx, id) }
     fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> { catalog::delete_brand(&self.db, ctx, id) }
+
+    // Custom fields and bulk edit.
+    fn custom_fields(&self, include_inactive: bool) -> ApiResult<Vec<CustomFieldDef>> { custom_fields::custom_fields(&self.db, include_inactive) }
+    fn create_custom_field(&self, ctx: &Ctx, def: CustomFieldDef) -> ApiResult<CustomFieldDef> { custom_fields::create_custom_field(&self.db, ctx, def) }
+    fn update_custom_field(&self, ctx: &Ctx, def: CustomFieldDef) -> ApiResult<CustomFieldDef> { custom_fields::update_custom_field(&self.db, ctx, def) }
+    fn reorder_custom_fields(&self, ctx: &Ctx, field_ids: Vec<Id>) -> ApiResult<Vec<CustomFieldDef>> { custom_fields::reorder_custom_fields(&self.db, ctx, field_ids) }
+    fn set_custom_field_active(&self, ctx: &Ctx, field_id: &Id, active: bool) -> ApiResult<CustomFieldDef> { custom_fields::set_custom_field_active(&self.db, ctx, field_id, active) }
+    fn product_custom_values(&self, product_id: &Id) -> ApiResult<Vec<CustomValue>> { custom_fields::product_custom_values(&self.db, product_id) }
+    fn set_product_custom_values(&self, ctx: &Ctx, product_id: &Id, values: Vec<CustomValueInput>) -> ApiResult<Vec<CustomValue>> { custom_fields::set_product_custom_values(&self.db, ctx, product_id, values) }
+    fn save_product_with_custom(&self, ctx: &Ctx, product: Product, values: Vec<CustomValueInput>) -> ApiResult<(Product, Vec<CustomValue>)> { custom_fields::save_product_with_custom(&self.db, ctx, product, values) }
+    fn custom_values_for_products(&self, product_ids: Vec<Id>, field_ids: Vec<Id>) -> ApiResult<Vec<(Id, Vec<CustomValue>)>> { custom_fields::custom_values_for_products(&self.db, product_ids, field_ids) }
+    fn product_pick_chips(&self, ctx: &Ctx, query: &str, product_ids: Vec<Id>) -> ApiResult<Vec<ProductPickInfo>> { custom_fields::product_pick_chips(&self.db, ctx, query, product_ids) }
+    fn product_ids_matching(&self, ctx: &Ctx, query: &str, filter: &ProductFilter, max: u32) -> ApiResult<(Vec<Id>, u32)> { bulk::product_ids_matching(&self.db, ctx, query, filter, max) }
+    fn bulk_stock_stores(&self, ctx: &Ctx) -> ApiResult<Vec<Store>> { bulk::bulk_stock_stores(&self.db, ctx) }
+    fn bulk_edit_rows(&self, ctx: &Ctx, product_ids: Vec<Id>, columns: Vec<BulkEditColumn>, stock_store_id: &Id) -> ApiResult<Vec<BulkEditRow>> { bulk::bulk_edit_rows(&self.db, ctx, product_ids, columns, stock_store_id) }
+    fn validate_bulk_changes(&self, ctx: &Ctx, request: &BulkEditRequest) -> ApiResult<Vec<BulkValidationError>> { bulk::validate_bulk_changes(&self.db, ctx, request) }
+    fn save_bulk_changes(&self, ctx: &Ctx, request: BulkEditRequest) -> ApiResult<BulkEditBatch> { bulk::save_bulk_changes(&self.db, ctx, request) }
+    fn bulk_set_value(&self, ctx: &Ctx, request: BulkSetRequest) -> ApiResult<BulkEditBatch> { bulk::bulk_set_value(&self.db, ctx, request) }
+    fn bulk_edit_batches(&self, ctx: &Ctx, limit: u32, offset: u32) -> ApiResult<Vec<BulkEditBatch>> { bulk::bulk_edit_batches(&self.db, ctx, limit, offset) }
+    fn bulk_edit_batch(&self, ctx: &Ctx, batch_id: &Id) -> ApiResult<BulkEditBatchDetail> { bulk::bulk_edit_batch(&self.db, ctx, batch_id) }
+    fn plan_bulk_revert(&self, ctx: &Ctx, batch_id: &Id) -> ApiResult<RevertPlan> { bulk::plan_bulk_revert(&self.db, ctx, batch_id) }
+    fn revert_bulk_batch(&self, ctx: &Ctx, batch_id: &Id, mode: RevertMode) -> ApiResult<BulkEditBatch> { bulk::revert_bulk_batch(&self.db, ctx, batch_id, mode) }
+    fn import_products_run(&self, ctx: &Ctx, csv_path: &str, plan: ProductImportPlan) -> ApiResult<ProductImportResult> { bulk::import_products_run(&self.db, ctx, csv_path, plan) }
+    fn check_product_import(&self, ctx: &Ctx, csv_path: &str, plan: &ProductImportPlan) -> ApiResult<ProductImportCheck> { bulk::check_product_import(&self.db, ctx, csv_path, plan) }
+    fn export_products_csv(&self, ctx: &Ctx, path: &str, product_ids: Vec<Id>, template_only: bool) -> ApiResult<u32> { bulk::export_products_csv(&self.db, ctx, path, product_ids, template_only) }
 }

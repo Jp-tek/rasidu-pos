@@ -1,5 +1,7 @@
 //! rasidu-core: pure logic. No IO.
 pub mod billno;
+pub mod bulk;
+pub mod custom;
 pub mod gst;
 pub mod locations;
 pub mod money;

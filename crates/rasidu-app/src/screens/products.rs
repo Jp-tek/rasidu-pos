@@ -344,7 +344,7 @@ fn load_list(ui: &AppWindow) {
     let cx = ctx();
     let query = g.get_query().to_string();
     let (category_id, brand_id, page) = st(|s| (s.category.clone(), s.brand.clone(), s.page));
-    let filter = ProductFilter { category_id, brand_id, stock_state: stock_state(g.get_stock().as_str()), include_inactive: g.get_inactive() };
+    let filter = ProductFilter { category_id, brand_id, stock_state: stock_state(g.get_stock().as_str()), include_inactive: g.get_inactive(), custom: None };
     let (today, near) = (crate::app::today(), with(|s| s.settings.near_expiry_days));
     let cost = can(perm::COST_VIEW);
     bg(

@@ -925,7 +925,7 @@ pub(crate) fn save_settings(db: &Db, ctx: &Ctx, settings: OrgSettings) -> ApiRes
     })
 }
 
-fn store_from_row(r: &rusqlite::Row) -> rusqlite::Result<Store> {
+pub(crate) fn store_from_row(r: &rusqlite::Row) -> rusqlite::Result<Store> {
     Ok(Store {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -938,7 +938,7 @@ fn store_from_row(r: &rusqlite::Row) -> rusqlite::Result<Store> {
         is_active: r.get(8)?,
     })
 }
-const STORE_COLS: &str =
+pub(crate) const STORE_COLS: &str =
     "id,name,address,state_code,gstin,drug_licence_nos,phone,bill_prefix,is_active";
 
 pub(crate) fn load_store(conn: &Connection, id: &str) -> ApiResult<Store> {

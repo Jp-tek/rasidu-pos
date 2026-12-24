@@ -96,6 +96,8 @@ pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<I
         sample_rows: rows.iter().skip(1).take(10).cloned().collect(),
         suggested_mapping,
         target_fields: targets.iter().map(|t| t.to_string()).collect(),
+        // Filled for kind "products" by the custom field import (not built yet).
+        custom_columns: Vec::new(),
     })
 }
 

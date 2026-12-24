@@ -307,6 +307,13 @@ pub(crate) fn search_filtered(
         let n = push(&mut args, Value::Text(brand.clone()));
         conds.push(format!("p.brand_id=?{n}"));
     }
+    if let Some(custom) = &filter.custom {
+        let (sql, values) = crate::custom_fields::filter_sql(custom, args.len() + 1);
+        for v in values {
+            push(&mut args, Value::Text(v));
+        }
+        conds.push(sql);
+    }
     let q = query.trim();
     if !q.is_empty() {
         let mut parts: Vec<String> = Vec::new();
@@ -444,6 +451,12 @@ pub(crate) fn product(db: &Db, ctx: &Ctx, id: &Id) -> ApiResult<Product> {
 }
 
 pub(crate) fn save_product(db: &Db, ctx: &Ctx, mut product: Product) -> ApiResult<Product> {
+    check_product(&mut product)?;
+    db.with_tx(|tx| save_product_tx(tx, ctx, product))
+}
+
+/// Checks a product before a save (no database). Trims the name and sets the default unit.
+pub(crate) fn check_product(product: &mut Product) -> ApiResult<()> {
     product.name = product.name.trim().to_string();
     if product.name.is_empty() {
         return Err(ApiError::Validation("Enter the product name.".into()));
@@ -475,80 +488,132 @@ pub(crate) fn save_product(db: &Db, ctx: &Ctx, mut product: Product) -> ApiResul
             "A barcode cannot start with LOC: because bin labels use that prefix.".into(),
         ));
     }
-    db.with_tx(|tx| {
-        require_perm(tx, ctx, perm::CATALOG_EDIT)?;
-        let settings = db::org_settings(tx)?;
-        if settings.flags.mrp_enforced && product.mrp > 0 && product.price > product.mrp {
-            return Err(ApiError::Validation("The price cannot be above the MRP.".into()));
+    Ok(())
+}
+
+/// Writes a product in the caller's transaction (`check_product` first). Needs `catalog.edit`.
+pub(crate) fn save_product_tx(
+    tx: &Connection,
+    ctx: &Ctx,
+    mut product: Product,
+) -> ApiResult<Product> {
+    require_perm(tx, ctx, perm::CATALOG_EDIT)?;
+    let settings = db::org_settings(tx)?;
+    if settings.flags.mrp_enforced && product.mrp > 0 && product.price > product.mrp {
+        return Err(ApiError::Validation(
+            "The price cannot be above the MRP.".into(),
+        ));
+    }
+    let at = now();
+    let before = if product.id.is_empty() {
+        None
+    } else {
+        product_by_id(tx, &ctx.store_id, &product.id).ok()
+    };
+    if product.id.is_empty() {
+        product.id = new_id();
+    }
+    if product.variant_of.as_deref() == Some(product.id.as_str()) {
+        return Err(ApiError::Validation(
+            "A product cannot be a variant of itself.".into(),
+        ));
+    }
+    let p = &product;
+    let args = params![
+        p.id,
+        p.name,
+        p.sku.trim(),
+        p.category_id,
+        p.brand_id,
+        p.hsn.trim(),
+        p.tax_rate_id,
+        p.base_unit.trim(),
+        p.mrp,
+        p.price,
+        p.is_weighed,
+        p.plu.trim(),
+        p.reorder_level,
+        p.variant_of,
+        p.schedule.trim().to_uppercase(),
+        p.generic_name.trim(),
+        p.manufacturer.trim(),
+        p.rack.trim(),
+        p.is_active,
+        at
+    ];
+    if before.is_some() {
+        tx.execute(
+            "UPDATE product SET name=?2,sku=?3,category_id=?4,brand_id=?5,hsn=?6,tax_rate_id=?7,base_unit=?8,mrp=?9,price=?10,is_weighed=?11,plu=?12,
+             reorder_level=?13,variant_of=?14,schedule=?15,generic_name=?16,manufacturer=?17,rack=?18,is_active=?19,updated_at=?20 WHERE id=?1",
+            args,
+        )
+        .map_err(internal)?;
+    } else {
+        tx.execute(
+            "INSERT INTO product(id,name,sku,category_id,brand_id,hsn,tax_rate_id,base_unit,mrp,price,is_weighed,plu,reorder_level,variant_of,schedule,
+             generic_name,manufacturer,rack,is_active,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?20)",
+            args,
+        )
+        .map_err(internal)?;
+    }
+    // Replace the barcodes and the conversions.
+    tx.execute("DELETE FROM product_barcode WHERE product_id=?1", [&p.id])
+        .map_err(internal)?;
+    let mut seen: Vec<String> = Vec::new();
+    for code in p
+        .barcodes
+        .iter()
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty())
+    {
+        if seen.contains(&code) {
+            continue;
         }
-        let at = now();
-        let before = if product.id.is_empty() { None } else { product_by_id(tx, &ctx.store_id, &product.id).ok() };
-        if product.id.is_empty() {
-            product.id = new_id();
-        }
-        if product.variant_of.as_deref() == Some(product.id.as_str()) {
-            return Err(ApiError::Validation("A product cannot be a variant of itself.".into()));
-        }
-        let p = &product;
-        let args = params![
-            p.id, p.name, p.sku.trim(), p.category_id, p.brand_id, p.hsn.trim(), p.tax_rate_id, p.base_unit.trim(), p.mrp, p.price,
-            p.is_weighed, p.plu.trim(), p.reorder_level, p.variant_of, p.schedule.trim().to_uppercase(), p.generic_name.trim(),
-            p.manufacturer.trim(), p.rack.trim(), p.is_active, at
-        ];
-        if before.is_some() {
-            tx.execute(
-                "UPDATE product SET name=?2,sku=?3,category_id=?4,brand_id=?5,hsn=?6,tax_rate_id=?7,base_unit=?8,mrp=?9,price=?10,is_weighed=?11,plu=?12,
-                 reorder_level=?13,variant_of=?14,schedule=?15,generic_name=?16,manufacturer=?17,rack=?18,is_active=?19,updated_at=?20 WHERE id=?1",
-                args,
+        let used: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM product_barcode WHERE barcode=?1)",
+                [&code],
+                |r| r.get(0),
             )
             .map_err(internal)?;
-        } else {
-            tx.execute(
-                "INSERT INTO product(id,name,sku,category_id,brand_id,hsn,tax_rate_id,base_unit,mrp,price,is_weighed,plu,reorder_level,variant_of,schedule,
-                 generic_name,manufacturer,rack,is_active,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?20)",
-                args,
-            )
-            .map_err(internal)?;
+        if used {
+            return Err(ApiError::Conflict(format!(
+                "The barcode {code} is in use on a different product."
+            )));
         }
-        // Replace the barcodes and the conversions.
-        tx.execute("DELETE FROM product_barcode WHERE product_id=?1", [&p.id]).map_err(internal)?;
-        let mut seen: Vec<String> = Vec::new();
-        for code in p.barcodes.iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()) {
-            if seen.contains(&code) {
-                continue;
-            }
-            let used: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM product_barcode WHERE barcode=?1)", [&code], |r| r.get(0)).map_err(internal)?;
-            if used {
-                return Err(ApiError::Conflict(format!("The barcode {code} is in use on a different product.")));
-            }
-            tx.execute(
-                "INSERT INTO product_barcode(id,product_id,barcode,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
-                params![new_id(), p.id, code, at],
-            )
-            .map_err(internal)?;
-            seen.push(code);
-        }
-        tx.execute("DELETE FROM product_conversion WHERE product_id=?1", [&p.id]).map_err(internal)?;
-        for c in &p.conversions {
-            tx.execute(
-                "INSERT INTO product_conversion(id,product_id,unit,base_qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?5)",
-                params![new_id(), p.id, c.unit.trim(), c.base_qty, at],
-            )
-            .map_err(internal)?;
-        }
-        let after = product_by_id(tx, &ctx.store_id, &p.id)?;
-        let action = if before.is_some() { "update" } else { "create" };
-        audit(
-            tx,
-            ctx,
-            "product",
-            &after.id,
-            action,
-            &before.map(|b| serde_json::to_string(&b).unwrap_or_default()).unwrap_or_default(),
-            &serde_json::to_string(&after).map_err(internal)?,
-        )?;
-        Ok(after)
-    })
+        tx.execute(
+            "INSERT INTO product_barcode(id,product_id,barcode,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
+            params![new_id(), p.id, code, at],
+        )
+        .map_err(internal)?;
+        seen.push(code);
+    }
+    tx.execute(
+        "DELETE FROM product_conversion WHERE product_id=?1",
+        [&p.id],
+    )
+    .map_err(internal)?;
+    for c in &p.conversions {
+        tx.execute(
+            "INSERT INTO product_conversion(id,product_id,unit,base_qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?5)",
+            params![new_id(), p.id, c.unit.trim(), c.base_qty, at],
+        )
+        .map_err(internal)?;
+    }
+    let after = product_by_id(tx, &ctx.store_id, &p.id)?;
+    let action = if before.is_some() { "update" } else { "create" };
+    audit(
+        tx,
+        ctx,
+        "product",
+        &after.id,
+        action,
+        &before
+            .map(|b| serde_json::to_string(&b).unwrap_or_default())
+            .unwrap_or_default(),
+        &serde_json::to_string(&after).map_err(internal)?,
+    )?;
+    Ok(after)
 }
 
 #[cfg(test)]

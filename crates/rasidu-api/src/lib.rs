@@ -784,6 +784,8 @@ pub struct ImportPreview {
     /// Target field -> column index guess.
     pub suggested_mapping: Vec<(String, Option<usize>)>,
     pub target_fields: Vec<String>,
+    /// Kind "products" only: the columns that are not standard fields (custom field columns).
+    pub custom_columns: Vec<ImportCustomColumn>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1250,6 +1252,525 @@ pub struct ProductFilter {
     pub brand_id: Option<Id>,
     pub stock_state: StockState,
     pub include_inactive: bool,
+    /// Filter on one custom field. `None` = no filter.
+    pub custom: Option<CustomFieldFilter>,
+}
+
+// ---------- Custom fields and bulk edit (feature branch feat/custom-fields-bulk-edit) ----------
+
+/// Maximum number of products in one bulk edit session. Above this, the UI suggests a CSV import.
+pub const BULK_EDIT_MAX_PRODUCTS: usize = 1000;
+/// Prefix of a custom field key. Example key: "custom.colour".
+pub const CUSTOM_KEY_PREFIX: &str = "custom.";
+/// Prefix of a custom field column in a product CSV file. Example header: "cf:colour".
+pub const CSV_CUSTOM_PREFIX: &str = "cf:";
+
+/// Type of a custom field. Stored as "text", "number", "date", "yes_no".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum CustomFieldType {
+    #[default]
+    Text,
+    /// Decimal number with 0 to 3 decimal places and an optional unit.
+    Number,
+    /// `YYYY-MM-DD`.
+    Date,
+    /// Tick box. Stored as "1" or "0".
+    YesNo,
+}
+
+impl CustomFieldType {
+    /// Stored text of the type.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CustomFieldType::Text => "text",
+            CustomFieldType::Number => "number",
+            CustomFieldType::Date => "date",
+            CustomFieldType::YesNo => "yes_no",
+        }
+    }
+    /// Parses the stored text. An unknown text gives `None`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "text" => Some(CustomFieldType::Text),
+            "number" => Some(CustomFieldType::Number),
+            "date" => Some(CustomFieldType::Date),
+            "yes_no" => Some(CustomFieldType::YesNo),
+            _ => None,
+        }
+    }
+    /// True when billing search can use the field (text and number only).
+    pub fn can_search(self) -> bool {
+        matches!(self, CustomFieldType::Text | CustomFieldType::Number)
+    }
+}
+
+/// Definition of one custom field on products.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CustomFieldDef {
+    /// Empty on create.
+    pub id: Id,
+    /// "custom.<slug>". Unique. Empty on create = made from the label. It cannot change after create.
+    pub key: String,
+    pub label: String,
+    /// It cannot change after a product has a value for the field.
+    pub field_type: CustomFieldType,
+    /// Number only. Shows after the value: "24 months".
+    pub unit: String,
+    /// Number only. 0 to 3.
+    pub decimals: u8,
+    /// Billing search finds products by the value. Text and number only.
+    pub searchable: bool,
+    /// The value shows under the product name in the billing pick list.
+    pub show_in_pick: bool,
+    /// The field is a column in the products list.
+    pub show_in_list: bool,
+    /// 0-based. The product form and the lists use this order.
+    pub sort_order: i32,
+    pub is_active: bool,
+    /// Read-only: number of products with a value.
+    pub used_by: u32,
+}
+
+/// One stored value of a custom field on a product. No row = empty value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CustomValue {
+    pub field_id: Id,
+    pub key: String,
+    pub label: String,
+    pub field_type: CustomFieldType,
+    /// Canonical text: text as typed (trimmed); number with exactly `decimals` decimal places ("24", "12.50");
+    /// date `YYYY-MM-DD`; yes/no "1" or "0".
+    pub value: String,
+    /// Text for a cell or a chip: number + unit ("24 months"), "Yes" / "No", the date as stored, or the text.
+    pub display: String,
+}
+
+/// Input for one custom value. `value` is the text that the user typed. Empty text removes the value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CustomValueInput {
+    pub field_id: Id,
+    pub value: String,
+}
+
+/// Filter of the products list on one custom field.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum CustomFilterOp {
+    /// The value contains the text (no case). Text and number fields.
+    Contains(String),
+    /// Yes/no field is "1".
+    IsYes,
+    /// Yes/no field is "0" or has no value.
+    IsNo,
+    /// The product has a value.
+    HasValue,
+    /// The product has no value.
+    IsEmpty,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CustomFieldFilter {
+    pub field_id: Id,
+    pub op: CustomFilterOp,
+}
+
+/// One chip under a product in the billing pick list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PickChip {
+    pub field_id: Id,
+    pub label: String,
+    /// `CustomValue.display`.
+    pub value: String,
+    /// True = the search text matched this value (the reason the product is in the results).
+    /// False = the field has `show_in_pick`.
+    pub is_match: bool,
+}
+
+/// Pick list chips of one product.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductPickInfo {
+    pub product_id: Id,
+    /// Matched chips first, then the `show_in_pick` fields in field order. No duplicates.
+    pub chips: Vec<PickChip>,
+}
+
+/// A column of the bulk edit grid. The stored id is `id()`: "sku", "price", ..., or the custom field key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum BulkEditColumn {
+    Sku,
+    /// Value = category id or "" (none).
+    Category,
+    /// Value = brand id or "".
+    Brand,
+    /// Value = tax rate id or "".
+    TaxRate,
+    /// Value = micros as integer text.
+    Mrp,
+    /// Value = micros as integer text.
+    Price,
+    /// Base unit name.
+    Unit,
+    Hsn,
+    /// Value = milli as integer text.
+    ReorderLevel,
+    Rack,
+    Plu,
+    /// "1" or "0".
+    Weighed,
+    /// "1" or "0".
+    Active,
+    /// Stock on hand in the stock store (`stock_store_id`, empty = store of the `Ctx`): SUM(lot.qty) of all lots
+    /// of the product in that store, milli as integer text. Needs `stock.adjust`.
+    OnHand,
+    /// Custom field, by key ("custom.colour"). Value = canonical custom value, "" = no value.
+    Custom(String),
+    /// Only in batch records of an import: the import made the product. old "" new "1".
+    /// A revert sets the product inactive.
+    Created,
+}
+
+impl BulkEditColumn {
+    /// The standard columns in grid order (without custom fields and `Created`).
+    pub const STANDARD: [BulkEditColumn; 14] = [
+        BulkEditColumn::Sku,
+        BulkEditColumn::Category,
+        BulkEditColumn::Brand,
+        BulkEditColumn::TaxRate,
+        BulkEditColumn::Mrp,
+        BulkEditColumn::Price,
+        BulkEditColumn::Unit,
+        BulkEditColumn::Hsn,
+        BulkEditColumn::ReorderLevel,
+        BulkEditColumn::Rack,
+        BulkEditColumn::Plu,
+        BulkEditColumn::Weighed,
+        BulkEditColumn::Active,
+        BulkEditColumn::OnHand,
+    ];
+    /// Stored id (`bulk_edit_change.column_id`).
+    pub fn id(&self) -> String {
+        match self {
+            BulkEditColumn::Sku => "sku".into(),
+            BulkEditColumn::Category => "category_id".into(),
+            BulkEditColumn::Brand => "brand_id".into(),
+            BulkEditColumn::TaxRate => "tax_rate_id".into(),
+            BulkEditColumn::Mrp => "mrp".into(),
+            BulkEditColumn::Price => "price".into(),
+            BulkEditColumn::Unit => "base_unit".into(),
+            BulkEditColumn::Hsn => "hsn".into(),
+            BulkEditColumn::ReorderLevel => "reorder_level".into(),
+            BulkEditColumn::Rack => "rack".into(),
+            BulkEditColumn::Plu => "plu".into(),
+            BulkEditColumn::Weighed => "is_weighed".into(),
+            BulkEditColumn::Active => "is_active".into(),
+            BulkEditColumn::OnHand => "on_hand".into(),
+            BulkEditColumn::Custom(key) => key.clone(),
+            BulkEditColumn::Created => "created".into(),
+        }
+    }
+    /// Parses a stored id. A text that starts with "custom." gives `Custom`.
+    pub fn parse(id: &str) -> Option<Self> {
+        if id.starts_with(CUSTOM_KEY_PREFIX) && id.len() > CUSTOM_KEY_PREFIX.len() {
+            return Some(BulkEditColumn::Custom(id.to_string()));
+        }
+        if id == "created" {
+            return Some(BulkEditColumn::Created);
+        }
+        BulkEditColumn::STANDARD.into_iter().find(|c| c.id() == id)
+    }
+    /// Header text of a standard column. A custom column gives "" (use the field label).
+    pub fn title(&self) -> &'static str {
+        match self {
+            BulkEditColumn::Sku => "SKU",
+            BulkEditColumn::Category => "Category",
+            BulkEditColumn::Brand => "Brand",
+            BulkEditColumn::TaxRate => "Tax rate",
+            BulkEditColumn::Mrp => "MRP",
+            BulkEditColumn::Price => "Price",
+            BulkEditColumn::Unit => "Unit",
+            BulkEditColumn::Hsn => "HSN",
+            BulkEditColumn::ReorderLevel => "Reorder level",
+            BulkEditColumn::Rack => "Rack",
+            BulkEditColumn::Plu => "PLU",
+            BulkEditColumn::Weighed => "Weighed",
+            BulkEditColumn::Active => "Active",
+            BulkEditColumn::OnHand => "On hand",
+            BulkEditColumn::Custom(_) => "",
+            BulkEditColumn::Created => "Created",
+        }
+    }
+}
+
+/// One product row of the bulk edit grid.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BulkEditRow {
+    pub product_id: Id,
+    pub name: String,
+    /// The SKU, for the small line under the name.
+    pub sku: String,
+    /// Weighed products allow 3 decimals in the On hand column.
+    pub is_weighed: bool,
+    /// One canonical value for each requested column, in the same order.
+    pub values: Vec<String>,
+}
+
+/// One changed cell. The values are canonical (see `BulkEditColumn`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BulkCellChange {
+    pub product_id: Id,
+    pub column: BulkEditColumn,
+    /// The value that the grid loaded. Save gives `Conflict` when the stored value is now different.
+    pub old_value: String,
+    pub new_value: String,
+}
+
+/// A bulk edit save.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BulkEditRequest {
+    pub changes: Vec<BulkCellChange>,
+    /// Store of the On hand cells. Empty = the store of the `Ctx`. See `Backend::bulk_stock_stores`.
+    pub stock_store_id: Id,
+    /// Client key against a double save. Empty = no check. A second save with the same key returns the first batch.
+    pub idempotency_key: String,
+}
+
+/// "Set category", "Set brand", "Set tax rate", "Active / Inactive" on the selected products.
+/// The store reads the old values, so the client sends only the new value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BulkSetRequest {
+    /// At most `BULK_EDIT_MAX_PRODUCTS`.
+    pub product_ids: Vec<Id>,
+    /// Any column except `OnHand` and `Created`.
+    pub column: BulkEditColumn,
+    /// Canonical value (see `BulkEditColumn`).
+    pub value: String,
+    pub idempotency_key: String,
+}
+
+/// A problem with one cell. The grid shows a red border and this message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BulkValidationError {
+    pub product_id: Id,
+    pub column: BulkEditColumn,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum BulkBatchKind {
+    /// Stored "BULK_EDIT".
+    #[default]
+    BulkEdit,
+    /// Stored "IMPORT". A product CSV import.
+    Import,
+    /// Stored "REVERT". The revert of a different batch.
+    Revert,
+}
+
+impl BulkBatchKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BulkBatchKind::BulkEdit => "BULK_EDIT",
+            BulkBatchKind::Import => "IMPORT",
+            BulkBatchKind::Revert => "REVERT",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "BULK_EDIT" => Some(BulkBatchKind::BulkEdit),
+            "IMPORT" => Some(BulkBatchKind::Import),
+            "REVERT" => Some(BulkBatchKind::Revert),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum BulkBatchStatus {
+    /// Stored "APPLIED".
+    #[default]
+    Applied,
+    /// Stored "REVERTED". A reverted batch cannot be reverted again.
+    Reverted,
+}
+
+impl BulkBatchStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BulkBatchStatus::Applied => "APPLIED",
+            BulkBatchStatus::Reverted => "REVERTED",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "APPLIED" => Some(BulkBatchStatus::Applied),
+            "REVERTED" => Some(BulkBatchStatus::Reverted),
+            _ => None,
+        }
+    }
+}
+
+/// One bulk edit, import, or revert.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BulkEditBatch {
+    pub id: Id,
+    /// RFC 3339 UTC.
+    pub at: String,
+    pub kind: BulkBatchKind,
+    pub status: BulkBatchStatus,
+    /// Short text of what changed. Example: "Price, On hand (4 cells)", "Import · products_dec.csv".
+    pub summary: String,
+    /// File name of an import. Empty for other kinds.
+    pub source: String,
+    /// Store of the On hand changes (`BulkEditRequest.stock_store_id` at save).
+    pub store_id: Id,
+    pub user_id: Id,
+    pub user_name: String,
+    pub product_count: u32,
+    pub cell_count: u32,
+    /// For a `Revert` batch: the batch that it reverts.
+    pub revert_of: Option<Id>,
+    /// For a reverted batch: the `Revert` batch and its time.
+    pub reverted_by: Option<Id>,
+    pub reverted_at: Option<String>,
+}
+
+/// The changes of one product in a batch.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BulkBatchProduct {
+    pub product_id: Id,
+    pub product_name: String,
+    pub sku: String,
+    pub changes: Vec<BulkCellChange>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BulkEditBatchDetail {
+    pub batch: BulkEditBatch,
+    /// Products in name order.
+    pub products: Vec<BulkBatchProduct>,
+    /// (key, label) of the custom fields in the batch, so that the UI can name the custom columns.
+    pub custom_labels: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum RevertMode {
+    /// Revert only the products that did not change after the batch.
+    #[default]
+    OnlyUnchanged,
+    /// Revert all products. Newer changes on those cells are lost.
+    All,
+}
+
+/// A product that changed after the batch: a cell value is now different from the new value of the batch.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RevertConflict {
+    pub product_id: Id,
+    pub product_name: String,
+    /// The columns with a different value now.
+    pub columns: Vec<BulkEditColumn>,
+}
+
+/// Result of the check before a revert.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RevertPlan {
+    pub batch_id: Id,
+    pub product_count: u32,
+    /// Products that changed after the batch.
+    pub changed_after: Vec<RevertConflict>,
+    /// product_count - changed_after.len().
+    pub unchanged_count: u32,
+    /// True when the batch has On hand cells. The revert then needs `stock.adjust`.
+    pub has_stock: bool,
+    /// Labels of the custom fields that the import made. They stay after the revert.
+    pub kept_fields: Vec<String>,
+    /// False when the batch is reverted or is a revert batch.
+    pub can_revert: bool,
+}
+
+// ----- Product CSV import with custom fields -----
+
+/// What happens to one CSV column that is not a standard product field.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum ImportColumnAction {
+    /// Write the column into this custom field (field id).
+    Field(Id),
+    /// Make a new custom field, then write the column into it.
+    NewField {
+        label: String,
+        field_type: CustomFieldType,
+        unit: String,
+        decimals: u8,
+    },
+    /// Do not import the column.
+    Skip,
+}
+
+/// Preview of one CSV column that maps (or can map) to a custom field.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ImportCustomColumn {
+    /// 0-based column index in the CSV.
+    pub column_index: usize,
+    pub header: String,
+    /// Value of the first data row.
+    pub sample: String,
+    /// Suggested action: `Field` when the header is a field label or "cf:<key without custom.>",
+    /// else `NewField` (type Text, label = header) for the user to confirm or change to `Skip`.
+    pub suggested: ImportColumnAction,
+    /// Rows with a good value for the suggested field.
+    pub valid_rows: u32,
+    /// Rows with an empty cell (the current value stays).
+    pub empty_rows: u32,
+    /// (row number, message) of rows with a bad value. 1-based, the header is row 1.
+    pub error_rows: Vec<(u32, String)>,
+}
+
+/// What to do with rows that have errors.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum ImportErrorMode {
+    /// Import the good rows. Skip the rows with errors.
+    #[default]
+    SkipRows,
+    /// Import nothing when any row has an error.
+    Stop,
+}
+
+/// The user's choices for a product import.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductImportPlan {
+    /// Standard fields, as in `import_run`: (target field, column index).
+    pub mapping: Vec<(String, Option<usize>)>,
+    /// (column index, action) for the custom columns.
+    pub custom_columns: Vec<(usize, ImportColumnAction)>,
+    pub on_error: ImportErrorMode,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductImportResult {
+    /// imported = created + updated. `errors` has the skipped rows.
+    pub result: ImportResult,
+    pub created: u32,
+    pub updated: u32,
+    /// The bulk edit batch of the import. `None` when nothing changed.
+    pub batch_id: Option<Id>,
+    /// Ids of the custom fields that the import made.
+    pub new_field_ids: Vec<Id>,
+    /// True when `ImportErrorMode::Stop` stopped the import. Nothing was written.
+    pub stopped: bool,
+}
+
+/// Dry run of a product import with a plan (step 2 of the import screen). Nothing is written.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductImportCheck {
+    /// Data rows in the file (without the header).
+    pub total_rows: u32,
+    /// Good rows that match no product by SKU or barcode (they make a new product).
+    pub will_create: u32,
+    /// Good rows that match a product by SKU, then by barcode (they update it).
+    pub will_update: u32,
+    /// (row number, message) of each row with an error, standard or custom column. 1-based, the header is row 1.
+    /// One entry for each bad cell; the message names the column: "Warranty: Must be a number."
+    pub error_rows: Vec<(u32, String)>,
+    /// The check of each custom column with the action of the plan (same fields as in the preview).
+    pub custom_columns: Vec<ImportCustomColumn>,
 }
 
 /// The back end. `rasidu-store` implements it on SQLite.
@@ -1955,6 +2476,221 @@ pub trait Backend: Send + Sync {
     }
     /// `Conflict` when a product uses the brand.
     fn delete_brand(&self, ctx: &Ctx, id: &Id) -> ApiResult<()> {
+        ni()
+    }
+
+    // ----- Custom fields (definitions need `catalog.edit`; reads need no permission) -----
+
+    /// Field definitions in `sort_order`, then label order. `include_inactive` = false gives active fields only.
+    fn custom_fields(&self, include_inactive: bool) -> ApiResult<Vec<CustomFieldDef>> {
+        ni()
+    }
+    /// Makes a field. An empty key is made from the label ("Launch date" -> "custom.launch_date").
+    /// `Validation` for an empty label (or above 60 characters), a given key that is in use or not valid,
+    /// decimals above 3, or `searchable` on a date or yes/no field. A key made from the label gets "_2", "_3"
+    /// when it is in use. Unit and decimals are cleared for a type that is not a number.
+    /// The new field is active and goes last in the order.
+    fn create_custom_field(&self, ctx: &Ctx, def: CustomFieldDef) -> ApiResult<CustomFieldDef> {
+        ni()
+    }
+    /// Changes a field (by `def.id`). The key never changes (the given key is ignored).
+    /// `Validation` when the type changes and a product has a value. A new number of decimal places writes the
+    /// stored numbers again ("24" -> "24.00"); `Validation` when a stored number has more places.
+    /// `sort_order` and `is_active` are ignored: use `reorder_custom_fields` and `set_custom_field_active`.
+    fn update_custom_field(&self, ctx: &Ctx, def: CustomFieldDef) -> ApiResult<CustomFieldDef> {
+        ni()
+    }
+    /// Sets `sort_order` = position in `field_ids`. Fields not in the list keep their order after the listed ones.
+    fn reorder_custom_fields(
+        &self,
+        ctx: &Ctx,
+        field_ids: Vec<Id>,
+    ) -> ApiResult<Vec<CustomFieldDef>> {
+        ni()
+    }
+    /// Deactivates (or activates again) a field. An inactive field keeps its values but hides,
+    /// and billing search stops using it.
+    fn set_custom_field_active(
+        &self,
+        ctx: &Ctx,
+        field_id: &Id,
+        active: bool,
+    ) -> ApiResult<CustomFieldDef> {
+        ni()
+    }
+    /// The stored values of one product, in field order. Active fields only.
+    fn product_custom_values(&self, product_id: &Id) -> ApiResult<Vec<CustomValue>> {
+        ni()
+    }
+    /// Sets values of one product (`catalog.edit`). Only the listed fields change. Empty text removes the value.
+    /// `Validation` with "<Label>: <message>" for the first bad value; nothing is written then.
+    /// Returns all values of the product.
+    fn set_product_custom_values(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        values: Vec<CustomValueInput>,
+    ) -> ApiResult<Vec<CustomValue>> {
+        ni()
+    }
+    /// Saves the product and its custom values in ONE transaction (the product form with the Custom fields card).
+    /// Same rules as `save_product` and `set_product_custom_values`. A new product gets its id first.
+    /// Returns the saved product and all its custom values.
+    fn save_product_with_custom(
+        &self,
+        ctx: &Ctx,
+        product: Product,
+        values: Vec<CustomValueInput>,
+    ) -> ApiResult<(Product, Vec<CustomValue>)> {
+        ni()
+    }
+    /// Values for many products in one query (products list columns, pick list).
+    /// Empty `field_ids` = all active fields. One entry for each product id, in the same order.
+    fn custom_values_for_products(
+        &self,
+        product_ids: Vec<Id>,
+        field_ids: Vec<Id>,
+    ) -> ApiResult<Vec<(Id, Vec<CustomValue>)>> {
+        ni()
+    }
+    /// Chips for the billing pick list: the searchable custom values that match `query`,
+    /// and the `show_in_pick` values. One entry for each product id, in the same order.
+    fn product_pick_chips(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        product_ids: Vec<Id>,
+    ) -> ApiResult<Vec<ProductPickInfo>> {
+        ni()
+    }
+
+    // ----- Bulk edit (needs `catalog.bulk_edit`; On hand cells also need `stock.adjust`) -----
+
+    /// All product ids that match the products list search and filter, in list order, and the total count.
+    /// At most `max` ids (0 = `BULK_EDIT_MAX_PRODUCTS`). Used by "Select all N matching".
+    fn product_ids_matching(
+        &self,
+        ctx: &Ctx,
+        query: &str,
+        filter: &ProductFilter,
+        max: u32,
+    ) -> ApiResult<(Vec<Id>, u32)> {
+        ni()
+    }
+    /// The stores that the On hand column can show: all stores for the owner, else the stores of the user
+    /// (`user_store`). The store of the `Ctx` comes first. Needs `stock.adjust`.
+    fn bulk_stock_stores(&self, ctx: &Ctx) -> ApiResult<Vec<Store>> {
+        ni()
+    }
+    /// Grid rows for the products (in the given order) and the columns. `Validation` above
+    /// `BULK_EDIT_MAX_PRODUCTS` ids. `OnHand` without `stock.adjust` gives `PermissionDenied`.
+    /// `stock_store_id` = store of the On hand column (empty = the store of the `Ctx`); it must be in
+    /// `bulk_stock_stores`. On hand = SUM(lot.qty) of the product in that store (all lots, all bins).
+    fn bulk_edit_rows(
+        &self,
+        ctx: &Ctx,
+        product_ids: Vec<Id>,
+        columns: Vec<BulkEditColumn>,
+        stock_store_id: &Id,
+    ) -> ApiResult<Vec<BulkEditRow>> {
+        ni()
+    }
+    /// Checks the changes with no write. Rules: value matches the column type (see `rasidu_core::bulk`);
+    /// money and quantity not negative; price <= MRP when MRP > 0 (with the new or the stored MRP);
+    /// SKU unique (in the database and in the changes); HSN format (`rasidu_core::bulk::hsn_error`);
+    /// On hand with at most 3 decimals for weighed products and whole units for others; custom values
+    /// match their field type. Empty list = no problem. Permission problems give `PermissionDenied`.
+    fn validate_bulk_changes(
+        &self,
+        ctx: &Ctx,
+        request: &BulkEditRequest,
+    ) -> ApiResult<Vec<BulkValidationError>> {
+        ni()
+    }
+    /// Saves all changes in ONE transaction and records one `BulkEdit` batch with each cell (old and new value).
+    /// Product columns write `product` rows, custom columns write `product_custom_value` rows ("" deletes the row);
+    /// the change_log triggers record them for sync. One audit row for each changed product.
+    /// On hand: delta = new - stored. A positive delta goes to the newest lot of the product in the stock store
+    /// (a new lot with batch_no "" and cost 0 when there is none). A negative delta takes from the lots in FEFO
+    /// order. Each movement: reason "ADJUST", note "Bulk edit", ref_id = batch id, ref_no = "BULK", made with the
+    /// same tx helper as `adjust_stock`. Negative stock follows `OrgSettings.allow_negative_stock`.
+    /// `Validation` when `validate_bulk_changes` finds a problem (the message has the count). `Conflict` when a
+    /// stored value is no longer `old_value`. Nothing is written on an error. An empty change list is `Validation`.
+    fn save_bulk_changes(&self, ctx: &Ctx, request: BulkEditRequest) -> ApiResult<BulkEditBatch> {
+        ni()
+    }
+    /// "Set category" and the other actions of the "N selected" bar: one column, one value, many products.
+    /// Reads the old values, then saves like `save_bulk_changes` (one transaction, one `BulkEdit` batch).
+    /// Products that have the value already are not in the batch. `Validation` for `OnHand` or `Created`.
+    fn bulk_set_value(&self, ctx: &Ctx, request: BulkSetRequest) -> ApiResult<BulkEditBatch> {
+        ni()
+    }
+    /// Batches, newest first (bulk edits, imports, and reverts).
+    fn bulk_edit_batches(
+        &self,
+        ctx: &Ctx,
+        limit: u32,
+        offset: u32,
+    ) -> ApiResult<Vec<BulkEditBatch>> {
+        ni()
+    }
+    /// One batch with each product and its old and new values.
+    fn bulk_edit_batch(&self, ctx: &Ctx, batch_id: &Id) -> ApiResult<BulkEditBatchDetail> {
+        ni()
+    }
+    /// Finds the products that changed after the batch (a cell value is now different from the batch's new value).
+    fn plan_bulk_revert(&self, ctx: &Ctx, batch_id: &Id) -> ApiResult<RevertPlan> {
+        ni()
+    }
+    /// Puts back the old values in ONE transaction and records a `Revert` batch (its cells: old = the value before
+    /// the revert, new = the value put back). The batch becomes `Reverted` (reverted_by, reverted_at).
+    /// `OnlyUnchanged` skips the products in `RevertPlan.changed_after`.
+    /// Stock: one reverse movement for each movement of the batch (ref_id = batch id) of the reverted products:
+    /// same lot, qty_delta negated, reason "ADJUST", note "Revert bulk edit", ref_id = revert batch id.
+    /// Needs `catalog.bulk_edit`, and `stock.adjust` when the batch has On hand cells.
+    /// `Created` cells set the product inactive. Custom fields made by an import stay.
+    /// `Conflict` when the batch is reverted already or is a revert batch.
+    fn revert_bulk_batch(
+        &self,
+        ctx: &Ctx,
+        batch_id: &Id,
+        mode: RevertMode,
+    ) -> ApiResult<BulkEditBatch> {
+        ni()
+    }
+
+    // ----- Product CSV import and export with custom fields (`catalog.edit`) -----
+
+    /// Imports products. Matches each row by SKU, then by barcode: a match updates the product, else a new
+    /// product. Custom cells: empty = keep the current value, "-" = clear the value. Records one `Import`
+    /// batch (revertible). New fields from `ImportColumnAction::NewField` are made first.
+    fn import_products_run(
+        &self,
+        ctx: &Ctx,
+        csv_path: &str,
+        plan: ProductImportPlan,
+    ) -> ApiResult<ProductImportResult> {
+        ni()
+    }
+    /// Dry run of `import_products_run` with the same plan: row counts and each error. Nothing is written.
+    fn check_product_import(
+        &self,
+        ctx: &Ctx,
+        csv_path: &str,
+        plan: &ProductImportPlan,
+    ) -> ApiResult<ProductImportCheck> {
+        ni()
+    }
+    /// Writes a product CSV with the standard import columns and one "cf:<key without custom.>" column for
+    /// each active custom field. Empty `product_ids` = all products. `template_only` = header row only.
+    /// Returns the number of product rows.
+    fn export_products_csv(
+        &self,
+        ctx: &Ctx,
+        path: &str,
+        product_ids: Vec<Id>,
+        template_only: bool,
+    ) -> ApiResult<u32> {
         ni()
     }
 }

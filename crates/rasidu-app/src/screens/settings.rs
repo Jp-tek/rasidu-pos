@@ -573,6 +573,7 @@ pub const PERM_LABELS: &[(&str, &str)] = &[
     (perm::PARTY_EDIT, "Add customers and collect khata"),
     (perm::CATALOG_VIEW, "See products and prices"),
     (perm::CATALOG_EDIT, "Change products, prices and offers"),
+    (perm::CATALOG_BULK_EDIT, "Bulk edit products and revert a bulk edit"),
     (perm::COST_VIEW, "See cost price and profit"),
     (perm::STOCK_VIEW, "See stock"),
     (perm::STOCK_ADJUST, "Adjust stock and do a stock take"),
