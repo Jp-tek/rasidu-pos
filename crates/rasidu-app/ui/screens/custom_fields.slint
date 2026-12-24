@@ -226,7 +226,7 @@ export component CustomFieldsPage inherits VerticalLayout {
                     padding-right: Theme.card-padding;
                     spacing: Theme.s3;
                     Head { horizontal-stretch: 1; text: "Field"; }
-                    Head { width: 96px; text: "Type"; }
+                    Head { width: 140px; text: "Type"; }
                     Head { width: 56px; text: "Search"; horizontal-alignment: center; }
                     Head { width: 56px; text: "Billing"; horizontal-alignment: center; }
                     Head { width: 56px; text: "List"; horizontal-alignment: center; }
@@ -276,7 +276,7 @@ export component CustomFieldsPage inherits VerticalLayout {
                                 }
                                 Muted { text: r.key; font-size: Theme.font-xs; }
                             }
-                            Text { width: 96px; text: r.kind; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                            Text { width: 140px; text: r.kind; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                             YesMark { on: r.searchable; label: "Billing search"; }
                             YesMark { on: r.pick; label: "Shows in billing"; }
                             YesMark { on: r.in-list; label: "Products list column"; }

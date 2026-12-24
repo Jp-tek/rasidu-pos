@@ -986,7 +986,9 @@ pub fn dev_step(ui: &AppWindow, name: &str, arg: &str) {
                     "Tab" => char::from(slint::platform::Key::Tab).to_string(),
                     "Enter" => char::from(slint::platform::Key::Return).to_string(),
                     "Down" => char::from(slint::platform::Key::DownArrow).to_string(),
+                    "Up" => char::from(slint::platform::Key::UpArrow).to_string(),
                     "Right" => char::from(slint::platform::Key::RightArrow).to_string(),
+                    "Left" => char::from(slint::platform::Key::LeftArrow).to_string(),
                     "Esc" => char::from(slint::platform::Key::Escape).to_string(),
                     "Space" => " ".to_string(),
                     other => other.to_string(),
@@ -1003,6 +1005,7 @@ pub fn dev_step(ui: &AppWindow, name: &str, arg: &str) {
             }
         }
         "bulk_back" => back(ui),
+        "bulk_save" => save(ui),
         // `bulk_import:PATH` opens the import screen for a product CSV file.
         "bulk_import" => {
             let path = arg.to_string();
@@ -1083,13 +1086,9 @@ mod tests {
             BulkEditColumn::Mrp,
             BulkEditColumn::Price,
         ];
-        let rows = match s
-            .b
-            .bulk_edit_rows(&s.ctx, ids, cols.clone(), &String::new())
-        {
-            Err(ApiError::NotImplemented) => return,
-            r => r.expect("rows"),
-        };
+        let rows =
+            s.b.bulk_edit_rows(&s.ctx, ids, cols.clone(), &String::new())
+                .expect("rows");
         assert_eq!(rows.len(), products.len());
         let grid_cols = cols
             .iter()

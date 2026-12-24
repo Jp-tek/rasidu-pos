@@ -224,8 +224,13 @@ component ProductColumns {
     out property <length> x-price: x-margin - (cost ? gap : 0px) - w-money;
     out property <length> x-mrp: x-price - gap - w-money;
     out property <length> x-stock: x-mrp - gap - w-stock;
-    out property <length> x-loc: x-stock - gap - w-loc;
-    out property <length> x-custom: x-loc - n-custom * (w-custom + gap);
+    // The name column keeps at least this width. Custom columns that do not fit stay hidden.
+    out property <length> min-name: 200px;
+    // On a narrow window the Location column gives its place to the custom field columns.
+    out property <bool> loc-on: n-custom == 0 || x-stock - gap - w-loc - side - lead - min-name >= w-custom + gap;
+    out property <length> x-loc: loc-on ? x-stock - gap - w-loc : x-stock;
+    out property <int> n-shown: max(0, min(n-custom, floor((x-loc - side - lead - min-name) / (w-custom + gap))));
+    out property <length> x-custom: x-loc - n-shown * (w-custom + gap);
     out property <length> w-name: x-custom - gap - side - lead;
     out property <length> x-name: side + lead;
 }
@@ -326,8 +331,10 @@ component ProductList inherits Rectangle {
             toggled => { ProductsState.header-checked(); }
         }
         HeadText { x: cols.x-name; width: cols.w-name; text: "Product"; }
-        for t[k] in ProductsState.custom-cols: HeadText { x: cols.x-custom + k * (cols.w-custom + cols.gap); width: cols.w-custom; text: t; }
-        HeadText { x: cols.x-loc; width: cols.w-loc; text: "Location"; }
+        for t[k] in ProductsState.custom-cols: HeadText {
+            visible: k < cols.n-shown;
+            x: cols.x-custom + k * (cols.w-custom + cols.gap); width: cols.w-custom; text: t; }
+        HeadText { visible: cols.loc-on; x: cols.x-loc; width: cols.w-loc; text: "Location"; }
         HeadText { x: cols.x-stock; width: cols.w-stock; text: "Stock"; horizontal-alignment: right; }
         HeadText { x: cols.x-mrp; width: cols.w-money; text: "MRP"; horizontal-alignment: right; }
         HeadText { x: cols.x-price; width: cols.w-money; text: "Price"; horizontal-alignment: right; }
@@ -378,6 +385,7 @@ component ProductList inherits Rectangle {
                     Muted { text: r.sub; }
                 }
                 for v[k] in r.custom: Text {
+                    visible: k < cols.n-shown;
                     x: cols.x-custom + k * (cols.w-custom + cols.gap);
                     width: cols.w-custom;
                     text: v == "" ? "—" : v;
@@ -386,6 +394,7 @@ component ProductList inherits Rectangle {
                     overflow: elide;
                 }
                 HorizontalLayout {
+                    visible: cols.loc-on;
                     x: cols.x-loc;
                     width: cols.w-loc;
                     alignment: start;
@@ -895,7 +904,8 @@ component EditorView inherits VerticalLayout {
                         alignment: start;
                         Field {
                             label: f.unit != "" ? f.label + " (" + f.unit + ")" : f.label;
-                            error: f.error;
+                            // The error takes the place of the label, so it names the field.
+                            error: f.error != "" ? f.label + ": " + f.error : "";
                             width: min(460px, parent.width);
                             if f.kind == "text": TextField {
                                 label: f.label;

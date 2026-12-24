@@ -1231,6 +1231,79 @@ fn on_hand(conn: &Connection, store_id: &str, product_id: &str) -> ApiResult<Mil
     .map_err(internal)
 }
 
+/// Checks the values that a revert puts back. A revert must not make a duplicate SKU or a price above the MRP.
+/// These problems can occur when other edits came after the batch. The result is `Conflict` with the first problem.
+fn check_revert(
+    conn: &Connection,
+    lookup: &Lookup,
+    work: &[(Id, Vec<&BulkCellChange>, Vec<BulkCellChange>)],
+) -> ApiResult<()> {
+    let name = |pid: &str| {
+        lookup
+            .states
+            .get(pid)
+            .map(|s| s.name.clone())
+            .unwrap_or_default()
+    };
+    // The products that get a different SKU in this revert free their current SKU.
+    let moves: HashSet<&str> = work
+        .iter()
+        .flat_map(|(_, _, back)| back.iter())
+        .filter(|c| c.column == BulkEditColumn::Sku)
+        .map(|c| c.product_id.as_str())
+        .collect();
+    let mut seen: HashMap<String, &str> = HashMap::new();
+    for (pid, _, back) in work {
+        for c in back.iter().filter(|c| c.column == BulkEditColumn::Sku) {
+            if c.new_value.is_empty() {
+                continue;
+            }
+            let lower = c.new_value.to_lowercase();
+            if let Some(other) = seen.insert(lower, pid.as_str()) {
+                return Err(ApiError::Conflict(format!(
+                    "The revert gives the SKU {} to {} and {}. Change one of them first.",
+                    c.new_value,
+                    name(other),
+                    name(pid)
+                )));
+            }
+            let others: Vec<(Id, String)> = query_all(
+                conn,
+                "SELECT id, name FROM product WHERE sku=?1 COLLATE NOCASE AND id<>?2",
+                params![c.new_value, pid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if let Some((_, other)) = others.iter().find(|(id, _)| !moves.contains(id.as_str())) {
+                return Err(ApiError::Conflict(format!(
+                    "The SKU {} of {} is now in use on {other}. Change that product first.",
+                    c.new_value,
+                    name(pid)
+                )));
+            }
+        }
+        // Price <= MRP when MRP > 0, with the values after the revert.
+        let after = |col: BulkEditColumn| -> i64 {
+            back.iter()
+                .find(|c| c.column == col)
+                .map(|c| c.new_value.clone())
+                .or_else(|| lookup.current(pid, &col))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+        };
+        let touches_money = back
+            .iter()
+            .any(|c| matches!(c.column, BulkEditColumn::Mrp | BulkEditColumn::Price));
+        let (mrp, price) = (after(BulkEditColumn::Mrp), after(BulkEditColumn::Price));
+        if touches_money && mrp > 0 && price > mrp {
+            return Err(ApiError::Conflict(format!(
+                "The revert makes the price of {} above its MRP. Change the MRP or the price first.",
+                name(pid)
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn revert_bulk_batch(
     db: &Db,
     ctx: &Ctx,
@@ -1273,7 +1346,8 @@ pub(crate) fn revert_bulk_batch(
             ref_id: &revert_id,
             ref_no: REF_NO,
         };
-        let mut done: Vec<BulkCellChange> = Vec::new();
+        // First find the values to put back for each product. Then check them. Then write.
+        let mut work: Vec<(Id, Vec<&BulkCellChange>, Vec<BulkCellChange>)> = Vec::new();
         for (pid, cells) in products {
             let mut back: Vec<BulkCellChange> = Vec::new();
             for c in &cells {
@@ -1303,6 +1377,11 @@ pub(crate) fn revert_bulk_batch(
                     }
                 }
             }
+            work.push((pid, cells, back));
+        }
+        check_revert(tx, &lookup, &work)?;
+        let mut done: Vec<BulkCellChange> = Vec::new();
+        for (pid, cells, mut back) in work {
             let refs: Vec<&BulkCellChange> = back.iter().collect();
             write_cells(tx, &pid, &refs, &lookup.defs)?;
             // Stock: one reverse movement for each movement of the batch, on the same lot.

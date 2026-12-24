@@ -1196,6 +1196,65 @@ fn revert_only_unchanged_and_revert_all() {
     assert_eq!(list[0].id, r2.id);
 }
 
+#[test]
+fn revert_all_does_not_make_a_duplicate_sku_or_a_price_above_the_mrp() {
+    let f = fx("revert-checks");
+    let a = f.product("Cashews", "CA-1", 900 * R, 850 * R);
+    let b = f.product("Dates", "DA-1", 400 * R, 380 * R);
+    use BulkEditColumn as C;
+    let batch =
+        f.be.save_bulk_changes(
+            &f.ctx,
+            request(vec![
+                change(&a.id, C::Sku, "CA-1", "CA-2"),
+                change(&b.id, C::Price, "380000000", "300000000"),
+            ]),
+        )
+        .unwrap();
+    // After the batch, another product takes the old SKU "CA-1".
+    let mut pb = f.p(&b.id);
+    pb.sku = "ca-1".into();
+    f.be.save_product(&f.ctx, pb).unwrap();
+    let err =
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::All)
+            .unwrap_err();
+    assert!(
+        matches!(&err, ApiError::Conflict(m) if m.contains("CA-1") && m.contains("Dates")),
+        "{err:?}"
+    );
+    // Nothing changed: the revert is one transaction.
+    assert_eq!(f.p(&a.id).sku, "CA-2");
+    assert_eq!(
+        f.be.bulk_edit_batch(&f.ctx, &batch.id)
+            .unwrap()
+            .batch
+            .status,
+        BulkBatchStatus::Applied
+    );
+    // Free the SKU, then lower the MRP of the dates below the old price.
+    let mut pb = f.p(&b.id);
+    pb.sku = "DA-1".into();
+    pb.mrp = 350 * R;
+    pb.price = 300 * R;
+    f.be.save_product(&f.ctx, pb).unwrap();
+    assert!(matches!(
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::All),
+        Err(ApiError::Conflict(m)) if m.contains("MRP")
+    ));
+    // The price cell of the dates did not change after the batch, but the MRP did: the check still applies.
+    assert!(matches!(
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::OnlyUnchanged),
+        Err(ApiError::Conflict(m)) if m.contains("MRP")
+    ));
+    let mut pb = f.p(&b.id);
+    pb.mrp = 400 * R;
+    f.be.save_product(&f.ctx, pb).unwrap();
+    f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::OnlyUnchanged)
+        .unwrap();
+    assert_eq!(f.p(&a.id).sku, "CA-1");
+    assert_eq!(f.p(&b.id).price, 380 * R);
+}
+
 // ---------- Import and export ----------
 
 fn plan_from(

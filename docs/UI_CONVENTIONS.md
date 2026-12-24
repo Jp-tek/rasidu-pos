@@ -235,7 +235,7 @@ Import from `ui/components/`. All components use the tokens, have a visible focu
 
 Debug builds only. `RASIDU_DEV_ONBOARD=1` makes a demo shop and signs in as the owner. `RASIDU_DEV_PAGE=<id>` opens a screen. `RASIDU_DEV_STEPS` is a comma-separated list; one step runs each 900 ms.
 
-Steps (an unknown name, for example `wait`, does nothing for one tick): `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `cmd:NAME` (checkout command), `page:ID`, `param:SCREEN=VALUE`, `key:KEY` (for example `key:Down`, `key:Ctrl+k`, `key:Enter*3`), `type:TEXT`, `adduser` (a Cashier: `cashier` / `secret2`), `login:USER=PASSWORD`, `cmdk:TEXT` (command menu), `help`, `dark`, `compact`, `rail`, `size:1024x768`, `logout`, `snap:FILE.bmp`.
+Steps (an unknown name, for example `wait`, does nothing for one tick): `shift`, `cart`, `pay`, `complete`, `mode:UPI`, `cmd:NAME` (checkout command), `page:ID`, `param:SCREEN=VALUE`, `key:KEY` (for example `key:Down`, `key:Ctrl+k`, `key:Enter*3`), `type:TEXT`, `adduser` (a Cashier: `cashier` / `secret2`), `login:USER=PASSWORD`, `cmdk:TEXT` (command menu), `help`, `dark`, `compact`, `rail`, `size:1024x768`, `logout`, `snap:FILE.bmp`. Custom fields and bulk edit: `cf_demo` (three fields with values), `cf_add`, `cf_bad:I=TEXT`, `hist_open:I`, `hist_revert:I`, `bulk_key:Right+1+Enter`, `bulk_save`, `bulk_back`, `bulk_import:PATH`.
 
 ```sh
 D=$(mktemp -d); echo '{"theme":"dark","compact":true}' > "$D/ui_prefs.json"

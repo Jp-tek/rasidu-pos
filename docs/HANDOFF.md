@@ -8,6 +8,21 @@
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
+## Custom fields and bulk edit (2026-12-24)
+
+- Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bulk-edit.png` and `bulk-edit-table.png`. Screen captures: `docs/ui-screens/cf/`.
+- Schema v5 (`crates/rasidu-store/src/schema_v5.sql`): `custom_field_def`, `product_custom_value`, `bulk_edit_batch`, `bulk_edit_change`. All four sync through `change_log`. `product_fts` has a 4th column `custom` (rank weights 10, 3, 5, 2), so a name match ranks first.
+- Custom fields: Settings > Custom fields (needs `catalog.edit`). Types: text, number (unit, 0 to 3 decimals), date, yes/no. The type locks when a product has a value. The search index holds the values of active searchable fields. It does not hold labels, so a label change needs no index work.
+- Checkout: a value that matched the search shows as a yellow chip ("Colour: Ruby Red"). Fields with "show in billing" show under the name. The chip is not shown when a query word is in the name, generic name or SKU.
+- Products list: check boxes, Shift+click, "N selected" bar, "Select all N matching" (maximum 1,000), custom field columns and a custom field filter. On a narrow window the Location column gives its place to the custom field columns.
+- Bulk edit table: full screen, plain-text cells with one live input, keyboard model, Columns menu, yellow changed cells, red error cells with a tip, leave guard. Permission `catalog.bulk_edit` (Owner and Manager). On hand cells also need `stock.adjust`.
+- On hand = SUM(lot.qty) in the chosen store. A saved change is an ADJUST movement with note "Bulk edit" (ref_no "BULK"). A positive change goes to the newest lot, a negative change comes off lots in FEFO order.
+- History and revert: one transaction. "Revert only the unchanged products" or "Revert all". Stock goes back with reverse movements on the same lots. A revert stops with a Conflict when it would give a SKU to two products or put a price above the MRP. Fields that an import made stay.
+- Product CSV import (`import_products_run`): a header equal to a label or `cf:<slug>` maps to the field. An unknown header can become a new field. Match by SKU, then barcode. Empty cell keeps the value, "-" clears it. One import = one revertible batch. Export and the template have the `cf:` columns.
+- Limits: an import does not change the name or the barcodes of a matched product (the batch has no Name or Barcode column, so a revert could not put them back). Export has the 8 standard import columns plus `cf:` columns. The old `import_run(kind = "products")` stays for old callers; the UI uses `import_products_run`.
+- Debug steps: `cf_demo`, `cf_add`, `cf_bad:I=TEXT`, `hist_open:I`, `hist_revert:I`, `bulk_key:KEYS`, `bulk_save`, `bulk_back`, `bulk_import:PATH`, `u2:prod-select`, `u2:prod-bulk`, `u2:prod-history`.
+- Build memory: one `rasidu-app` compile uses about 7 GB. On a 10 GB machine use `-j1` for the app crate.
+
 ## A4 and A5 sheet printing (2026-11-28)
 
 - Paper = A4 or A5 (half an A4 sheet) prints bills, credit notes, the Z report, khata receipts and the test print through the printer driver (Windows GDI). No browser and no print dialog open.

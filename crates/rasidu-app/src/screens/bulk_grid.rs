@@ -84,7 +84,7 @@ impl Column {
         };
         let width = match def.field_type {
             CustomFieldType::Text => 140.0,
-            CustomFieldType::Number => 130.0,
+            CustomFieldType::Number => 150.0,
             CustomFieldType::Date => 120.0,
             CustomFieldType::YesNo => 90.0,
         };

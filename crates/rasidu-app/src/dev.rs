@@ -196,6 +196,95 @@ fn run(ui: &AppWindow, step: &str) {
         n if n.starts_with("offers_") => crate::screens::offers::dev_step(ui, n, arg),
         // `bulk_key:Tab+4+Enter` and `bulk_back` drive the bulk edit table.
         n if n.starts_with("bulk_") => crate::screens::bulk_edit::dev_step(ui, n, arg),
+        // `cf_demo` makes three custom fields with values, `cf_add`, `cf_bad:I=TEXT`, `hist_open:I`, `hist_revert:I`.
+        n if n.starts_with("cf_") || n.starts_with("hist_") => cf_step(ui, n, arg),
+        _ => {}
+    }
+}
+
+/// Debug steps of the custom fields and the bulk edit history.
+fn cf_step(ui: &AppWindow, name: &str, arg: &str) {
+    use rasidu_api::{CustomFieldDef, CustomFieldType, CustomValueInput};
+    let n: i32 = arg.parse().unwrap_or(0);
+    match name {
+        // Fields like the prototype: Colour (text, searchable, list), Warranty (number, months, searchable,
+        // under the name in billing), Imported (yes / no). The first products get values.
+        "cf_demo" => {
+            let cx = ctx();
+            bg(
+                move |b| {
+                    let mk =
+                        |label: &str, t: CustomFieldType, unit: &str, search: bool, pick: bool| {
+                            b.create_custom_field(
+                                &cx,
+                                CustomFieldDef {
+                                    label: label.into(),
+                                    field_type: t,
+                                    unit: unit.into(),
+                                    searchable: search,
+                                    show_in_pick: pick,
+                                    show_in_list: true,
+                                    is_active: true,
+                                    ..CustomFieldDef::default()
+                                },
+                            )
+                        };
+                    let (Ok(colour), Ok(warranty), Ok(imported)) = (
+                        mk("Colour", CustomFieldType::Text, "", true, false),
+                        mk("Warranty", CustomFieldType::Number, "months", true, true),
+                        mk("Imported", CustomFieldType::YesNo, "", false, false),
+                    ) else {
+                        return;
+                    };
+                    let colours = ["Ruby Red", "Nude", "Ruby", "Ruby Black", "", "Black"];
+                    let list = b.search_products(&cx, "", 6, 0).unwrap_or_default();
+                    for (i, p) in list.iter().enumerate() {
+                        let mut values = vec![CustomValueInput {
+                            field_id: colour.id.clone(),
+                            value: colours[i % colours.len()].into(),
+                        }];
+                        if i % 3 == 0 {
+                            values.push(CustomValueInput {
+                                field_id: warranty.id.clone(),
+                                value: format!("{}", 12 * (i + 1)),
+                            });
+                        }
+                        values.push(CustomValueInput {
+                            field_id: imported.id.clone(),
+                            value: if i % 2 == 0 { "yes" } else { "no" }.into(),
+                        });
+                        let _ = b.set_product_custom_values(&cx, &p.id, values);
+                    }
+                },
+                |_, _| {},
+            );
+        }
+        // Opens the Add field dialog with the prototype values (Warranty, number, months).
+        "cf_add" => {
+            let g = ui.global::<crate::CustomFieldsState>();
+            g.invoke_add();
+            g.set_d_label("Warranty 2".into());
+            g.invoke_d_label_edited("Warranty 2".into());
+            g.invoke_d_type_picked("number".into());
+            g.set_d_unit("months".into());
+            g.set_d_searchable(true);
+            g.set_d_list(true);
+        }
+        // `cf_bad:1=abc` types a value in the custom field input I of the product form.
+        "cf_bad" => {
+            let (i, text) = arg.split_once('=').unwrap_or(("0", ""));
+            let i: i32 = i.parse().unwrap_or(0);
+            let g = ui.global::<crate::ProductsState>();
+            g.invoke_e_custom_edited(i, text.into());
+            // A new model makes the inputs again, so the input shows the typed text.
+            let mut rows: Vec<crate::CfInput> = slint::Model::iter(&g.get_e_custom()).collect();
+            if let Some(row) = rows.get_mut(i.max(0) as usize) {
+                row.value = text.into();
+            }
+            g.set_e_custom(crate::app::model(rows));
+        }
+        "hist_open" => ui.global::<crate::BulkHistoryState>().invoke_open(n),
+        "hist_revert" => ui.global::<crate::BulkHistoryState>().invoke_revert(n),
         _ => {}
     }
 }

@@ -683,7 +683,7 @@ export component CheckoutView inherits Rectangle {
                                     }
                                 }
                                 Text {
-                                    text: r.info != "" ? (r.sub != "" ? r.sub + " · " + r.info : r.info) : r.sub;
+                                    text: r.info != "" ? (r.sub != "" ? r.info + " · " + r.sub : r.info) : r.sub;
                                     color: Theme.text-secondary;
                                     font-size: Theme.font-sm;
                                     overflow: elide;

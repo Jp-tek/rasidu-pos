@@ -1013,7 +1013,6 @@ fn sync_to_postgres_pushes_new_rows() {
 }
 
 /// Custom fields: a field, a product with a value, the list column and the filter, and the pick chip.
-/// The store methods can be "not built" in an early build of the store: the test then stops early.
 #[test]
 fn custom_field_flows_from_settings_to_checkout() {
     let s = shop("custom-fields");
@@ -1025,10 +1024,7 @@ fn custom_field_flows_from_settings_to_checkout() {
         is_active: true,
         ..CustomFieldDef::default()
     };
-    let def = match s.b.create_custom_field(&s.ctx, def) {
-        Err(ApiError::NotImplemented) => return,
-        r => r.expect("create field"),
-    };
+    let def = s.b.create_custom_field(&s.ctx, def).expect("create field");
     assert_eq!(def.key, "custom.colour");
     // The product editor saves the product and the value in one call.
     let p =
@@ -1042,10 +1038,9 @@ fn custom_field_flows_from_settings_to_checkout() {
         error: String::new(),
     };
     let values = vec![input.input().expect("a change")];
-    let (_, saved) = match s.b.save_product_with_custom(&s.ctx, p.clone(), values) {
-        Err(ApiError::NotImplemented) => return,
-        r => r.expect("save"),
-    };
+    let (_, saved) =
+        s.b.save_product_with_custom(&s.ctx, p.clone(), values)
+            .expect("save");
     assert_eq!(
         saved
             .iter()
@@ -1076,10 +1071,9 @@ fn custom_field_flows_from_settings_to_checkout() {
     assert_eq!(total, 1);
     assert_eq!(found[0].id, p.id);
     // Checkout: the search finds the product by the value, and the chip names the match.
-    let chips = match s.b.product_pick_chips(&s.ctx, "ruby", vec![p.id.clone()]) {
-        Err(ApiError::NotImplemented) => return,
-        r => r.expect("chips"),
-    };
+    let chips =
+        s.b.product_pick_chips(&s.ctx, "ruby", vec![p.id.clone()])
+            .expect("chips");
     let (chip, _) = crate::checkout::chip_texts(&chips[0].chips);
     assert_eq!(chip, "Colour: Ruby Red");
 }
@@ -1106,10 +1100,7 @@ fn bulk_set_category_then_revert() {
         value: cat.id.clone(),
         idempotency_key: "set-1".into(),
     };
-    let batch = match s.b.bulk_set_value(&s.ctx, req) {
-        Err(ApiError::NotImplemented) => return,
-        r => r.expect("bulk set"),
-    };
+    let batch = s.b.bulk_set_value(&s.ctx, req).expect("bulk set");
     for id in &ids {
         assert_eq!(
             s.b.product(&s.ctx, id)
@@ -1131,4 +1122,368 @@ fn bulk_set_category_then_revert() {
             p.category_id
         );
     }
+}
+
+/// Counts the change_log rows of a table in the shop database. A second connection reads the file.
+fn change_log_rows(s: &Shop, entity: &str) -> i64 {
+    let db = rasidu_store::db::Db::open(&s.dir.join("rasidu.db")).expect("open db");
+    db.with_conn(|c| {
+        c.query_row(
+            "SELECT count(*) FROM change_log WHERE entity=?1",
+            [entity],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_err(rasidu_store::db::internal)
+    })
+    .expect("count")
+}
+
+/// Types a text into one grid cell: Enter opens the editor, Enter commits.
+fn type_cell(g: &mut crate::screens::bulk_grid::Grid, r: usize, c: usize, text: &str) {
+    use crate::screens::bulk_grid::Key;
+    g.go(r, c);
+    g.key(Key::Enter);
+    g.edit_key(Key::Enter, text);
+}
+
+fn custom_value(s: &Shop, product_id: &Id, field_id: &Id) -> String {
+    s.b.product_custom_values(product_id)
+        .expect("values")
+        .into_iter()
+        .find(|v| &v.field_id == field_id)
+        .map(|v| v.value)
+        .unwrap_or_default()
+}
+
+/// End to end through the Api: custom fields, values, checkout search, a CSV import with cf columns and a new
+/// field, a grid bulk edit (price, On hand, custom fields), the history, both revert modes, and change_log rows.
+#[test]
+fn custom_fields_import_bulk_edit_and_revert_end_to_end() {
+    use crate::screens::bulk_grid::{Column, Grid, Row};
+    use crate::screens::product_import::{build_plan, suggest, Target};
+
+    let s = shop("cf-e2e");
+    let cl_before = change_log_rows(&s, "product_custom_value");
+
+    // 1. Field definitions.
+    let mk = |label: &str, t: CustomFieldType, unit: &str, searchable: bool, pick: bool| {
+        s.b.create_custom_field(
+            &s.ctx,
+            CustomFieldDef {
+                label: label.into(),
+                field_type: t,
+                unit: unit.into(),
+                searchable,
+                show_in_pick: pick,
+                show_in_list: true,
+                is_active: true,
+                ..CustomFieldDef::default()
+            },
+        )
+        .expect("create field")
+    };
+    let colour = mk("Colour", CustomFieldType::Text, "", true, false);
+    let warranty = mk("Warranty", CustomFieldType::Number, "months", true, true);
+    let imported = mk("Imported", CustomFieldType::YesNo, "", false, false);
+    assert_eq!(warranty.key, "custom.warranty");
+    assert!(change_log_rows(&s, "custom_field_def") >= 3);
+
+    // Three products with a SKU, a price below the MRP room, and stock in this store.
+    let ps: Vec<Product> = products(&s)
+        .into_iter()
+        .filter(|p| !p.sku.is_empty() && !p.is_weighed && p.price > 2_000_000)
+        .take(3)
+        .collect();
+    assert_eq!(ps.len(), 3, "the demo shop has products with a SKU");
+    let ids: Vec<Id> = ps.iter().map(|p| p.id.clone()).collect();
+
+    // 2. Values.
+    let set = |pid: &Id, field: &CustomFieldDef, v: &str| {
+        s.b.set_product_custom_values(
+            &s.ctx,
+            pid,
+            vec![CustomValueInput {
+                field_id: field.id.clone(),
+                value: v.into(),
+            }],
+        )
+        .expect("set value")
+    };
+    set(&ids[0], &colour, "Quartzite Blue");
+    set(&ids[0], &warranty, "24");
+    set(&ids[1], &colour, "Garnet Red");
+    set(&ids[2], &imported, "yes");
+    assert_eq!(custom_value(&s, &ids[2], &imported.id), "1");
+    // A bad value is refused with the label in the message.
+    assert!(matches!(
+        s.b.set_product_custom_values(
+            &s.ctx,
+            &ids[2],
+            vec![CustomValueInput { field_id: warranty.id.clone(), value: "two years".into() }]
+        ),
+        Err(ApiError::Validation(m)) if m.starts_with("Warranty")
+    ));
+
+    // 3. Checkout search: the scan finds the product by the custom value, and a name match ranks first.
+    let mut named = ps[1].clone();
+    named.id = String::new();
+    named.name = "Quartzite Lamp".into();
+    named.sku = "E2E-LAMP".into();
+    named.barcodes = vec![];
+    named.plu = String::new();
+    named.conversions = vec![];
+    let lamp = s.b.save_product(&s.ctx, named).expect("lamp");
+    let found = s.b.scan(&s.ctx, "quartzite").expect("scan");
+    let order: Vec<&str> = found.products.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(order.first(), Some(&lamp.id.as_str()), "name match first");
+    assert!(order.contains(&ids[0].as_str()), "custom value match");
+    let chips =
+        s.b.product_pick_chips(&s.ctx, "quartzite", vec![ids[0].clone(), lamp.id.clone()])
+            .expect("chips");
+    let (chip, info) = crate::checkout::chip_texts(&chips[0].chips);
+    assert_eq!(chip, "Colour: Quartzite Blue");
+    assert_eq!(info, "Warranty: 24 months");
+    let (lamp_chip, _) = crate::checkout::chip_texts(&chips[1].chips);
+    assert_eq!(lamp_chip, "", "the name explains the hit");
+    // A second value finds its product too.
+    let found = s.b.scan(&s.ctx, "Garnet").expect("scan");
+    assert!(found.products.iter().any(|p| p.id == ids[1]));
+
+    // 4. CSV import: a label column, a cf: column, a new field, an error row and a new product.
+    let csv = s.dir.join("products_dec.csv");
+    let row = |p: &Product, colour: &str, warranty: &str, pack: &str| {
+        format!(
+            "{},{},,{colour},{warranty},{pack}\n",
+            p.name.replace(',', " "),
+            p.sku
+        )
+    };
+    let mut text = String::from("name,sku,price,Colour,cf:warranty,Pack type\n");
+    text += &row(&ps[0], "Emerald", "36", "Box");
+    text += &row(&ps[1], "-", "", "Tube");
+    text += &row(&ps[2], "", "two years", "Jar");
+    text += "E2E New Item,E2E-NEW-1,55.00,Onyx,12,Bag\n";
+    std::fs::write(&csv, text).expect("write csv");
+    let path = csv.to_string_lossy().to_string();
+    let preview = s.b.import_preview("products", &path).expect("preview");
+    let defs = s.b.custom_fields(false).expect("defs");
+    let targets = suggest(&preview, &defs);
+    assert_eq!(targets[3], Target::Field(colour.id.clone()));
+    assert_eq!(targets[4], Target::Field(warranty.id.clone()));
+    assert_eq!(targets[5], Target::New(CustomFieldType::Text));
+    let plan = build_plan(
+        &preview.headers,
+        &targets,
+        &preview.target_fields,
+        ImportErrorMode::Stop,
+    )
+    .expect("plan");
+    let check =
+        s.b.check_product_import(&s.ctx, &path, &plan)
+            .expect("check");
+    assert_eq!((check.will_create, check.will_update), (1, 2), "{check:?}");
+    assert_eq!(check.error_rows.len(), 1, "{check:?}");
+    assert_eq!(check.error_rows[0].0, 4);
+    // Stop mode writes nothing, not even the new field.
+    let stopped =
+        s.b.import_products_run(&s.ctx, &path, plan.clone())
+            .expect("stop");
+    assert!(stopped.stopped && stopped.batch_id.is_none());
+    assert!(s
+        .b
+        .custom_fields(true)
+        .expect("defs")
+        .iter()
+        .all(|d| d.label != "Pack type"));
+    assert_eq!(custom_value(&s, &ids[0], &colour.id), "Quartzite Blue");
+    let plan = ProductImportPlan {
+        on_error: ImportErrorMode::SkipRows,
+        ..plan
+    };
+    let imp =
+        s.b.import_products_run(&s.ctx, &path, plan)
+            .expect("import");
+    assert_eq!((imp.created, imp.updated), (1, 2), "{imp:?}");
+    assert_eq!(imp.new_field_ids.len(), 1);
+    let import_batch = imp.batch_id.clone().expect("import batch");
+    let pack =
+        s.b.custom_fields(true)
+            .expect("defs")
+            .into_iter()
+            .find(|d| d.label == "Pack type")
+            .expect("new field");
+    assert_eq!(custom_value(&s, &ids[0], &colour.id), "Emerald");
+    assert_eq!(custom_value(&s, &ids[0], &warranty.id), "36");
+    assert_eq!(custom_value(&s, &ids[0], &pack.id), "Box");
+    assert_eq!(custom_value(&s, &ids[1], &colour.id), "", "'-' clears");
+    assert_eq!(
+        custom_value(&s, &ids[2], &pack.id),
+        "",
+        "the error row is skipped"
+    );
+    let new_id =
+        s.b.search_products(&s.ctx, "", 1000, 0)
+            .expect("products")
+            .into_iter()
+            .find(|p| p.sku == "E2E-NEW-1")
+            .map(|p| p.id)
+            .expect("the import made the new product");
+    // Export: the cf: columns are in the header.
+    let out = s.dir.join("export.csv");
+    let n =
+        s.b.export_products_csv(&s.ctx, &out.to_string_lossy(), ids.clone(), false)
+            .expect("export");
+    assert_eq!(n, 3);
+    let exported = std::fs::read_to_string(&out).expect("read export");
+    let header = exported.lines().next().unwrap_or_default();
+    for h in ["cf:colour", "cf:warranty", "cf:imported", "cf:pack_type"] {
+        assert!(header.contains(h), "{header}");
+    }
+    assert!(exported.contains("Emerald"));
+
+    // 5. Bulk edit in the grid: price, On hand and two custom fields for three products.
+    let cols = vec![
+        BulkEditColumn::Mrp,
+        BulkEditColumn::Price,
+        BulkEditColumn::OnHand,
+        BulkEditColumn::Custom(colour.key.clone()),
+        BulkEditColumn::Custom(warranty.key.clone()),
+    ];
+    let rows =
+        s.b.bulk_edit_rows(&s.ctx, ids.clone(), cols.clone(), &String::new())
+            .expect("rows");
+    let stock_before: Vec<Milli> = ids
+        .iter()
+        .map(|id| s.b.product(&s.ctx, id).expect("product").stock)
+        .collect();
+    assert_eq!(rows[0].values[2], stock_before[0].to_string());
+    let mut grid_cols: Vec<Column> = cols[..3]
+        .iter()
+        .map(|c| Column::standard(c.clone(), vec![]))
+        .collect();
+    grid_cols.push(Column::custom(&colour));
+    grid_cols.push(Column::custom(&warranty));
+    let mut g = Grid::new(grid_cols, rows.into_iter().map(Row::new).collect());
+    // An error cell: the price above the MRP. Save stays blocked until it is fixed.
+    let mrp2 = ps[2].mrp;
+    if mrp2 > 0 {
+        type_cell(&mut g, 2, 1, &format!("{}", mrp2 / 1_000_000 + 10));
+        assert_eq!(g.error_count(), 1);
+        type_cell(&mut g, 2, 1, &format!("{:.2}", ps[2].price as f64 / 1e6));
+        assert_eq!(g.error_count(), 0);
+    }
+    let new_price0 = ps[0].price - 1_000_000;
+    type_cell(&mut g, 0, 1, &format!("{:.2}", new_price0 as f64 / 1e6));
+    type_cell(&mut g, 0, 2, &format!("{}", stock_before[0] / 1000 + 5));
+    type_cell(&mut g, 0, 4, "48");
+    type_cell(&mut g, 1, 2, &format!("{}", stock_before[1] / 1000 - 1));
+    type_cell(&mut g, 1, 3, "Ruby Red");
+    type_cell(&mut g, 2, 4, "18");
+    assert_eq!(g.error_count(), 0);
+    assert_eq!(g.change_count(), 6);
+    let req = BulkEditRequest {
+        changes: g.changes(),
+        stock_store_id: String::new(),
+        idempotency_key: "e2e-1".into(),
+    };
+    assert!(s
+        .b
+        .validate_bulk_changes(&s.ctx, &req)
+        .expect("check")
+        .is_empty());
+    let cl_batch_before = change_log_rows(&s, "bulk_edit_change");
+    let batch = s.b.save_bulk_changes(&s.ctx, req).expect("save");
+    assert_eq!((batch.product_count, batch.cell_count), (3, 6));
+    assert_eq!(change_log_rows(&s, "bulk_edit_change"), cl_batch_before + 6);
+    let p0 = s.b.product(&s.ctx, &ids[0]).expect("p0");
+    assert_eq!(p0.price, new_price0);
+    assert_eq!(p0.stock, stock_before[0] + 5_000);
+    assert_eq!(
+        s.b.product(&s.ctx, &ids[1]).expect("p1").stock,
+        stock_before[1] - 1_000
+    );
+    assert_eq!(custom_value(&s, &ids[1], &colour.id), "Ruby Red");
+    assert_eq!(custom_value(&s, &ids[2], &warranty.id), "18");
+    let moves = s.b.stock_movements(&s.ctx, &ids[0], 5).expect("moves");
+    assert!(
+        moves
+            .iter()
+            .any(|m| m.ref_no == "BULK" && m.qty_delta == 5_000),
+        "{moves:?}"
+    );
+
+    // 6. History: the bulk edit, then the import.
+    let list = s.b.bulk_edit_batches(&s.ctx, 10, 0).expect("history");
+    assert_eq!(list[0].id, batch.id);
+    assert_eq!(list[1].id, import_batch);
+    assert_eq!(list[1].kind, BulkBatchKind::Import);
+    let detail = s.b.bulk_edit_batch(&s.ctx, &batch.id).expect("detail");
+    assert_eq!(detail.products.len(), 3);
+    assert!(crate::screens::bulk_history::history_row(&list[0]).can_revert);
+
+    // 7. Revert only the unchanged products: product 0 changes after the batch.
+    let mut later = s.b.product(&s.ctx, &ids[0]).expect("p0");
+    later.price -= 1_000_000;
+    s.b.save_product(&s.ctx, later).expect("later edit");
+    let plan = s.b.plan_bulk_revert(&s.ctx, &batch.id).expect("plan");
+    assert_eq!(plan.changed_after.len(), 1);
+    assert_eq!(plan.changed_after[0].product_id, ids[0]);
+    assert_eq!(plan.unchanged_count, 2);
+    assert!(plan.has_stock && plan.can_revert);
+    let rev =
+        s.b.revert_bulk_batch(&s.ctx, &batch.id, RevertMode::OnlyUnchanged)
+            .expect("revert unchanged");
+    assert_eq!(rev.kind, BulkBatchKind::Revert);
+    assert_eq!(
+        s.b.product(&s.ctx, &ids[1]).expect("p1").stock,
+        stock_before[1]
+    );
+    assert_eq!(custom_value(&s, &ids[1], &colour.id), "");
+    assert_eq!(custom_value(&s, &ids[2], &warranty.id), "");
+    // Product 0 keeps the bulk edit and the later edit.
+    let p0 = s.b.product(&s.ctx, &ids[0]).expect("p0");
+    assert_eq!(p0.stock, stock_before[0] + 5_000);
+    assert_eq!(custom_value(&s, &ids[0], &warranty.id), "48");
+    let moves = s.b.stock_movements(&s.ctx, &ids[1], 5).expect("moves");
+    assert!(moves
+        .iter()
+        .any(|m| m.qty_delta == 1_000 && m.ref_no == "BULK"));
+    // A reverted batch and a revert batch cannot be reverted.
+    assert!(matches!(
+        s.b.revert_bulk_batch(&s.ctx, &batch.id, RevertMode::All),
+        Err(ApiError::Conflict(_))
+    ));
+    assert!(matches!(
+        s.b.revert_bulk_batch(&s.ctx, &rev.id, RevertMode::All),
+        Err(ApiError::Conflict(_))
+    ));
+    let list = s.b.bulk_edit_batches(&s.ctx, 10, 0).expect("history");
+    let orig = list.iter().find(|b| b.id == batch.id).expect("batch");
+    assert_eq!(orig.status, BulkBatchStatus::Reverted);
+    assert_eq!(orig.reverted_by.as_deref(), Some(rev.id.as_str()));
+
+    // 8. Revert all of the import: product 0 changed after it (warranty 48), so the plan names it.
+    let plan = s.b.plan_bulk_revert(&s.ctx, &import_batch).expect("plan");
+    assert!(plan.changed_after.iter().any(|c| c.product_id == ids[0]));
+    assert_eq!(plan.kept_fields, vec!["Pack type".to_string()]);
+    s.b.revert_bulk_batch(&s.ctx, &import_batch, RevertMode::All)
+        .expect("revert all");
+    assert_eq!(custom_value(&s, &ids[0], &colour.id), "Quartzite Blue");
+    assert_eq!(custom_value(&s, &ids[0], &warranty.id), "24");
+    assert_eq!(custom_value(&s, &ids[0], &pack.id), "");
+    assert_eq!(custom_value(&s, &ids[1], &colour.id), "Garnet Red");
+    assert!(!s.b.product(&s.ctx, &new_id).expect("new").is_active);
+    // The field that the import made stays.
+    assert!(s
+        .b
+        .custom_fields(false)
+        .expect("defs")
+        .iter()
+        .any(|d| d.id == pack.id));
+
+    // 9. Sync: each step wrote change_log rows.
+    assert!(change_log_rows(&s, "product_custom_value") > cl_before + 8);
+    assert!(change_log_rows(&s, "bulk_edit_batch") >= 4);
+    assert!(change_log_rows(&s, "bulk_edit_change") > cl_batch_before + 6);
+    assert!(change_log_rows(&s, "stock_movement") > 0);
 }
