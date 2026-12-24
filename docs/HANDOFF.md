@@ -55,7 +55,7 @@ Branch `feat/custom-fields-bulk-edit`, task 2 (`~/handoff/TASK2.md`). Screen cap
 
 - No real printer was used (not the Canon LBP6030, not a TSC or a Zebra printer). The TSPL and ZPL rotation, the text widths of ZPL font 0 and the custom paper on Windows follow the documentation only.
 - The HTML sheet page was not looked at in a browser or on paper.
-- The Windows build was only checked with `cargo xwin check`. It did not run.
+- The Windows exe is built on Linux from `ca110c5` (`cargo xwin build --release ... --target-dir target-win -j1`, no warnings; `-j2` stopped because the VM had too little memory). The installer is `~/share-rasidu/Rasidu-Setup-x64.exe` (makensis with `-DSRC_EXE`). The exe and the installer did not run (no Windows and no Wine on the VM).
 - No person used the pill, F3, the Code field choice or the labels panel with a mouse, a keyboard or a screen reader.
 
 ## Custom fields and bulk edit (2026-12-24)
