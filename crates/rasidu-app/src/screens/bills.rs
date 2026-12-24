@@ -1617,7 +1617,8 @@ mod tests {
     }
 
     fn sales_total(s: &Shop) -> String {
-        let today = crate::app::today();
+        // The sales have the date of the shop time zone, not the date of this computer.
+        let today = rasidu_store::db::local_date(&s.b.settings().expect("settings").timezone);
         let t = s.b.run_report(&s.cx, &ReportQuery { key: "sales_by_day".into(), from: today.clone(), to: today, ..ReportQuery::default() }).expect("report");
         t.totals.join("|")
     }

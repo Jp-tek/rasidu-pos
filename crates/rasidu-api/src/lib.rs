@@ -100,6 +100,12 @@ pub struct OrgSettings {
     /// UPI VPA for the dynamic QR (SELL-08).
     pub upi_vpa: String,
     pub color_scheme: String,
+    /// The custom field (key) that the "#" prefix and the Drug code search mode use.
+    /// `None` = automatic: the active field with the key `custom.drug_code`, if there is one.
+    /// `Some("")` = no code field. `Some(key)` = that field; it must be an active text or number field,
+    /// else there is no code field.
+    #[serde(default)]
+    pub search_code_field: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -543,6 +549,58 @@ pub struct ScanResult {
     /// Quantity from `qty*code` or a scale barcode. Default 1000.
     pub qty: Milli,
     pub is_exact: bool,
+    /// The products in `products` that are an exact match of the text: the code field value, a barcode, or
+    /// the SKU is equal to the text. In the order of `products`. The pick list shows `ExactHit::chip`.
+    #[serde(default)]
+    pub exact: Vec<ExactHit>,
+}
+
+/// Search mode of the checkout input. `All` is the universal input (`Backend::scan`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+pub enum SearchMode {
+    /// Barcode, SKU, name, generic name and searchable custom values. A text of digits only puts the
+    /// exact matches of the code field, the barcode and the SKU first.
+    #[default]
+    All,
+    /// The value of the code field (`SearchFields::code`): the exact value first, then the values that
+    /// start with the text. No code field = no result.
+    DrugCode,
+    /// The product name only.
+    Name,
+    /// The generic name, and the value of the salt field (`SearchFields::salt`).
+    Salt,
+    /// The start of a barcode or of the SKU.
+    BarcodeSku,
+}
+
+/// Why a product is an exact match of the search text.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum ExactKind {
+    /// The value of the code field is equal to the text.
+    #[default]
+    CodeField,
+    /// A barcode is equal to the text.
+    Barcode,
+    /// The SKU is equal to the text (no case).
+    Sku,
+}
+
+/// One exact match of the search text.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ExactHit {
+    pub product_id: Id,
+    pub kind: ExactKind,
+    /// The text for the pick list: "Drug code 145", "Barcode 145", "SKU 145".
+    pub chip: String,
+}
+
+/// The custom fields that the checkout search modes use. Active fields only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SearchFields {
+    /// The code field of `OrgSettings::search_code_field` (text or number). `None` = no Drug code mode.
+    pub code: Option<CustomFieldDef>,
+    /// The field with the key `custom.salt_name`, else the field with the label "Salt name" (no case).
+    pub salt: Option<CustomFieldDef>,
 }
 
 // ---------- Register ----------
@@ -1976,6 +2034,18 @@ pub trait Backend: Send + Sync {
 
     // Checkout
     fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
+        ni()
+    }
+    /// The checkout input in a search mode. `scan_mode(ctx, input, SearchMode::All)` is the same as `scan`.
+    /// The other modes never give `is_exact` = true. The default body calls `scan` for `All`.
+    fn scan_mode(&self, ctx: &Ctx, input: &str, mode: SearchMode) -> ApiResult<ScanResult> {
+        match mode {
+            SearchMode::All => self.scan(ctx, input),
+            _ => ni(),
+        }
+    }
+    /// The custom fields that the search modes use (code field and salt field).
+    fn search_fields(&self) -> ApiResult<SearchFields> {
         ni()
     }
     fn preview_cart(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> {

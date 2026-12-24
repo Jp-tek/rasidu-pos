@@ -1,13 +1,18 @@
-// Labels: add products and copies, choose the printer language, see one label, and print.
-// Controller: src/screens/labels.rs.
+// Labels: add products and copies, choose the output, the label size and the orientation,
+// see one label or one sheet, and print. Controller: src/screens/labels.rs.
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
 import { Btn, Muted, Surface } from "../components/base.slint";
-import { Select } from "../components/inputs.slint";
+import { Select, TextField } from "../components/inputs.slint";
 import { Banner } from "../components/feedback.slint";
-import { PageHeader, Field, Stat } from "../components/page.slint";
+import { PageHeader, Field, Stat, Dropdown } from "../components/page.slint";
+import { MenuItem, Tabs, Pagination } from "../components/nav.slint";
 import { EditGrid, GridSpec, GridRow } from "../components/edit_grid.slint";
 import { ProductPick } from "../components/product_picker.slint";
+
+// One label cell of the sheet preview. Sizes are in millimetres.
+// state: 0 = an empty cell, 1 = a label, 2 = a used cell that the print skips.
+export struct LabelCell { x: float, y: float, w: float, h: float, name: string, price: string, state: int }
 
 export global LabelsState {
     in property <bool> can-print;
@@ -16,13 +21,48 @@ export global LabelsState {
     in-out property <int> focus-row;
     in-out property <int> focus-col;
     in-out property <int> focus-seq;
-    // "TSPL" | "ZPL"
+    // The output: "TSPL" | "ZPL" (a label printer) | "Sheet" (a normal printer).
     in-out property <string> template: "TSPL";
     in property <string> n-items;
     in property <string> n-labels;
     in property <string> error;
     in property <bool> printing;
     in property <string> printer-note;
+
+    // The label settings. The controller saves each valid change.
+    in property <[MenuItem]> size-items;
+    in property <string> size-text;
+    in property <bool> size-custom;
+    in-out property <string> w-text;
+    in-out property <string> h-text;
+    in property <string> w-error;
+    in property <string> h-error;
+    in property <bool> landscape;
+    // The sheet settings: "A4" | "A5" | "Custom".
+    in property <string> paper: "A4";
+    in-out property <string> paper-w-text;
+    in-out property <string> paper-h-text;
+    in property <string> paper-w-error;
+    in property <string> paper-h-error;
+    in property <bool> sheet-landscape;
+    in-out property <string> margin-text;
+    in-out property <string> gap-text;
+    in property <string> margin-error;
+    in property <string> gap-error;
+    in property <string> per-sheet;
+    in property <bool> per-sheet-bad;
+    in-out property <string> start-text: "1";
+    in property <string> start-error;
+    in property <string> start-max: "1";
+
+    // The sheet preview. "list" | "sheet".
+    in-out property <string> view: "list";
+    in property <float> sheet-w: 210;
+    in property <float> sheet-h: 297;
+    in property <[LabelCell]> cells;
+    in property <int> sheet-page;
+    in property <int> sheet-count;
+    in property <string> sheet-title;
 
     // Preview of one label.
     in property <bool> has-preview;
@@ -32,6 +72,11 @@ export global LabelsState {
     in property <string> p-mrp;
     in property <string> p-size;
     in property <string> p-code;
+    // The label size in millimetres as the user reads it, and the orientation.
+    in property <float> p-w: 50;
+    in property <float> p-h: 25;
+    in property <bool> p-landscape;
+    in property <string> p-media;
 
     callback cell-edited(int, int, string);
     callback cell-accepted(int, int);
@@ -40,13 +85,20 @@ export global LabelsState {
     callback add();
     callback clear();
     callback template-changed();
+    // A settings change: (key, value).
+    callback setting(string, string);
+    callback sheet-page-changed(int);
     callback print();
     callback open-settings();
 }
 
 component PreviewCard inherits VerticalLayout {
-    spacing: Theme.s3;
+    spacing: Theme.s2;
     alignment: start;
+    // The largest box for the label drawing.
+    property <length> box-w: 240px;
+    property <length> box-h: 130px;
+    property <float> ratio: LabelsState.p-h / max(1, LabelsState.p-w);
     Text {
         text: "Preview of one label";
         color: Theme.text-primary;
@@ -54,56 +106,88 @@ component PreviewCard inherits VerticalLayout {
         font-weight: Theme.weight-semibold;
         accessible-role: AccessibleRole.text;
     }
-    // The label is drawn in the ratio of the real label (50 mm by 25 mm).
-    Rectangle {
-        height: 150px;
-        background: Theme.card;
-        border-radius: Theme.radius-element;
-        border-width: 1px;
-        border-color: Theme.border-emphasized;
-        accessible-role: AccessibleRole.groupbox;
-        accessible-label: LabelsState.has-preview ? "Label: " + LabelsState.p-name + ", price " + LabelsState.p-price : "No label to show";
-        if !LabelsState.has-preview: Muted {
-            text: "Add a product to see its label.";
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        if LabelsState.has-preview: VerticalLayout {
-            padding: Theme.s3;
-            spacing: Theme.s1;
-            Text {
-                text: LabelsState.p-name;
-                color: Theme.text-primary;
-                font-size: Theme.font-sm;
-                font-weight: Theme.weight-semibold;
+    // The label is drawn in the ratio of the real label, as the user reads it.
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: min(root.box-w, root.box-h / root.ratio);
+            height: self.width * root.ratio;
+            background: Theme.card;
+            border-radius: Theme.radius-inner;
+            border-width: 1px;
+            border-color: Theme.border-emphasized;
+            clip: true;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: LabelsState.has-preview ? "Label: " + LabelsState.p-name + ", price " + LabelsState.p-price : "No label to show";
+            if !LabelsState.has-preview: Muted {
+                text: "Add a product to see its label.";
+                horizontal-alignment: center;
+                vertical-alignment: center;
                 wrap: word-wrap;
-                overflow: elide;
-                max-height: 34px;
             }
-            HorizontalLayout {
-                spacing: Theme.s2;
-                alignment: start;
-                Icon { name: "scan-barcode"; size: 28px; colour: Theme.text-primary; }
-                VerticalLayout {
-                    alignment: center;
-                    Text { text: LabelsState.p-barcode; color: Theme.text-primary; font-size: Theme.font-sm; overflow: elide; }
+            if LabelsState.has-preview: VerticalLayout {
+                padding: Theme.s2;
+                spacing: Theme.s1;
+                Text {
+                    text: LabelsState.p-name;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-semibold;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: 34px;
                 }
-            }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                spacing: Theme.s2;
-                Text { text: LabelsState.p-price; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: Theme.weight-bold; vertical-alignment: bottom; }
-                Rectangle { horizontal-stretch: 1; }
-                Text { text: LabelsState.p-mrp; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: bottom; horizontal-alignment: right; }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    alignment: start;
+                    Icon { name: "scan-barcode"; size: 24px; colour: Theme.text-primary; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: LabelsState.p-barcode; color: Theme.text-primary; font-size: Theme.font-xs; overflow: elide; }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Text { text: LabelsState.p-price; color: Theme.text-primary; font-size: Theme.font-base; font-weight: Theme.weight-bold; vertical-alignment: bottom; overflow: elide; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: LabelsState.p-mrp; color: Theme.text-secondary; font-size: Theme.font-xs; vertical-alignment: bottom; horizontal-alignment: right; overflow: elide; }
+                }
             }
         }
     }
-    Muted { text: LabelsState.p-size; }
+    Muted { text: LabelsState.p-size; wrap: word-wrap; }
+    // Landscape: the media as it comes out of the printer, with the feed direction.
+    // The software renderer cannot turn text, so the drawing shows the turned shape and an arrow.
+    if LabelsState.p-landscape: HorizontalLayout {
+        spacing: Theme.s3;
+        Rectangle {
+            width: 28px;
+            height: min(72px, 28px * LabelsState.p-w / max(1, LabelsState.p-h));
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border-emphasized;
+            border-radius: Theme.radius-inner;
+            accessible-role: AccessibleRole.image;
+            accessible-label: "Printer media, turned 90 degrees";
+            Icon { name: "refresh-cw"; size: 14px; colour: Theme.icon-secondary; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: Theme.s1;
+            HorizontalLayout {
+                spacing: Theme.s1;
+                alignment: start;
+                Icon { name: "arrow-down"; size: 14px; colour: Theme.icon-secondary; }
+                Text { text: "Feed direction"; color: Theme.text-secondary; font-size: Theme.font-xs; }
+            }
+            Muted { text: LabelsState.p-media; wrap: word-wrap; }
+        }
+    }
 }
 
 component CodeBox inherits Rectangle {
-    vertical-stretch: 1;
-    min-height: 60px;
+    height: 120px;
     background: Theme.neutral;
     border-radius: Theme.radius-element;
     clip: true;
@@ -121,6 +205,191 @@ component CodeBox inherits Rectangle {
         font-size: Theme.font-xs;
         overflow: elide;
         wrap: no-wrap;
+    }
+}
+
+// A red message under a pair of inputs.
+component FieldError inherits Text {
+    color: Theme.text-error;
+    font-size: Theme.font-sm;
+    wrap: word-wrap;
+}
+
+// The sheet settings: paper, orientation, margins, gap, labels per sheet and the first label.
+component SheetSettings inherits VerticalLayout {
+    spacing: Theme.s3;
+    Field {
+        label: "Paper";
+        Select {
+            label: "Paper";
+            options: ["A4", "A5", "Custom"];
+            value: LabelsState.paper;
+            selected(v) => { LabelsState.setting("paper", v); }
+        }
+    }
+    if LabelsState.paper == "Custom": VerticalLayout {
+        spacing: Theme.s1;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Field {
+                label: "Paper width (mm)";
+                TextField { label: "Paper width in millimetres"; text <=> LabelsState.paper-w-text; has-error: LabelsState.paper-w-error != ""; edited(t) => { LabelsState.setting("pw", t); } }
+            }
+            Field {
+                label: "Paper height (mm)";
+                TextField { label: "Paper height in millimetres"; text <=> LabelsState.paper-h-text; has-error: LabelsState.paper-h-error != ""; edited(t) => { LabelsState.setting("ph", t); } }
+            }
+        }
+        if LabelsState.paper-w-error != "" || LabelsState.paper-h-error != "": FieldError {
+            text: LabelsState.paper-w-error != "" ? LabelsState.paper-w-error : LabelsState.paper-h-error;
+        }
+    }
+    Field {
+        label: "Sheet orientation";
+        Select {
+            label: "Sheet orientation";
+            options: ["Portrait", "Landscape"];
+            value: LabelsState.sheet-landscape ? "Landscape" : "Portrait";
+            selected(v) => { LabelsState.setting("sheet-orient", v); }
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.s1;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Field {
+                label: "Margins (mm)";
+                TextField { label: "Margins in millimetres"; text <=> LabelsState.margin-text; has-error: LabelsState.margin-error != ""; edited(t) => { LabelsState.setting("margin", t); } }
+            }
+            Field {
+                label: "Gap (mm)";
+                TextField { label: "Gap between labels in millimetres"; text <=> LabelsState.gap-text; has-error: LabelsState.gap-error != ""; edited(t) => { LabelsState.setting("gap", t); } }
+            }
+        }
+        if LabelsState.margin-error != "" || LabelsState.gap-error != "": FieldError {
+            text: LabelsState.margin-error != "" ? LabelsState.margin-error : LabelsState.gap-error;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        accessible-role: AccessibleRole.text;
+        accessible-label: LabelsState.per-sheet;
+        VerticalLayout {
+            alignment: start;
+            Icon { name: LabelsState.per-sheet-bad ? "circle-alert" : "table"; size: 16px; colour: LabelsState.per-sheet-bad ? Theme.text-error : Theme.icon-secondary; }
+        }
+        Text {
+            text: LabelsState.per-sheet;
+            color: LabelsState.per-sheet-bad ? Theme.text-error : Theme.text-primary;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.s1;
+        Field {
+            label: "Start at label";
+            HorizontalLayout {
+                spacing: Theme.s2;
+                TextField { label: "Start at label number"; text <=> LabelsState.start-text; has-error: LabelsState.start-error != ""; width: 80px; horizontal-stretch: 0; edited(t) => { LabelsState.setting("start", t); } }
+                Muted { text: "of " + LabelsState.start-max; vertical-alignment: center; }
+            }
+        }
+        if LabelsState.start-error != "": FieldError { text: LabelsState.start-error; }
+        Muted { text: "For a part-used sheet. Label 1 is at the top left. Labels go left to right, then down."; wrap: word-wrap; }
+    }
+}
+
+// One sheet with its label cells, drawn to scale.
+component SheetPreview inherits Rectangle {
+    background: Theme.muted;
+    border-radius: Theme.radius-element;
+    clip: true;
+    VerticalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s2;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            height: Theme.size-md;
+            Text {
+                text: LabelsState.sheet-title;
+                color: Theme.text-primary;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: AccessibleRole.text;
+            }
+            if LabelsState.sheet-count > 1: Pagination {
+                page: LabelsState.sheet-page;
+                page-count: LabelsState.sheet-count;
+                changed(p) => { LabelsState.sheet-page-changed(p); }
+            }
+        }
+        area := Rectangle {
+            vertical-stretch: 1;
+            // Pixels for each millimetre.
+            property <float> k: min((self.width - 8px) / 1px / max(1, LabelsState.sheet-w), (self.height - 8px) / 1px / max(1, LabelsState.sheet-h));
+            Rectangle {
+                width: LabelsState.sheet-w * area.k * 1px;
+                height: LabelsState.sheet-h * area.k * 1px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.border-emphasized;
+                accessible-role: AccessibleRole.image;
+                accessible-label: LabelsState.sheet-title;
+                for c in LabelsState.cells: Rectangle {
+                    x: c.x * area.k * 1px;
+                    y: c.y * area.k * 1px;
+                    width: c.w * area.k * 1px;
+                    height: c.h * area.k * 1px;
+                    border-width: 1px;
+                    border-color: c.state == 1 ? Theme.border-emphasized : Theme.border;
+                    border-radius: 2px;
+                    background: c.state == 2 ? Theme.neutral : transparent;
+                    clip: true;
+                    if c.state == 1: VerticalLayout {
+                        padding: 2px;
+                        spacing: 0px;
+                        Text {
+                            text: c.name;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xs;
+                            wrap: parent.height > 34px ? word-wrap : no-wrap;
+                            overflow: elide;
+                            // The name gets the space that the price does not use. A long name is cut, so
+                            // the price stays in the cell.
+                            min-height: 0px;
+                            vertical-alignment: top;
+                            vertical-stretch: 1;
+                        }
+                        if c.price != "": Text {
+                            text: c.price;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-xs;
+                            font-weight: Theme.weight-bold;
+                            overflow: elide;
+                        }
+                    }
+                    if c.state == 2: Text {
+                        text: "Used";
+                        color: Theme.text-disabled;
+                        font-size: Theme.font-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+        Muted {
+            text: "Grey cells are used already (Start at label). The print skips them on the first sheet.";
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -153,67 +422,135 @@ export component LabelsScreen inherits Rectangle {
         if LabelsState.error != "": Banner { tone: 2; text: LabelsState.error; }
         HorizontalLayout {
             spacing: Theme.gap;
-            FocusScope {
-                // This scope only handles keys. Screen readers skip it.
-                accessible-role: none;
-                focus-on-click: false;
+            VerticalLayout {
                 horizontal-stretch: 1;
-                capture-key-pressed(e) => {
-                    if (e.modifiers.control && (e.text == "n" || e.text == "N")) {
-                        LabelsState.add();
-                        return accept;
-                    }
-                    return reject;
+                spacing: Theme.s2;
+                if LabelsState.template == "Sheet": Tabs {
+                    label: "Labels view";
+                    tabs: [{ id: "list", label: "Labels to print", count: LabelsState.n-labels }, { id: "sheet", label: "Sheet preview", count: "" }];
+                    current: LabelsState.view;
+                    selected(id) => { LabelsState.view = id; }
                 }
-                EditGrid {
-                    label: "Labels to print";
-                    spec: LabelsState.spec;
-                    rows: LabelsState.rows;
-                    removable: true;
-                    hint: "Scan or type a product. Enter moves to the copies. Enter again adds the next line.";
-                    suggestions: ProductPick.items;
-                    focus-row <=> LabelsState.focus-row;
-                    focus-col <=> LabelsState.focus-col;
-                    focus-seq <=> LabelsState.focus-seq;
-                    empty-icon: "tag";
-                    empty-title: "No labels to print yet";
-                    empty-text: "Add a product, set the number of copies, and print. You can also open Products and choose Print labels.";
-                    empty-action: "Add line";
-                    empty-action-clicked => { LabelsState.add(); }
-                    edited(r, c, t) => {
-                        if (self.spec.cols[c].kind == "pick") { ProductPick.search(t); }
-                        LabelsState.cell-edited(r, c, t);
+                if LabelsState.template != "Sheet" || LabelsState.view != "sheet": FocusScope {
+                    // This scope only handles keys. Screen readers skip it.
+                    accessible-role: none;
+                    focus-on-click: false;
+                    vertical-stretch: 1;
+                    capture-key-pressed(e) => {
+                        if (e.modifiers.control && (e.text == "n" || e.text == "N")) {
+                            LabelsState.add();
+                            return accept;
+                        }
+                        return reject;
                     }
-                    accepted(r, c) => { LabelsState.cell-accepted(r, c); }
-                    picked(r, c, id) => { LabelsState.product-picked(r, c, id); }
-                    remove(r) => { LabelsState.remove(r); }
+                    EditGrid {
+                        label: "Labels to print";
+                        spec: LabelsState.spec;
+                        rows: LabelsState.rows;
+                        removable: true;
+                        hint: "Scan or type a product. Enter moves to the copies. Enter again adds the next line.";
+                        suggestions: ProductPick.items;
+                        focus-row <=> LabelsState.focus-row;
+                        focus-col <=> LabelsState.focus-col;
+                        focus-seq <=> LabelsState.focus-seq;
+                        empty-icon: "tag";
+                        empty-title: "No labels to print yet";
+                        empty-text: "Add a product, set the number of copies, and print. You can also open Products and choose Print labels.";
+                        empty-action: "Add line";
+                        empty-action-clicked => { LabelsState.add(); }
+                        edited(r, c, t) => {
+                            if (self.spec.cols[c].kind == "pick") { ProductPick.search(t); }
+                            LabelsState.cell-edited(r, c, t);
+                        }
+                        accepted(r, c) => { LabelsState.cell-accepted(r, c); }
+                        picked(r, c, id) => { LabelsState.product-picked(r, c, id); }
+                        remove(r) => { LabelsState.remove(r); }
+                    }
                 }
+                if LabelsState.template == "Sheet" && LabelsState.view == "sheet": SheetPreview { vertical-stretch: 1; }
             }
             Surface {
                 horizontal-stretch: 0;
                 width: Theme.compact ? 280px : 320px;
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: Theme.s4;
-                    Field {
-                        label: "Printer language";
-                        Select {
-                            label: "Printer language";
-                            options: ["TSPL", "ZPL"];
-                            value: LabelsState.template;
-                            selected(v) => { LabelsState.template = v; LabelsState.template-changed(); }
+                Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.width;
+                    content-height: side.preferred-height;
+                    side := VerticalLayout {
+                        width: parent.width;
+                        padding: Theme.card-padding;
+                        spacing: Theme.s3;
+                        alignment: start;
+                        Text {
+                            text: "Label settings";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-base;
+                            font-weight: Theme.weight-semibold;
+                            accessible-role: AccessibleRole.text;
                         }
+                        Field {
+                            label: "Output";
+                            Select {
+                                label: "Output";
+                                options: ["TSPL", "ZPL", "Sheet"];
+                                value: LabelsState.template;
+                                selected(v) => { LabelsState.setting("output", v); }
+                            }
+                        }
+                        Muted {
+                            text: LabelsState.template == "Sheet"
+                                ? "Normal printer (laser or inkjet, for example Canon LBP6030). The labels print in a grid on a sheet."
+                                : LabelsState.template == "ZPL" ? "Label printer that reads ZPL (Zebra)." : "Label printer that reads TSPL (TSC and most low-cost printers).";
+                            wrap: word-wrap;
+                        }
+                        Field {
+                            label: "Label size";
+                            Dropdown {
+                                label: "Label size";
+                                items: LabelsState.size-items;
+                                text: LabelsState.size-text;
+                                picked(id) => { LabelsState.setting("size", id); }
+                            }
+                        }
+                        if LabelsState.size-custom: VerticalLayout {
+                            spacing: Theme.s1;
+                            HorizontalLayout {
+                                spacing: Theme.s2;
+                                Field {
+                                    label: "Width (mm)";
+                                    TextField { label: "Label width in millimetres"; text <=> LabelsState.w-text; has-error: LabelsState.w-error != ""; edited(t) => { LabelsState.setting("w", t); } }
+                                }
+                                Field {
+                                    label: "Height (mm)";
+                                    TextField { label: "Label height in millimetres"; text <=> LabelsState.h-text; has-error: LabelsState.h-error != ""; edited(t) => { LabelsState.setting("h", t); } }
+                                }
+                            }
+                            if LabelsState.w-error != "" || LabelsState.h-error != "": FieldError {
+                                text: LabelsState.w-error != "" ? LabelsState.w-error : LabelsState.h-error;
+                            }
+                        }
+                        Field {
+                            label: "Orientation";
+                            Select {
+                                label: "Label orientation";
+                                options: ["Portrait", "Landscape"];
+                                value: LabelsState.landscape ? "Landscape" : "Portrait";
+                                selected(v) => { LabelsState.setting("orient", v); }
+                            }
+                        }
+                        if LabelsState.template == "Sheet": SheetSettings { }
+                        Muted { text: LabelsState.printer-note; wrap: word-wrap; }
+                        if LabelsState.template != "Sheet": PreviewCard { }
+                        if LabelsState.template != "Sheet": CodeBox { }
+                        HorizontalLayout {
+                            spacing: Theme.s6;
+                            Stat { label: "Products"; value: LabelsState.n-items; }
+                            Stat { label: "Labels"; value: LabelsState.n-labels; strong: true; }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Btn { text: "Printer settings"; icon: "settings"; kind: "ghost"; small: true; clicked => { LabelsState.open-settings(); } }
                     }
-                    Muted { text: LabelsState.printer-note; wrap: word-wrap; }
-                    PreviewCard { vertical-stretch: 0; }
-                    CodeBox { }
-                    HorizontalLayout {
-                        spacing: Theme.s6;
-                        Stat { label: "Products"; value: LabelsState.n-items; }
-                        Stat { label: "Labels"; value: LabelsState.n-labels; strong: true; }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    Btn { text: "Printer settings"; icon: "settings"; kind: "ghost"; small: true; clicked => { LabelsState.open-settings(); } }
                 }
             }
         }

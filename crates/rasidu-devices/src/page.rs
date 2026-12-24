@@ -79,7 +79,7 @@ pub fn page_mm(size: PageSize) -> (f32, f32) {
 /// The margin of the plain text sheets. Most laser printers cannot print the outer 5 mm.
 const MARGIN_MM: f32 = 8.0;
 /// 1 point = 25.4 / 72 mm.
-const PT_MM: f32 = 25.4 / 72.0;
+pub(crate) const PT_MM: f32 = 25.4 / 72.0;
 /// The space under the page number line.
 const FOOTER_MM: f32 = 6.0;
 
@@ -109,20 +109,20 @@ impl Style {
 }
 
 /// The height of one text line in mm for a font size, with normal spacing.
-fn line_h(size_pt: f32) -> f32 {
+pub(crate) fn line_h(size_pt: f32) -> f32 {
     size_pt * PT_MM * 1.25
 }
 
 /// An estimate of the number of characters that fit in `w_mm`.
 /// The estimate is low on purpose (wide letters), so the text seldom gets cut.
-fn fit_chars(w_mm: f32, size_pt: f32, bold: bool) -> usize {
+pub(crate) fn fit_chars(w_mm: f32, size_pt: f32, bold: bool) -> usize {
     let char_mm = size_pt * PT_MM * if bold { 0.60 } else { 0.55 };
     ((w_mm / char_mm).floor() as usize).max(1)
 }
 
 /// Splits text into at most `max_lines` lines of at most `width` characters.
 /// The last line ends with "..." when text remains.
-fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut words: Vec<String> = Vec::new();

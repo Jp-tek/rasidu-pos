@@ -224,7 +224,7 @@ Import from `ui/components/`. All components use the tokens, have a visible focu
 
 ## 10. Keyboard and accessibility rules
 
-- Global keys: Ctrl+K command menu, F1 or ? shortcut help, F12 checkout, Esc closes the top overlay. Checkout keys: F2 payment, F3 resume, F4 hold, F6 customer, F7 edit line, F8 bill discount, F9 complete and print. Do not use these keys for other functions.
+- Global keys: Ctrl+K command menu, F1 or ? shortcut help, F12 checkout, Esc closes the top overlay. Checkout keys: F2 payment, F3 search mode, F4 hold, F5 resume, F6 customer, F7 edit line, F8 bill discount, F9 complete and print. Do not use these keys for other functions.
 - Each action must be possible with the keyboard: Tab order follows the reading order; Enter or Space activates; arrow keys move in tables, tabs and menus.
 - A screen with a search field puts the focus there on open (`init => { search.focus-input(); }`). A screen without one does not move the focus.
 - A custom interactive element needs: `accessible-role`, `accessible-label`, the state (`accessible-checked`, `accessible-item-selected`, `accessible-value`, `accessible-enabled`), `accessible-action-default`, a `FocusScope` with Enter/Space, and a `FocusRing`. Copy the pattern from `Btn`.

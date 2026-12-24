@@ -5,7 +5,8 @@ import { Icon } from "../icons.slint";
 import { TableRow } from "../state.slint";
 import { Btn, Muted, Surface, FocusRing, Tag } from "../components/base.slint";
 import { TextField, Select, Switch, Check } from "../components/inputs.slint";
-import { Tabs, FilterChip, Drawer } from "../components/nav.slint";
+import { Tabs, FilterChip, Drawer, MenuItem } from "../components/nav.slint";
+import { Dropdown } from "../components/page.slint";
 import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
 import { FormRow, DateField } from "../components/form.slint";
 import { Banner, EmptyState } from "../components/feedback.slint";
@@ -40,6 +41,10 @@ export global SettingsState {
     in-out property <string> near-expiry;
     in-out property <bool> composition;
     in-out property <bool> negative-stock;
+    // Code field of the checkout search: "auto", "none" or a custom field key.
+    in-out property <string> code-field: "auto";
+    in property <string> code-field-text;
+    in property <[MenuItem]> code-field-menu;
     in property <string> err-org;
     in property <string> err-rounding;
     in property <string> err-limit;
@@ -147,6 +152,7 @@ export global SettingsState {
     callback action(string, string);
     // Changes one appearance setting at once: ("theme" | "density" | "font" | "motion", value).
     callback appearance(string, string);
+    callback code-field-picked(string);
 }
 
 component SectionItem inherits Rectangle {
@@ -434,6 +440,21 @@ export component SettingsScreen inherits Rectangle {
                         }
                     }
                     FormCard {
+                        title: "Checkout search";
+                        FormRow {
+                            label: "Code field";
+                            help: "The custom field that \"#\" and the Drug code search mode use. Example: type #145 in the checkout. Automatic uses the field with the key custom.drug_code.";
+                            control-width: 240px;
+                            Dropdown {
+                                label: "Code field";
+                                text: SettingsState.code-field-text;
+                                items: SettingsState.code-field-menu;
+                                enabled: SettingsState.can-edit;
+                                picked(id) => { SettingsState.code-field-picked(id); }
+                            }
+                        }
+                    }
+                    FormCard {
                         title: "Books lock";
                         FormRow {
                             label: "Lock the books up to";
@@ -569,9 +590,9 @@ export component SettingsScreen inherits Rectangle {
                         }
                         FormRow {
                             label: "Label language";
-                            help: "TSPL for TSC and most low-cost printers. ZPL for Zebra printers.";
+                            help: "TSPL for TSC and most low-cost printers. ZPL for Zebra printers. Sheet for a normal printer (labels in a grid on a sheet; set the sheet on the Labels screen).";
                             control-width: 220px;
-                            Select { label: "Label language"; options: ["TSPL", "ZPL"]; value: SettingsState.label-lang; selected(v) => { SettingsState.label-lang = v; SettingsState.dirty = true; } }
+                            Select { label: "Label language"; options: ["TSPL", "ZPL", "Sheet"]; value: SettingsState.label-lang; selected(v) => { SettingsState.label-lang = v; SettingsState.dirty = true; } }
                         }
                         FormRow {
                             label: "Test";

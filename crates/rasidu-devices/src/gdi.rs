@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::error::DeviceError;
 use crate::html::PageSize;
+use crate::label_sheet::SheetPaper;
 use crate::page::Page;
 
 /// The paper size that the driver used, in millimetres (width, height).
@@ -18,11 +19,61 @@ pub struct PrintedPaper {
     pub height_mm: f32,
 }
 
+/// The paper that the driver gets in the DEVMODE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PaperRequest {
+    /// A DMPAPER value (A4 = 9, A5 = 11). Zero = a custom size.
+    code: i16,
+    /// The custom paper width (the short side) in tenths of a millimetre.
+    width_tenths: i16,
+    /// The custom paper length (the long side) in tenths of a millimetre.
+    length_tenths: i16,
+    landscape: bool,
+}
+
+/// The DMPAPER values of wingdi.h.
+const DMPAPER_A4_CODE: i16 = 9;
+const DMPAPER_A5_CODE: i16 = 11;
+
+impl PaperRequest {
+    /// A4 or A5 in portrait. This is the request of the bills.
+    fn standard(size: PageSize) -> Self {
+        PaperRequest {
+            code: match size {
+                PageSize::A4 => DMPAPER_A4_CODE,
+                PageSize::A5 => DMPAPER_A5_CODE,
+            },
+            width_tenths: 0,
+            length_tenths: 0,
+            landscape: false,
+        }
+    }
+
+    /// A sheet of any size. A4 and A5 (in either orientation) use the standard
+    /// paper code. Other sizes give the size in tenths of a millimetre.
+    /// A sheet that is wider than tall prints in landscape.
+    fn sheet(paper: SheetPaper) -> Self {
+        let landscape = paper.is_landscape();
+        if let Some(size) = paper.standard_size() {
+            return PaperRequest {
+                landscape,
+                ..PaperRequest::standard(size)
+            };
+        }
+        let tenths = |mm: f32| (mm * 10.0).round().clamp(1.0, f32::from(i16::MAX)) as i16;
+        PaperRequest {
+            code: 0,
+            width_tenths: tenths(paper.width_mm.min(paper.height_mm)),
+            length_tenths: tenths(paper.width_mm.max(paper.height_mm)),
+            landscape,
+        }
+    }
+}
+
 /// Prints the pages on a system printer through its driver.
 ///
 /// `output_file` writes the driver output to a file instead of the printer.
 /// Use it for tests only.
-#[cfg(windows)]
 pub fn print_pages(
     printer: &str,
     size: PageSize,
@@ -30,14 +81,50 @@ pub fn print_pages(
     doc_name: &str,
     output_file: Option<&Path>,
 ) -> Result<PrintedPaper, DeviceError> {
-    win::print(printer, size, pages, doc_name, output_file)
+    print_request(
+        printer,
+        PaperRequest::standard(size),
+        pages,
+        doc_name,
+        output_file,
+    )
+}
+
+/// Prints the pages on a sheet of any size (for example a label sheet).
+/// The paper is already turned: a sheet that is wider than tall prints in
+/// landscape. The other arguments are the same as [`print_pages`].
+pub fn print_pages_on(
+    printer: &str,
+    paper: SheetPaper,
+    pages: &[Page],
+    doc_name: &str,
+    output_file: Option<&Path>,
+) -> Result<PrintedPaper, DeviceError> {
+    print_request(
+        printer,
+        PaperRequest::sheet(paper),
+        pages,
+        doc_name,
+        output_file,
+    )
+}
+
+#[cfg(windows)]
+fn print_request(
+    printer: &str,
+    paper: PaperRequest,
+    pages: &[Page],
+    doc_name: &str,
+    output_file: Option<&Path>,
+) -> Result<PrintedPaper, DeviceError> {
+    win::print(printer, paper, pages, doc_name, output_file)
 }
 
 /// Direct printing through a driver is available on Windows only.
 #[cfg(not(windows))]
-pub fn print_pages(
+fn print_request(
     _printer: &str,
-    _size: PageSize,
+    _paper: PaperRequest,
     _pages: &[Page],
     _doc_name: &str,
     _output_file: Option<&Path>,
@@ -57,19 +144,19 @@ mod win {
     use windows_sys::Win32::Graphics::Gdi::{
         CreateDCW, CreateFontW, CreatePen, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW,
         FillRect, GetDeviceCaps, LineTo, MoveToEx, SelectObject, SetBkMode, SetTextColor, DEVMODEW,
-        DMORIENT_PORTRAIT, DMPAPER_A4, DMPAPER_A5, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
-        DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-        DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, HDC, HFONT, HGDIOBJ, LOGPIXELSX, LOGPIXELSY,
-        PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, PS_SOLID, TRANSPARENT,
+        DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT, DMPAPER_A4, DMPAPER_A5, DM_IN_BUFFER,
+        DM_ORIENTATION, DM_OUT_BUFFER, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DT_CENTER,
+        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, HDC, HFONT,
+        HGDIOBJ, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
+        PHYSICALWIDTH, PS_SOLID, TRANSPARENT,
     };
     use windows_sys::Win32::Graphics::Printing::{ClosePrinter, DocumentPropertiesW, OpenPrinterW};
     use windows_sys::Win32::Storage::Xps::{
         AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW,
     };
 
-    use super::PrintedPaper;
+    use super::{PaperRequest, PrintedPaper};
     use crate::error::DeviceError;
-    use crate::html::PageSize;
     use crate::page::{Align, Page, PageOp};
     use crate::template::MonoImage;
     use windows_sys::Win32::Graphics::Gdi::{
@@ -92,9 +179,14 @@ mod win {
         DeviceError::Spooler { call, code }
     }
 
-    /// Reads the default DEVMODE of the printer and sets the paper size.
+    // The paper codes of the request are the wingdi.h values.
+    const _: () = assert!(
+        DMPAPER_A4 as i16 == super::DMPAPER_A4_CODE && DMPAPER_A5 as i16 == super::DMPAPER_A5_CODE
+    );
+
+    /// Reads the default DEVMODE of the printer and sets the paper size and the orientation.
     /// Returns the DEVMODE bytes in u64 storage (aligned).
-    fn devmode(name: &[u16], printer: &str, size: PageSize) -> Result<Vec<u64>, DeviceError> {
+    fn devmode(name: &[u16], printer: &str, paper: PaperRequest) -> Result<Vec<u64>, DeviceError> {
         let mut handle: HANDLE = null_mut();
         // SAFETY: `name` is NUL-terminated. `handle` is a valid out pointer.
         let ok = unsafe { OpenPrinterW(name.as_ptr(), &mut handle, null()) };
@@ -147,16 +239,26 @@ mod win {
         {
             // SAFETY: the buffer holds a DEVMODEW that the driver wrote, and it is aligned.
             let dm = unsafe { &mut *(current.as_mut_ptr() as *mut DEVMODEW) };
-            let paper = match size {
-                PageSize::A4 => DMPAPER_A4,
-                PageSize::A5 => DMPAPER_A5,
+            let orientation = if paper.landscape {
+                DMORIENT_LANDSCAPE
+            } else {
+                DMORIENT_PORTRAIT
             };
             // A printer DEVMODE uses the printer fields of the union.
-            dm.Anonymous1.Anonymous1.dmPaperSize = paper as i16;
-            dm.Anonymous1.Anonymous1.dmOrientation = DMORIENT_PORTRAIT as i16;
-            dm.dmFields |= DM_PAPERSIZE | DM_ORIENTATION;
-            // A custom length, width or form name can override the paper size.
-            dm.dmFields &= !(DM_PAPERLENGTH | DM_PAPERWIDTH | DM_FORMNAME);
+            dm.Anonymous1.Anonymous1.dmOrientation = orientation as i16;
+            dm.Anonymous1.Anonymous1.dmPaperSize = paper.code;
+            if paper.code != 0 {
+                dm.dmFields |= DM_PAPERSIZE | DM_ORIENTATION;
+                // A custom length, width or form name can override the paper size.
+                dm.dmFields &= !(DM_PAPERLENGTH | DM_PAPERWIDTH | DM_FORMNAME);
+            } else {
+                // A custom size: paper size 0 with the width and the length in
+                // tenths of a millimetre. The width is the short side.
+                dm.Anonymous1.Anonymous1.dmPaperWidth = paper.width_tenths;
+                dm.Anonymous1.Anonymous1.dmPaperLength = paper.length_tenths;
+                dm.dmFields |= DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH | DM_ORIENTATION;
+                dm.dmFields &= !DM_FORMNAME;
+            }
         }
         // Let the driver merge and check the change.
         let mut merged: Vec<u64> = vec![0; words];
@@ -420,9 +522,9 @@ mod win {
         colors: [RGBQUAD; 2],
     }
 
-    pub fn print(
+    pub(super) fn print(
         printer: &str,
-        size: PageSize,
+        paper: PaperRequest,
         pages: &[Page],
         doc_name: &str,
         output_file: Option<&Path>,
@@ -432,7 +534,7 @@ mod win {
             return Err(DeviceError::InvalidTarget("empty printer name".into()));
         }
         let wname = wide(name);
-        let dm = devmode(&wname, name, size)?;
+        let dm = devmode(&wname, name, paper)?;
         let driver = wide("WINSPOOL");
         // SAFETY: the strings are NUL-terminated and `dm` holds a valid DEVMODEW.
         let hdc = unsafe {
@@ -518,5 +620,45 @@ mod win {
         drop(dc);
         drop(keep);
         Ok(paper)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paper_request_of_a_sheet() {
+        // A4 keeps its paper code in both orientations.
+        let a4l = PaperRequest::sheet(SheetPaper::standard(PageSize::A4, true));
+        assert_eq!((a4l.code, a4l.landscape), (DMPAPER_A4_CODE, true));
+        let a5 = PaperRequest::sheet(SheetPaper::standard(PageSize::A5, false));
+        assert_eq!(a5, PaperRequest::standard(PageSize::A5));
+        // A custom sheet gives the short side as the width, in tenths of a millimetre.
+        let c = PaperRequest::sheet(SheetPaper::custom(100.0, 150.5, true));
+        assert_eq!(
+            c,
+            PaperRequest {
+                code: 0,
+                width_tenths: 1000,
+                length_tenths: 1505,
+                landscape: true,
+            }
+        );
+        let c = PaperRequest::sheet(SheetPaper::custom(100.0, 150.0, false));
+        assert!(!c.landscape && c.width_tenths == 1000 && c.length_tenths == 1500);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn direct_print_needs_windows() {
+        let r = print_pages_on(
+            "Canon",
+            SheetPaper::standard(PageSize::A4, false),
+            &[],
+            "x",
+            None,
+        );
+        assert!(matches!(r, Err(DeviceError::Unsupported(_))));
     }
 }

@@ -147,6 +147,19 @@ pub fn resolve_scan(b: &dyn Backend, ctx: &Ctx, text: &str) -> ApiResult<ScanOut
     Ok(ScanOutcome::Products(b.scan(ctx, text)?))
 }
 
+/// Reads the text of the scan box in a search mode. `All` is `resolve_scan`.
+pub fn resolve_scan_mode(
+    b: &dyn Backend,
+    ctx: &Ctx,
+    text: &str,
+    mode: SearchMode,
+) -> ApiResult<ScanOutcome> {
+    if mode == SearchMode::All {
+        return resolve_scan(b, ctx, text);
+    }
+    Ok(ScanOutcome::Products(b.scan_mode(ctx, text, mode)?))
+}
+
 /// The message for a bin label in the checkout.
 pub fn bin_label_text(bin: Option<&BinDetail>) -> String {
     match bin {

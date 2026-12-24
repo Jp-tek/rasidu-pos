@@ -3,6 +3,7 @@ use crate::catalog;
 use crate::db::{self, audit, internal, new_id, now, opt, query_all, require_perm, Db};
 use crate::foundation::load_store;
 use crate::inventory::{lot_by_id, lots_fefo};
+use crate::search_modes;
 use crate::shift::{mode_name, open_shift_id, parse_mode};
 use rasidu_api::*;
 use rasidu_core::money::{bps_of, format_qty, mul_div_round};
@@ -456,21 +457,73 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
 // ---------- Scan and preview ----------
 
 pub(crate) fn scan(db: &Db, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
+    scan_mode(db, ctx, input, SearchMode::All)
+}
+
+/// The checkout input in a search mode. `All` is the universal input: a barcode or SKU match gives one
+/// product with `is_exact` = true (scanner flow), a scale barcode gives the weight, else the search results.
+/// In `All`, a text of digits that is equal to a code field value gives a list with the code matches
+/// first and `is_exact` = false, so Enter adds the selected row.
+pub(crate) fn scan_mode(
+    db: &Db,
+    ctx: &Ctx,
+    input: &str,
+    mode: SearchMode,
+) -> ApiResult<ScanResult> {
     let parsed = scanner::parse_input(input);
     if parsed.code.is_empty() {
         return Ok(ScanResult {
             products: Vec::new(),
             qty: MILLI_PER_UNIT,
             is_exact: false,
+            exact: Vec::new(),
         });
     }
     db.with_conn(|c| {
         let qty = parsed.qty.unwrap_or(MILLI_PER_UNIT);
+        if mode != SearchMode::All {
+            let (products, exact) =
+                search_modes::search_mode(c, &ctx.store_id, mode, &parsed.code)?;
+            return Ok(ScanResult {
+                products,
+                qty,
+                is_exact: false,
+                exact,
+            });
+        }
+        if search_modes::is_digits(&parsed.code) {
+            if let Some(field) = search_modes::resolve_fields(c)?.code {
+                if let Some((products, exact)) =
+                    search_modes::all_digits_with_code(c, &ctx.store_id, &field, &parsed.code)?
+                {
+                    return Ok(ScanResult {
+                        products,
+                        qty,
+                        is_exact: false,
+                        exact,
+                    });
+                }
+            }
+        }
         if let Some(product) = catalog::product_by_code(c, &ctx.store_id, &parsed.code)? {
+            let exact = if product.barcodes.contains(&parsed.code) {
+                ExactHit {
+                    product_id: product.id.clone(),
+                    kind: ExactKind::Barcode,
+                    chip: format!("Barcode {}", parsed.code),
+                }
+            } else {
+                ExactHit {
+                    product_id: product.id.clone(),
+                    kind: ExactKind::Sku,
+                    chip: format!("SKU {}", product.sku),
+                }
+            };
             return Ok(ScanResult {
                 products: vec![product],
                 qty,
                 is_exact: true,
+                exact: vec![exact],
             });
         }
         if let Some(scale) = scanner::decode_scale_barcode(&parsed.code) {
@@ -484,17 +537,30 @@ pub(crate) fn scan(db: &Db, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> {
                         products: vec![product],
                         qty: weight,
                         is_exact: true,
+                        exact: Vec::new(),
                     });
                 }
             }
         }
-        let products = catalog::search(c, &ctx.store_id, &parsed.code, 20, 0, true)?;
+        let products = catalog::search(
+            c,
+            &ctx.store_id,
+            &parsed.code,
+            search_modes::SCAN_LIMIT as u32,
+            0,
+            true,
+        )?;
         Ok(ScanResult {
             products,
             qty,
             is_exact: false,
+            exact: Vec::new(),
         })
     })
+}
+
+pub(crate) fn search_fields(db: &Db) -> ApiResult<SearchFields> {
+    db.with_conn(|c| search_modes::resolve_fields(c))
 }
 
 pub(crate) fn preview_cart(db: &Db, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> {

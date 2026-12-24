@@ -58,6 +58,18 @@ pub(crate) fn def_by_key(conn: &Connection, key: &str) -> ApiResult<Option<Custo
     ))
 }
 
+/// The active field definitions in field order, without the count of values (`used_by` = 0).
+/// The checkout search reads them for each search, so this query must be fast.
+pub(crate) fn active_defs_light(conn: &Connection) -> ApiResult<Vec<CustomFieldDef>> {
+    query_all(
+        conn,
+        "SELECT d.id,d.key,d.label,d.field_type,d.unit,d.decimals,d.searchable,d.show_in_pick,d.show_in_list,d.sort_order,d.is_active,0
+         FROM custom_field_def d WHERE d.is_active=1 ORDER BY d.sort_order, d.label COLLATE NOCASE, d.id",
+        [],
+        def_from_row,
+    )
+}
+
 pub(crate) fn custom_fields(db: &Db, include_inactive: bool) -> ApiResult<Vec<CustomFieldDef>> {
     db.with_conn(|c| defs(c, include_inactive))
 }
@@ -561,7 +573,7 @@ pub(crate) fn filter_sql(filter: &CustomFieldFilter, first: usize) -> (String, V
 /// Words of a text in lower case, split like the search index splits them (at each character that is
 /// not a letter or a digit). The marks on letters go, as the index tokenizer (`remove_diacritics 2`)
 /// removes them: "Crème Brûlée" gives "creme" and "brulee".
-fn search_words(text: &str) -> Vec<String> {
+pub(crate) fn search_words(text: &str) -> Vec<String> {
     use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
     let folded: String = text.nfkd().filter(|c| !is_combining_mark(*c)).collect();
     folded

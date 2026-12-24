@@ -9,7 +9,7 @@ use crate::dates;
 use crate::money::*;
 use crate::print_wiring;
 use crate::shell::{self, table_spec, Col};
-use crate::{AppWindow, KeyValueItem, SettingsCheck, SettingsNav, SettingsState, Theme};
+use crate::{AppWindow, KeyValueItem, MenuItem, SettingsCheck, SettingsNav, SettingsState, Theme};
 
 const LOG_PAGE: u32 = 50;
 
@@ -25,7 +25,7 @@ pub struct Section {
 
 pub const SECTIONS: &[Section] = &[
     Section { id: "shop", label: "Shop", icon: "store", description: "Name, time zone, UPI ID and receipt text.", words: "business name organisation time zone timezone upi qr receipt header footer", admin: true },
-    Section { id: "billing", label: "Billing rules", icon: "receipt-text", description: "Rounding, discount limit, GST scheme and stock rules.", words: "rounding round discount limit cashier manager pin variance shift expiry near composition gst negative stock", admin: true },
+    Section { id: "billing", label: "Billing rules", icon: "receipt-text", description: "Rounding, discount limit, GST scheme, stock rules and the code field.", words: "rounding round discount limit cashier manager pin variance shift expiry near composition gst negative stock code field drug search hash", admin: true },
     Section { id: "stores", label: "Stores and registers", icon: "building", description: "Each store has an address, a GSTIN and one or more registers.", words: "store branch register counter gstin state bill prefix drug licence address", admin: true },
     Section { id: "users", label: "Users and roles", icon: "users", description: "Who can sign in, and what each role can do.", words: "user role owner manager cashier accountant password pin permission staff", admin: true },
     Section { id: "taxes", label: "Tax rates", icon: "badge-percent", description: "GST and cess rates for products.", words: "tax gst cess rate hsn percent", admin: true },
@@ -121,6 +121,67 @@ pub fn apply_form(text: &FormText, settings: &mut OrgSettings) -> FormErrors {
     e
 }
 
+/// The value of the "Code field" choice for the setting `OrgSettings::search_code_field`:
+/// "auto" (no value), "none" (empty key), or the field key.
+pub fn code_choice(setting: Option<&str>) -> String {
+    match setting.map(str::trim) {
+        None => "auto".into(),
+        Some("") => "none".into(),
+        Some(key) => key.to_string(),
+    }
+}
+
+/// The setting for a "Code field" choice. The opposite of `code_choice`.
+pub fn code_setting(choice: &str) -> Option<String> {
+    match choice.trim() {
+        "auto" | "" => None,
+        "none" => Some(String::new()),
+        key => Some(key.to_string()),
+    }
+}
+
+/// The items of the "Code field" choice: (id, text). Automatic, None, then each active text or number field.
+pub fn code_field_items(fields: &[CustomFieldDef]) -> Vec<(String, String)> {
+    let mut items = vec![
+        ("auto".to_string(), "Automatic (Drug code)".to_string()),
+        ("none".to_string(), "None".to_string()),
+    ];
+    items.extend(
+        fields
+            .iter()
+            .filter(|f| f.is_active && f.field_type.can_search())
+            .map(|f| (f.key.clone(), f.label.clone())),
+    );
+    items
+}
+
+/// The text of a "Code field" choice. A key of a field that is not active or not text or number shows
+/// that billing does not use it.
+pub fn code_field_text(choice: &str, fields: &[CustomFieldDef]) -> String {
+    match code_field_items(fields).into_iter().find(|(id, _)| id == choice) {
+        Some((_, text)) => text,
+        None => format!("{choice} (not available: billing uses no code field)"),
+    }
+}
+
+thread_local! {
+    /// The custom fields for the "Code field" choice of the Billing rules section.
+    static CODE_FIELDS: std::cell::RefCell<Vec<CustomFieldDef>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Fills the "Code field" choice from the setting and the custom fields.
+fn fill_code_field(ui: &AppWindow, choice: &str) {
+    let st = ui.global::<SettingsState>();
+    let fields = CODE_FIELDS.with(|f| f.borrow().clone());
+    let menu: Vec<MenuItem> = code_field_items(&fields)
+        .into_iter()
+        .map(|(id, label)| MenuItem { checked: id == choice, id: id.into(), label: label.into(), ..MenuItem::default() })
+        .collect();
+    st.set_code_field(choice.into());
+    st.set_code_field_text(code_field_text(choice, &fields).into());
+    st.set_code_field_menu(model(menu));
+}
+
 fn is_admin() -> bool {
     can(perm::ADMIN_MANAGE)
 }
@@ -192,6 +253,7 @@ fn fill_forms(ui: &AppWindow, s: &OrgSettings) {
     st.set_near_expiry(s.near_expiry_days.to_string().into());
     st.set_composition(s.is_composition);
     st.set_negative_stock(s.allow_negative_stock);
+    fill_code_field(ui, &code_choice(s.search_code_field.as_deref()));
     set_errors(ui, &FormErrors::default());
     st.set_dirty(false);
     st.set_saving(false);
@@ -204,7 +266,7 @@ fn fill_printers(ui: &AppWindow) {
     st.set_paper(if p.paper.is_empty() { "80".into() } else { p.paper.as_str().into() });
     st.set_print_dialog(p.print_dialog);
     st.set_label_printer(p.label_printer.as_str().into());
-    st.set_label_lang(if p.label_lang == "ZPL" { "ZPL".into() } else { "TSPL".into() });
+    st.set_label_lang(crate::screens::labels::output_ui(&p.label_lang).into());
     st.set_dirty(false);
 }
 
@@ -238,8 +300,9 @@ fn load_section(ui: &AppWindow, id: &str) {
         "shop" | "billing" => {
             st.set_is_owner(with(|s| s.session.as_ref().map(|x| x.user.role == RoleKind::Owner).unwrap_or(false)));
             bg(
-                |b| (b.settings(), b.books_lock()),
-                |ui, (r, lock)| {
+                |b| (b.settings(), b.books_lock(), b.custom_fields(false).unwrap_or_default()),
+                |ui, (r, lock, fields)| {
+                    CODE_FIELDS.with(|f| *f.borrow_mut() = fields);
                     match r {
                         Ok(s) => {
                             with(|st| st.settings = s.clone());
@@ -513,7 +576,7 @@ fn save(ui: &AppWindow) {
             p.paper = paper;
             p.print_dialog = print_dialog;
             p.label_printer = label_printer;
-            p.label_lang = label_lang;
+            p.label_lang = crate::screens::labels::output_pref(&label_lang).into();
         });
         st.set_dirty(false);
         toast(ui, "Printer settings saved.", 3);
@@ -552,6 +615,7 @@ fn save(ui: &AppWindow) {
     settings.receipt_footer = st.get_receipt_footer().trim().to_string();
     settings.is_composition = st.get_composition();
     settings.allow_negative_stock = st.get_negative_stock();
+    settings.search_code_field = code_setting(&st.get_code_field());
     st.set_saving(true);
     let cx = ctx();
     let keep = settings.clone();
@@ -1400,6 +1464,15 @@ pub fn init(ui: &AppWindow) {
         }
     });
     let weak = ui.as_weak();
+    st.on_code_field_picked(move |id| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !is_admin() {
+            return;
+        }
+        fill_code_field(&ui, id.as_str());
+        ui.global::<SettingsState>().set_dirty(true);
+    });
+    let weak = ui.as_weak();
     st.on_appearance(move |key, value| {
         if let Some(ui) = weak.upgrade() {
             appearance(&ui, key.as_str(), value.as_str());
@@ -1410,6 +1483,30 @@ pub fn init(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_field_choice_round_trip() {
+        assert_eq!(code_choice(None), "auto");
+        assert_eq!(code_choice(Some("")), "none");
+        assert_eq!(code_choice(Some("custom.drug_code")), "custom.drug_code");
+        for choice in ["auto", "none", "custom.batch"] {
+            assert_eq!(code_choice(code_setting(choice).as_deref()), choice);
+        }
+        let field = |key: &str, label: &str, t: CustomFieldType, active: bool| CustomFieldDef { key: key.into(), label: label.into(), field_type: t, is_active: active, ..CustomFieldDef::default() };
+        let fields = vec![
+            field("custom.drug_code", "Drug code", CustomFieldType::Text, true),
+            field("custom.pack", "Pack size", CustomFieldType::Number, true),
+            field("custom.launch", "Launch date", CustomFieldType::Date, true),
+            field("custom.old", "Old code", CustomFieldType::Text, false),
+        ];
+        let ids: Vec<String> = code_field_items(&fields).into_iter().map(|i| i.0).collect();
+        assert_eq!(ids, vec!["auto", "none", "custom.drug_code", "custom.pack"]);
+        assert_eq!(code_field_text("auto", &fields), "Automatic (Drug code)");
+        assert_eq!(code_field_text("custom.pack", &fields), "Pack size");
+        assert!(code_field_text("custom.old", &fields).contains("not available"));
+        let billing: Vec<&str> = find_sections("code", true).iter().map(|s| s.id).collect();
+        assert_eq!(billing, vec!["billing"]);
+    }
 
     #[test]
     fn search_finds_sections_by_keyword() {

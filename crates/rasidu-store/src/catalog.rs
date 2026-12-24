@@ -214,7 +214,7 @@ pub(crate) fn product_by_plu(
 }
 
 /// Builds an FTS5 query: each word of the text is a prefix term, and all terms must match.
-fn fts_query(text: &str) -> String {
+pub(crate) fn fts_query(text: &str) -> String {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
         .map(|t| format!("\"{t}\"*"))

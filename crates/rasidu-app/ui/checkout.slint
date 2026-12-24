@@ -1,6 +1,6 @@
 // Checkout screen (SELL-01 to SELL-14). The scan box keeps the focus.
 // Zones: scan box with the live search panel, cart, pick panel (Alt+P), pay pane.
-// Keys: F2 payment, F3 resume, F4 hold, F6 customer, F7 edit line, F8 bill discount, F9 complete,
+// Keys: F2 payment, F3 search mode, F4 hold, F5 resume, F6 customer, F7 edit line, F8 bill discount, F9 complete,
 // Alt+P pick panel, + and - quantity, Up and Down select, Esc clears the text or removes the line.
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
@@ -155,7 +155,8 @@ export component CheckoutView inherits Rectangle {
             if (Shell.modal != "") { return reject; }
             if (Sell.editing && e.text == Key.Return) { Sell.edit-apply(); return accept; }
             if (e.text == Key.F2) { Checkout.command("pay"); return accept; }
-            if (e.text == Key.F3) { Checkout.command("resume"); return accept; }
+            if (e.text == Key.F3) { Checkout.command("search-mode"); return accept; }
+            if (e.text == Key.F5) { Checkout.command("resume"); return accept; }
             if (e.text == Key.F4) { Checkout.command("hold"); return accept; }
             if (e.text == Key.F6) { Checkout.command("customer"); return accept; }
             if (e.text == Key.F7) { Checkout.command("line"); return accept; }
@@ -190,12 +191,24 @@ export component CheckoutView inherits Rectangle {
                 spacing: Theme.s2;
                 HorizontalLayout {
                     spacing: Theme.s2;
+                    // Search mode pill: All, Drug code, Name, Salt, Barcode/SKU. F3 or a click changes it.
+                    // A fixed width: the scan box does not move when the mode changes.
+                    Btn {
+                        height: 44px;
+                        width: root.tight ? 116px : 164px;
+                        text: Sell.mode-text;
+                        icon: root.tight ? "" : "search";
+                        kind: Sell.mode-active ? "outline" : "secondary";
+                        key-hint: root.tight ? "" : "F3";
+                        accessible-label: Sell.mode-label;
+                        clicked => { Checkout.command("search-mode"); scan.focus-input(); }
+                    }
                     scan := TextField {
                         large: true;
                         icon: "scan-barcode";
-                        label: "Scan a barcode or search for a product";
+                        label: "Scan a barcode or search for a product. Search mode: " + Sell.mode-text;
                         text <=> Checkout.input;
-                        placeholder: root.tight ? "Scan or search" : "Scan a barcode, or type a name, a SKU or 3*code";
+                        placeholder: root.tight ? Sell.mode-placeholder-tight : Sell.mode-placeholder;
                         edited(t) => { Checkout.input-edited(t); }
                         accepted(t) => { Checkout.input-accepted(t); }
                     }
@@ -436,7 +449,7 @@ export component CheckoutView inherits Rectangle {
                                 VerticalLayout { alignment: center; KeyChip { text: "F6"; } }
                                 Muted { text: "Customer"; }
                                 Rectangle { width: Theme.s2; }
-                                VerticalLayout { alignment: center; KeyChip { text: "F3"; } }
+                                VerticalLayout { alignment: center; KeyChip { text: "F5"; } }
                                 Muted { text: Checkout.held-count > 0 ? "Resume a held bill (" + Checkout.held-count + ")" : "Resume a held bill"; }
                                 Rectangle { width: Theme.s2; }
                                 VerticalLayout { alignment: center; KeyChip { text: "Alt+P"; } }
@@ -571,7 +584,7 @@ export component CheckoutView inherits Rectangle {
                 HorizontalLayout {
                     spacing: Theme.s2;
                     Btn { text: "Hold"; key-hint: "F4"; horizontal-stretch: 1; clicked => { Checkout.command("hold"); } }
-                    Btn { text: Checkout.held-count > 0 ? "Resume (" + Checkout.held-count + ")" : "Resume"; key-hint: "F3"; horizontal-stretch: 1; clicked => { Checkout.command("resume"); } }
+                    Btn { text: Checkout.held-count > 0 ? "Resume (" + Checkout.held-count + ")" : "Resume"; key-hint: "F5"; horizontal-stretch: 1; clicked => { Checkout.command("resume"); } }
                 }
                 Btn { text: "Complete and print"; key-hint: "F9"; clicked => { Checkout.command("complete"); } }
                 if Sell.last-no != "": Surface {

@@ -105,6 +105,13 @@ export global Sell {
     in-out property <int> pick-index;
     // Customer display window
     in property <bool> display-open;
+    // Search mode pill of the scan box (src/checkout/search_mode.rs). F3 or a click changes the mode.
+    in property <string> mode-text: "All";
+    // True when the mode is not All.
+    in property <bool> mode-active;
+    in property <string> mode-label: "Search mode: All. Press F3 to change the mode.";
+    in property <string> mode-placeholder: "Scan or type a name or SKU";
+    in property <string> mode-placeholder-tight: "Scan or search";
 
     callback quick-add(string);
     callback edit-apply();

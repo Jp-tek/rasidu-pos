@@ -20,6 +20,9 @@ const PATTERNS: [&str; 107] = [
 ];
 
 const START_B: usize = 104;
+const START_C: usize = 105;
+/// In code set C, this value changes to code set B.
+const CODE_B: usize = 100;
 const STOP: usize = 106;
 /// Empty modules on each side of the barcode.
 const QUIET: usize = 10;
@@ -57,15 +60,57 @@ pub(crate) fn symbols_b(data: &str) -> Option<Vec<usize>> {
     Some(out)
 }
 
-/// The modules of the barcode, with quiet zones: true = bar.
-pub(crate) fn encode_b(data: &str) -> Option<Vec<bool>> {
-    let symbols = symbols_b(data)?;
+/// The symbol values of the data. Data of 4 digits or more uses code set C
+/// (two digits in one symbol), so the barcode is shorter. An odd last digit
+/// goes in code set B. Other data uses [`symbols_b`].
+pub(crate) fn symbols_auto(data: &str) -> Option<Vec<usize>> {
+    let digits: Vec<usize> = data
+        .chars()
+        .filter(|c| (' '..='~').contains(c))
+        .map(|c| c as usize)
+        .collect();
+    if digits.len() < 4 || !digits.iter().all(|c| (48..=57).contains(c)) {
+        return symbols_b(data);
+    }
+    let mut values: Vec<usize> = digits
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[a, b]| (a - 48) * 10 + (b - 48))
+        .collect();
+    if digits.len() % 2 == 1 {
+        values.push(CODE_B);
+        values.push(digits[digits.len() - 1] - 32);
+    }
+    let mut check = START_C;
+    for (i, v) in values.iter().enumerate() {
+        check += (i + 1) * v;
+    }
+    let mut out = Vec::with_capacity(values.len() + 3);
+    out.push(START_C);
+    out.extend(values);
+    out.push(check % 103);
+    out.push(STOP);
+    Some(out)
+}
+
+fn modules(symbols: Vec<usize>) -> Vec<bool> {
     let mut out = vec![false; QUIET];
     for s in symbols {
         push(&mut out, s);
     }
     out.extend(std::iter::repeat_n(false, QUIET));
-    Some(out)
+    out
+}
+
+/// The modules of the shortest barcode for the data (see [`symbols_auto`]).
+pub(crate) fn encode_auto(data: &str) -> Option<Vec<bool>> {
+    Some(modules(symbols_auto(data)?))
+}
+
+/// The modules of the barcode, with quiet zones: true = bar.
+pub(crate) fn encode_b(data: &str) -> Option<Vec<bool>> {
+    Some(modules(symbols_b(data)?))
 }
 
 #[cfg(test)]
@@ -104,5 +149,28 @@ mod tests {
         assert_eq!(s[s.len() - 2], 55);
         assert!(symbols_b("").is_none());
         assert!(symbols_b("\u{1}").is_none());
+    }
+
+    #[test]
+    fn digits_use_code_set_c() {
+        // "1234": start C, 12, 34, check, stop. Check: 105 + 1*12 + 2*34 = 185; 185 mod 103 = 82.
+        assert_eq!(
+            symbols_auto("1234").unwrap_or_default(),
+            vec![START_C, 12, 34, 82, STOP]
+        );
+        // An odd count: the last digit goes in code set B ("5" = 21).
+        // Check: 105 + 12 + 2*34 + 3*100 + 4*21 = 569; 569 mod 103 = 54.
+        assert_eq!(
+            symbols_auto("12345").unwrap_or_default(),
+            vec![START_C, 12, 34, CODE_B, 21, 54, STOP]
+        );
+        // Short or mixed data stays in code set B.
+        assert_eq!(symbols_auto("123"), symbols_b("123"));
+        assert_eq!(symbols_auto("SKU-1234"), symbols_b("SKU-1234"));
+        // An EAN-13 value is shorter in code set C.
+        let c = encode_auto("8901234567890").unwrap_or_default();
+        let b = encode_b("8901234567890").unwrap_or_default();
+        assert!(c.len() < b.len());
+        assert_eq!(c.len(), 2 * QUIET + 11 * 10 + 13);
     }
 }

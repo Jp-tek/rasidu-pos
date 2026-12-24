@@ -1,8 +1,10 @@
 //! Checkout controller (SELL-01 to SELL-14).
-//! Modules: `view` (pure view logic), `pick` (pick panel), `display` (customer display window).
+//! Modules: `view` (pure view logic), `pick` (pick panel), `display` (customer display window),
+//! `search_mode` (the mode pill of the scan box).
 
 mod display;
 mod pick;
+pub mod search_mode;
 pub mod view;
 
 use std::cell::RefCell;
@@ -45,6 +47,12 @@ struct Extra {
     edit: Option<Edit>,
     /// Custom field chips of the search results: (search text, chips of each product).
     chips: (String, HashMap<Id, Vec<PickChip>>),
+    /// The search mode pill and the code field.
+    mode: search_mode::ModeState,
+    /// The mode of the results on the screen.
+    results_mode: SearchMode,
+    /// The exact matches of the results on the screen ("Drug code 145"), by product id.
+    exact: HashMap<Id, ExactHit>,
 }
 
 thread_local! {
@@ -255,9 +263,16 @@ fn clear_results(ui: &AppWindow) {
 }
 
 fn input_edited(ui: &AppWindow, text: &str) {
-    let text = text.trim().to_string();
+    let raw = text.trim().to_string();
+    render_mode(ui, &raw);
+    let (mode, query) = ex(|e| {
+        let (m, q) = e.mode.parse(&raw);
+        (m, q.to_string())
+    });
     // A bin label is not a product: no search.
-    if text.chars().count() < 2 || crate::screens::locations::is_bin_scan(&text) {
+    if query.chars().count() < search_mode::min_chars(mode)
+        || (mode == SearchMode::All && crate::screens::locations::is_bin_scan(&raw))
+    {
         clear_results(ui);
         return;
     }
@@ -275,15 +290,15 @@ fn input_edited(ui: &AppWindow, text: &str) {
                     return;
                 }
                 let ctx = app::ctx();
-                let query = text.clone();
+                let (key, query) = (raw.clone(), query.clone());
                 bg(
-                    move |b| b.scan(&ctx, &query).map(|r| (query, r)),
+                    move |b| b.scan_mode(&ctx, &query, mode).map(|r| (key, query, r)),
                     move |ui, r| {
                         if with(|s| s.scan_seq) != seq {
                             return;
                         }
-                        if let Ok((query, r)) = r {
-                            show_results(ui, query, r);
+                        if let Ok((key, query, r)) = r {
+                            show_results(ui, key, mode, query, r);
                         }
                     },
                 );
@@ -292,7 +307,49 @@ fn input_edited(ui: &AppWindow, text: &str) {
     });
 }
 
-fn show_results(ui: &AppWindow, query: String, r: ScanResult) {
+/// Shows the mode of the typed text on the pill, and the placeholder of the pill mode.
+fn render_mode(ui: &AppWindow, text: &str) {
+    let (text, wide, tight, label, active) = ex(|e| {
+        let (mode, _) = e.mode.parse(text);
+        let pill = e.mode.pill;
+        (
+            e.mode.pill_text(mode),
+            e.mode.placeholder(pill, false),
+            e.mode.placeholder(pill, true),
+            e.mode.pill_label(mode),
+            mode != SearchMode::All,
+        )
+    });
+    let sell = ui.global::<Sell>();
+    sell.set_mode_text(text.into());
+    sell.set_mode_placeholder(wide.into());
+    sell.set_mode_placeholder_tight(tight.into());
+    sell.set_mode_label(label.into());
+    sell.set_mode_active(active);
+}
+
+/// F3 or a click on the pill: the next search mode. The text in the box searches again in the new mode.
+fn cycle_mode(ui: &AppWindow) {
+    ex(|e| {
+        e.mode.cycle();
+    });
+    let text = ui.global::<Checkout>().get_input().to_string();
+    input_edited(ui, &text);
+}
+
+/// Reads the code field and the salt field for the search modes.
+fn load_search_fields() {
+    bg(
+        |b| b.search_fields().unwrap_or_default(),
+        |ui, fields| {
+            ex(|e| e.mode.set_fields(&fields));
+            let text = ui.global::<Checkout>().get_input().to_string();
+            render_mode(ui, text.trim());
+        },
+    );
+}
+
+fn show_results(ui: &AppWindow, key: String, mode: SearchMode, query: String, r: ScanResult) {
     let rows: Vec<_> = r
         .products
         .iter()
@@ -305,22 +362,30 @@ fn show_results(ui: &AppWindow, query: String, r: ScanResult) {
         .take(RICH_RESULTS)
         .map(|p| p.id.clone())
         .collect();
+    ex(|e| {
+        e.results_mode = mode;
+        e.exact = r
+            .exact
+            .iter()
+            .map(|h| (h.product_id.clone(), h.clone()))
+            .collect();
+    });
     with(|s| {
         s.results = r.products;
         s.results_qty = r.qty;
-        s.results_for = query;
+        s.results_for = key;
     });
     let co = ui.global::<Checkout>();
     co.set_results(model(rows));
     co.set_result_selected(0);
-    let query = with(|s| s.results_for.clone());
+    let key = with(|s| s.results_for.clone());
     ex(|e| {
-        if e.chips.0 != query {
+        if e.chips.0 != key {
             e.chips.1.clear();
         }
     });
     render_results(ui);
-    load_chips(query, ids.clone());
+    load_chips(key, query, ids.clone());
     load_extras(ui, ids, true);
 }
 
@@ -393,9 +458,10 @@ pub fn chip_texts(chips: &[PickChip]) -> (String, String) {
 }
 
 /// Reads the custom field chips of the first results for the search text.
-fn load_chips(query: String, ids: Vec<Id>) {
+/// `key` is the text in the box (with a "#" prefix), `query` is the text that the search used.
+fn load_chips(key: String, query: String, ids: Vec<Id>) {
     if ids.is_empty() {
-        ex(|e| e.chips = (query, HashMap::new()));
+        ex(|e| e.chips = (key, HashMap::new()));
         return;
     }
     let cx = app::ctx();
@@ -403,17 +469,17 @@ fn load_chips(query: String, ids: Vec<Id>) {
         move |b| {
             (
                 b.product_pick_chips(&cx, &query, ids).unwrap_or_default(),
-                query,
+                key,
             )
         },
-        |ui, (list, query)| {
+        |ui, (list, key)| {
             // A newer search is on the screen: these chips are old.
-            if with(|s| s.results_for != query) {
+            if with(|s| s.results_for != key) {
                 return;
             }
             ex(|e| {
                 e.chips = (
-                    query,
+                    key,
                     list.into_iter().map(|p| (p.product_id, p.chips)).collect(),
                 )
             });
@@ -438,11 +504,14 @@ fn render_results(ui: &AppWindow) {
             near,
         );
         for (row, p) in rows.iter_mut().zip(&products) {
-            if let Some(chips) = e.chips.1.get(&p.id) {
-                let (chip, info) = chip_texts(chips);
-                row.chip = chip.into();
-                row.info = info.into();
-            }
+            let chips = e.chips.1.get(&p.id).map(Vec::as_slice).unwrap_or(&[]);
+            let (chip, info) = search_mode::result_chips(
+                e.exact.get(&p.id),
+                chips,
+                e.mode.code_field_id.as_deref(),
+            );
+            row.chip = chip.into();
+            row.info = info.into();
         }
         rows
     });
@@ -507,11 +576,15 @@ fn load_extras(_ui: &AppWindow, ids: Vec<Id>, with_expiry: bool) {
 
 fn input_accepted(ui: &AppWindow, text: &str) {
     let text = text.trim().to_string();
-    if text.is_empty() {
+    let (mode, query) = ex(|e| {
+        let (m, q) = e.mode.parse(&text);
+        (m, q.to_string())
+    });
+    if query.is_empty() {
         return;
     }
-    // The list on the screen is for this text: add the selected result.
-    if with(|s| s.results_for == text && !s.results.is_empty()) {
+    // The list on the screen is for this text and mode: add the selected result.
+    if with(|s| s.results_for == text && !s.results.is_empty()) && ex(|e| e.results_mode == mode) {
         let i = ui.global::<Checkout>().get_result_selected().max(0) as usize;
         add_result(ui, i);
         return;
@@ -523,7 +596,7 @@ fn input_accepted(ui: &AppWindow, text: &str) {
     ui.global::<Checkout>().set_input("".into());
     let ctx = app::ctx();
     bg(
-        move |b| view::resolve_scan(b, &ctx, &text).map(|r| (text, r)),
+        move |b| view::resolve_scan_mode(b, &ctx, &query, mode).map(|r| (query, r)),
         move |ui, r| match r {
             // A bin label never adds a product to the bill.
             Ok((_, view::ScanOutcome::BinLabel(bin))) => {
@@ -558,6 +631,9 @@ pub(crate) fn add_product(ui: &AppWindow, p: Product, qty: Milli, has_scale_qty:
         end_edit(ui);
     }
     let index = with(|s| s.cart.add_product(&p, qty));
+    // Each add path comes here: the search mode goes back to All.
+    ex(|e| e.mode.reset());
+    render_mode(ui, ui.global::<Checkout>().get_input().trim());
     display::bill_started();
     ui.global::<Checkout>().set_selected(index as i32);
     cart_changed(ui);
@@ -1001,6 +1077,7 @@ fn command(ui: &AppWindow, cmd: &str) {
             );
         }
         "open-shift" => crate::forms::open_shift_form(ui),
+        "search-mode" => cycle_mode(ui),
         "pay" | "complete" => start_payment(ui),
         _ => {}
     }
@@ -1136,6 +1213,7 @@ fn on_show(ui: &AppWindow) {
         render_last(ui);
     }
     refresh_quick(ui);
+    load_search_fields();
     if ex(|e| e.last.is_none()) {
         let ctx = app::ctx();
         bg(
@@ -1855,6 +1933,50 @@ pub fn dev_step(ui: &AppWindow, arg: &str) {
             input_edited(ui, value);
         }
         "enter" => input_accepted(ui, value),
+        // `sell:mode` = F3 (the next search mode).
+        "mode" => cycle_mode(ui),
+        // `sell:codes` makes a "Drug code" field and gives the codes 145, 1452, 1453 and 1454 to demo products.
+        "codes" => {
+            let cx = app::ctx();
+            bg(
+                move |b| {
+                    let field = match b
+                        .custom_fields(false)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|f| f.key == "custom.drug_code")
+                    {
+                        Some(f) => f,
+                        None => b.create_custom_field(
+                            &cx,
+                            CustomFieldDef {
+                                label: "Drug code".into(),
+                                field_type: CustomFieldType::Text,
+                                searchable: true,
+                                show_in_pick: true,
+                                ..CustomFieldDef::default()
+                            },
+                        )?,
+                    };
+                    let products = b.search_products(&cx, "", 4, 0)?;
+                    for (p, code) in products.iter().zip(["145", "1452", "1453", "1454"]) {
+                        b.set_product_custom_values(
+                            &cx,
+                            &p.id,
+                            vec![CustomValueInput {
+                                field_id: field.id.clone(),
+                                value: code.into(),
+                            }],
+                        )?;
+                    }
+                    Ok::<_, ApiError>(())
+                },
+                |ui, r| match r {
+                    Ok(()) => load_search_fields(),
+                    Err(e) => toast_err(ui, &e),
+                },
+            );
+        }
         "pick" => sell.invoke_pick_set(!sell.get_pick_open()),
         "tick" => sell.invoke_pick_tick(value.parse().unwrap_or(0)),
         "edit" => start_edit(ui),
@@ -2149,6 +2271,75 @@ mod tests {
         assert_eq!(chip_texts(&[]), (String::new(), String::new()));
     }
 
+    /// Checkout search modes through the real back end: "#145" and "145" give the drug code 145 first with
+    /// its chip, F3 changes the mode, and the mode goes back to All after an add.
+    #[test]
+    fn hash_code_and_exact_code_through_the_back_end() {
+        let (b, ctx) = shop();
+        let field = b
+            .create_custom_field(
+                &ctx,
+                CustomFieldDef {
+                    label: "Drug code".into(),
+                    field_type: CustomFieldType::Text,
+                    searchable: true,
+                    show_in_pick: true,
+                    ..CustomFieldDef::default()
+                },
+            )
+            .expect("field");
+        let all = b.search_products(&ctx, "", 20, 0).expect("products");
+        let (target, other) = (&all[0], &all[1]);
+        for (p, code) in [(target, "145"), (other, "1452")] {
+            b.set_product_custom_values(
+                &ctx,
+                &p.id,
+                vec![CustomValueInput {
+                    field_id: field.id.clone(),
+                    value: code.into(),
+                }],
+            )
+            .expect("value");
+        }
+        let mut mode = search_mode::ModeState::default();
+        mode.set_fields(&b.search_fields().expect("fields"));
+        assert!(mode.has_code());
+        let (m, q) = mode.parse("#145");
+        assert_eq!((m, q), (SearchMode::DrugCode, "145"));
+        let products =
+            |m: SearchMode, q: &str| match view::resolve_scan_mode(&b, &ctx, q, m).expect("scan") {
+                view::ScanOutcome::Products(r) => r,
+                view::ScanOutcome::BinLabel(_) => panic!("not a bin label"),
+            };
+        let r = products(m, q);
+        assert_eq!(r.products[0].id, target.id);
+        assert_eq!(r.products[1].id, other.id);
+        let chips = b
+            .product_pick_chips(&ctx, q, vec![target.id.clone()])
+            .expect("chips");
+        let exact: HashMap<Id, ExactHit> = r
+            .exact
+            .iter()
+            .map(|h| (h.product_id.clone(), h.clone()))
+            .collect();
+        let (chip, _) = search_mode::result_chips(
+            exact.get(&target.id),
+            &chips[0].chips,
+            mode.code_field_id.as_deref(),
+        );
+        assert_eq!(chip, "Drug code 145");
+        // All mode: the exact code is first too, and Enter adds the selected row.
+        let r = products(SearchMode::All, "145");
+        assert_eq!(r.products[0].id, target.id);
+        assert!(!r.is_exact);
+        // F3 to the Name mode, then an add: back to All.
+        mode.cycle();
+        mode.cycle();
+        assert_eq!(mode.pill, SearchMode::Name);
+        mode.reset();
+        assert_eq!(mode.parse("145").0, SearchMode::All);
+    }
+
     /// Checkout search: the rows of the panel show the location badge of a mapped product.
     #[test]
     fn search_results_have_location_badges() {
@@ -2275,7 +2466,11 @@ mod tests {
     #[test]
     fn quick_items_follow_the_sales() {
         let (b, ctx) = shop();
-        let today = crate::dates::today_local();
+        // The sales have the date of the shop time zone, not the date of this computer.
+        let tz = b.settings().expect("settings").timezone;
+        let today =
+            chrono::NaiveDate::parse_from_str(&rasidu_store::db::local_date(&tz), "%Y-%m-%d")
+                .expect("date");
         assert!(view::quick_products(&b, &ctx, today, 8).is_empty());
         b.open_shift(&ctx, 0).expect("shift");
         let product = b

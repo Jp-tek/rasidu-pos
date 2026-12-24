@@ -18,6 +18,7 @@ mod promo;
 mod purchase;
 mod purchase_order;
 mod reports;
+mod search_modes;
 mod shift;
 mod stocktake;
 mod transfer;
@@ -89,6 +90,8 @@ impl Backend for SqliteBackend {
     fn purchase(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> { purchase::purchase(&self.db, ctx, id) }
     fn return_purchase(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<LedgerEntry> { purchase::return_purchase(&self.db, ctx, supplier_id, lines, reason) }
     fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> { checkout::scan(&self.db, ctx, input) }
+    fn scan_mode(&self, ctx: &Ctx, input: &str, mode: SearchMode) -> ApiResult<ScanResult> { checkout::scan_mode(&self.db, ctx, input, mode) }
+    fn search_fields(&self) -> ApiResult<SearchFields> { checkout::search_fields(&self.db) }
     fn preview_cart(&self, ctx: &Ctx, cart: &CartInput) -> ApiResult<CartPreview> { checkout::preview_cart(&self.db, ctx, cart) }
     fn complete_sale(&self, ctx: &Ctx, cart: &CartInput, payments: Vec<PaymentInput>, idempotency_key: &str) -> ApiResult<Sale> { checkout::complete_sale(&self.db, ctx, cart, payments, idempotency_key) }
     fn hold_sale(&self, ctx: &Ctx, label: &str, cart: &CartInput) -> ApiResult<HeldSale> { checkout::hold_sale(&self.db, ctx, label, cart) }
