@@ -19,7 +19,15 @@ export global CustomFieldsState {
     in property <string> d-title;
     in property <string> d-save-text;
     in-out property <string> d-label;
+    // The key text of a field that exists ("Key: custom.colour. The key does not change.").
     in property <string> d-key;
+    // A new field: the key input (the part after "custom."). It follows the label until the user types in it.
+    in property <bool> d-key-editable;
+    in-out property <string> d-key-input;
+    in property <string> d-err-key;
+    // 3 other fields show as columns already: this field does not show in the list.
+    in property <bool> d-list-full;
+    in property <string> d-list-note;
     // "text" | "number" | "date" | "yes_no"
     in-out property <string> d-type: "text";
     in property <bool> d-type-locked;
@@ -39,6 +47,9 @@ export global CustomFieldsState {
     callback move(int, int);
     callback toggle-active(int);
     callback d-label-edited(string);
+    callback d-key-edited(string);
+    // Esc or Cancel.
+    callback d-cancel();
     callback d-type-picked(string);
     callback d-save();
 }
@@ -97,88 +108,118 @@ component TypeCard inherits Rectangle {
 export component FieldDialog inherits Modal {
     title: CustomFieldsState.d-title;
     card-width: 560px;
+    // The scope is the parent of the content, so Esc from each control of the dialog comes here.
     FocusScope {
         // This scope only handles keys. Screen readers skip it.
         accessible-role: none;
-        height: 0px;
+        focus-on-click: false;
+        height: lay.preferred-height;
         key-pressed(e) => {
-            if (e.text == Key.Escape) { CustomFieldsState.d-open = false; return accept; }
+            if (e.text == Key.Escape) { CustomFieldsState.d-cancel(); return accept; }
             return reject;
         }
-    }
-    VerticalLayout {
-        spacing: Theme.s1;
-        Text { text: "Label"; color: CustomFieldsState.d-err-label != "" ? Theme.text-error : Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
-        TextField {
-            label: "Label";
-            placeholder: "Example: Warranty";
-            text <=> CustomFieldsState.d-label;
-            has-error: CustomFieldsState.d-err-label != "";
-            init => { self.focus-input(); }
-            edited(t) => { CustomFieldsState.d-label-edited(t); }
-            accepted => { CustomFieldsState.d-save(); }
-        }
-        if CustomFieldsState.d-err-label != "": Text { text: CustomFieldsState.d-err-label; color: Theme.text-error; font-size: Theme.font-sm; }
-        Muted { text: CustomFieldsState.d-key; }
-    }
-    VerticalLayout {
-        spacing: Theme.s1;
-        Text { text: "Type"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
-        HorizontalLayout {
-            spacing: Theme.s2;
-            TypeCard { id: "text"; title: "Text"; icon: "file-text"; text: "Words and numbers: colour, size, model"; enabled: !CustomFieldsState.d-type-locked; }
-            TypeCard { id: "number"; title: "Number"; icon: "chart-column"; text: "A value with a unit: warranty 24 months"; enabled: !CustomFieldsState.d-type-locked; }
-        }
-        HorizontalLayout {
-            spacing: Theme.s2;
-            TypeCard { id: "date"; title: "Date"; icon: "calendar"; text: "A day: launch date, end of warranty"; enabled: !CustomFieldsState.d-type-locked; }
-            TypeCard { id: "yes_no"; title: "Yes / No"; icon: "circle-check"; text: "A tick box: fragile, imported"; enabled: !CustomFieldsState.d-type-locked; }
-        }
-        if CustomFieldsState.d-locked-note != "": Muted { text: CustomFieldsState.d-locked-note; wrap: word-wrap; }
-    }
-    if CustomFieldsState.d-type == "number": HorizontalLayout {
-        spacing: Theme.s3;
-        VerticalLayout {
-            spacing: Theme.s1;
-            horizontal-stretch: 2;
-            Text { text: "Unit (optional)"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
-            TextField { label: "Unit"; placeholder: "Example: months"; text <=> CustomFieldsState.d-unit; has-error: CustomFieldsState.d-err-unit != ""; }
-            if CustomFieldsState.d-err-unit != "": Text { text: CustomFieldsState.d-err-unit; color: Theme.text-error; font-size: Theme.font-sm; }
-        }
-        VerticalLayout {
-            spacing: Theme.s1;
-            horizontal-stretch: 1;
-            Text { text: "Decimal places"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
-            Select {
-                label: "Decimal places";
-                options: ["0", "1", "2", "3"];
-                value: CustomFieldsState.d-decimals;
-                selected(v) => { CustomFieldsState.d-decimals = v; }
+        lay := VerticalLayout {
+            spacing: Theme.s3;
+            VerticalLayout {
+                spacing: Theme.s1;
+                Text { text: "Label"; color: CustomFieldsState.d-err-label != "" ? Theme.text-error : Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                TextField {
+                    label: "Label";
+                    placeholder: "Example: Warranty";
+                    text <=> CustomFieldsState.d-label;
+                    has-error: CustomFieldsState.d-err-label != "";
+                    init => { self.focus-input(); }
+                    edited(t) => { CustomFieldsState.d-label-edited(t); }
+                    accepted => { CustomFieldsState.d-save(); }
+                }
+                if CustomFieldsState.d-err-label != "": Text { text: CustomFieldsState.d-err-label; color: Theme.text-error; font-size: Theme.font-sm; }
+                if !CustomFieldsState.d-key-editable: Muted { text: CustomFieldsState.d-key; }
             }
-        }
-    }
-    VerticalLayout {
-        spacing: Theme.s1;
-        Check {
-            text: CustomFieldsState.d-type == "date" || CustomFieldsState.d-type == "yes_no" ? "Billing search finds products by this value (text and number only)" : "Billing search finds products by this value";
-            checked: CustomFieldsState.d-searchable && (CustomFieldsState.d-type == "text" || CustomFieldsState.d-type == "number");
-            enabled: CustomFieldsState.d-type == "text" || CustomFieldsState.d-type == "number";
-            toggled(v) => { CustomFieldsState.d-searchable = v; }
-        }
-        Check { text: "Show the value under the product name in billing"; checked: CustomFieldsState.d-pick; toggled(v) => { CustomFieldsState.d-pick = v; } }
-        Check { text: "Show as a column in the products list"; checked: CustomFieldsState.d-list; toggled(v) => { CustomFieldsState.d-list = v; } }
-    }
-    if CustomFieldsState.d-error != "": Banner { tone: 2; text: CustomFieldsState.d-error; }
-    HorizontalLayout {
-        spacing: Theme.s2;
-        alignment: end;
-        Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { CustomFieldsState.d-open = false; } }
-        Btn {
-            text: CustomFieldsState.d-busy ? "Saving…" : CustomFieldsState.d-save-text;
-            icon: "save";
-            kind: "primary";
-            enabled: !CustomFieldsState.d-busy;
-            clicked => { CustomFieldsState.d-save(); }
+            // A new field: the key is made from the label, and the user can change it. It does not change later.
+            if CustomFieldsState.d-key-editable: VerticalLayout {
+                spacing: Theme.s1;
+                Text { text: "Key"; color: CustomFieldsState.d-err-key != "" ? Theme.text-error : Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Muted { text: "custom."; vertical-alignment: center; }
+                    TextField {
+                        label: "Key";
+                        placeholder: "Example: warranty";
+                        text <=> CustomFieldsState.d-key-input;
+                        has-error: CustomFieldsState.d-err-key != "";
+                        edited(t) => { CustomFieldsState.d-key-edited(t); }
+                        accepted => { CustomFieldsState.d-save(); }
+                    }
+                }
+                if CustomFieldsState.d-err-key != "": Text { text: CustomFieldsState.d-err-key; color: Theme.text-error; font-size: Theme.font-sm; wrap: word-wrap; }
+                Muted { text: "Use a to z, 0 to 9 and _. Imports and exports use the key (cf:" + CustomFieldsState.d-key-input + "). It cannot change later."; wrap: word-wrap; font-size: Theme.font-xs; }
+            }
+            VerticalLayout {
+                spacing: Theme.s1;
+                Text { text: "Type"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    TypeCard { id: "text"; title: "Text"; icon: "file-text"; text: "Words and numbers: colour, size, model"; enabled: !CustomFieldsState.d-type-locked; }
+                    TypeCard { id: "number"; title: "Number"; icon: "chart-column"; text: "A value with a unit: warranty 24 months"; enabled: !CustomFieldsState.d-type-locked; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    TypeCard { id: "date"; title: "Date"; icon: "calendar"; text: "A day: launch date, end of warranty"; enabled: !CustomFieldsState.d-type-locked; }
+                    TypeCard { id: "yes_no"; title: "Yes / No"; icon: "circle-check"; text: "A tick box: fragile, imported"; enabled: !CustomFieldsState.d-type-locked; }
+                }
+                if CustomFieldsState.d-locked-note != "": Muted { text: CustomFieldsState.d-locked-note; wrap: word-wrap; }
+            }
+            if CustomFieldsState.d-type == "number": HorizontalLayout {
+                spacing: Theme.s3;
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    horizontal-stretch: 2;
+                    Text { text: "Unit (optional)"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                    TextField { label: "Unit"; placeholder: "Example: months"; text <=> CustomFieldsState.d-unit; has-error: CustomFieldsState.d-err-unit != ""; }
+                    if CustomFieldsState.d-err-unit != "": Text { text: CustomFieldsState.d-err-unit; color: Theme.text-error; font-size: Theme.font-sm; }
+                }
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    horizontal-stretch: 1;
+                    Text { text: "Decimal places"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-medium; }
+                    Select {
+                        label: "Decimal places";
+                        options: ["0", "1", "2", "3"];
+                        value: CustomFieldsState.d-decimals;
+                        selected(v) => { CustomFieldsState.d-decimals = v; }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: Theme.s1;
+                Check {
+                    text: CustomFieldsState.d-type == "date" || CustomFieldsState.d-type == "yes_no" ? "Billing search finds products by this value (text and number only)" : "Billing search finds products by this value";
+                    checked: CustomFieldsState.d-searchable && (CustomFieldsState.d-type == "text" || CustomFieldsState.d-type == "number");
+                    enabled: CustomFieldsState.d-type == "text" || CustomFieldsState.d-type == "number";
+                    toggled(v) => { CustomFieldsState.d-searchable = v; }
+                }
+                Check { text: "Show the value under the product name in billing"; checked: CustomFieldsState.d-pick; toggled(v) => { CustomFieldsState.d-pick = v; } }
+                Check { text: "Show as a column in the products list"; checked: CustomFieldsState.d-list; toggled(v) => { CustomFieldsState.d-list = v; } }
+                Muted {
+                    text: CustomFieldsState.d-list-note;
+                    color: CustomFieldsState.d-list && CustomFieldsState.d-list-full ? Theme.text-warning : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+            }
+            if CustomFieldsState.d-error != "": Banner { tone: 2; text: CustomFieldsState.d-error; }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: end;
+                Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { CustomFieldsState.d-cancel(); } }
+                Btn {
+                    text: CustomFieldsState.d-busy ? "Saving…" : CustomFieldsState.d-save-text;
+                    icon: "save";
+                    kind: "primary";
+                    enabled: !CustomFieldsState.d-busy;
+                    clicked => { CustomFieldsState.d-save(); }
+                }
+            }
         }
     }
 }

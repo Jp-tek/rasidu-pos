@@ -926,6 +926,8 @@ component EditorView inherits VerticalLayout {
                                 label: f.label;
                                 value: f.value;
                                 changed(v) => { ProductsState.e-custom-edited(i, v); }
+                                // A typed date that is not a date: the card shows the message, and the save waits.
+                                invalid(t) => { ProductsState.e-custom-edited(i, t); }
                             }
                             if f.kind == "yes_no": HorizontalLayout {
                                 height: Theme.size-lg;
@@ -1194,35 +1196,50 @@ component PickDialog inherits Modal {
     title: ProductsState.pick-title;
     note: ProductsState.pick-note;
     card-width: 420px;
+    // The scope is the parent of the content, so Esc from the list or the button comes here.
     FocusScope {
         // This scope only handles keys. Screen readers skip it.
         accessible-role: none;
-        height: 0px;
+        focus-on-click: false;
+        height: play.preferred-height;
         key-pressed(e) => {
             if (e.text == Key.Escape) { ProductsState.pick-open = false; return accept; }
             return reject;
         }
-    }
-    Rectangle {
-        height: min(plist.wanted-height, 340px);
-        Flickable {
-            content-height: plist.wanted-height;
-            plist := MenuList {
-                height: self.wanted-height;
-                heading: ProductsState.pick-title;
-                items: ProductsState.pick-items;
-                init => { self.focus-menu(); }
-                picked(id) => { ProductsState.pick-chosen(id); }
+        play := VerticalLayout {
+            spacing: Theme.s3;
+            Rectangle {
+                height: min(plist.wanted-height, 340px);
+                Flickable {
+                    content-height: plist.wanted-height;
+                    plist := MenuList {
+                        height: self.wanted-height;
+                        heading: ProductsState.pick-title;
+                        items: ProductsState.pick-items;
+                        init => { self.focus-menu(); }
+                        picked(id) => { ProductsState.pick-chosen(id); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { ProductsState.pick-open = false; } }
             }
         }
-    }
-    HorizontalLayout {
-        alignment: end;
-        Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { ProductsState.pick-open = false; } }
     }
 }
 
 export component ProductsScreen inherits Rectangle {
+    // When the pick dialog closes, the focus comes back to the screen, so that Ctrl+K, F1 and F12 work.
+    private property <bool> pick-open: ProductsState.pick-open;
+    changed pick-open => { if (!root.pick-open) { pick-home.focus(); } }
+    pick-home := FocusScope {
+        // This scope only takes the focus back after the dialog. Screen readers skip it.
+        accessible-role: none;
+        focus-on-click: false;
+        width: 0px;
+        height: 0px;
+    }
     if ProductsState.view == "list": VerticalLayout {
         padding: Theme.page-padding;
         spacing: Theme.gap;

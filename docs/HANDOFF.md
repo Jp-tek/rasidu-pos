@@ -3,25 +3,83 @@
 ## State
 
 - Branch `main` at the merge of UI stage 2 and stage 3. The `wip/ui-stage-2` branch is merged.
-- 293 tests pass on macOS and as Windows binaries under Wine. The lint check is clean.
+- Branch `feat/custom-fields-bulk-edit` (2026-12-24): 405 tests pass on Linux (`xvfb-run -a cargo test --workspace -j1`), 0 fail, 4 are ignored (1 app test and the 3 docker sync tests). fmt and clippy are clean. Before this branch: 293 tests on macOS and as Windows binaries under Wine.
 - Second UI audit: 16 of 20 (first audit: 11 of 20). Report: `docs/UI_AUDIT_2026-11-second.md`.
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
 ## Custom fields and bulk edit (2026-12-24)
 
-- Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bulk-edit.png` and `bulk-edit-table.png`. Screen captures: `docs/ui-screens/cf/`.
+Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bulk-edit.png` and `bulk-edit-table.png`. Screen captures: `docs/ui-screens/cf/`. This is level A of the spec.
+
+### What is built
+
 - Schema v5 (`crates/rasidu-store/src/schema_v5.sql`): `custom_field_def`, `product_custom_value`, `bulk_edit_batch`, `bulk_edit_change`. All four sync through `change_log`. `product_fts` has a 4th column `custom` (rank weights 10, 3, 5, 2), so a name match ranks first.
-- Custom fields: Settings > Custom fields (needs `catalog.edit`). Types: text, number (unit, 0 to 3 decimals), date, yes/no. The type locks when a product has a value. The search index holds the values of active searchable fields. It does not hold labels, so a label change needs no index work.
-- Checkout: a value that matched the search shows as a yellow chip ("Colour: Ruby Red"). Fields with "show in billing" show under the name. The chip is not shown when a query word is in the name, generic name or SKU.
-- Products list: check boxes, Shift+click, "N selected" bar, "Select all N matching" (maximum 1,000), custom field columns and a custom field filter. On a narrow window the Location column gives its place to the custom field columns.
-- Bulk edit table: full screen, plain-text cells with one live input, keyboard model, Columns menu, yellow changed cells, red error cells with a tip, leave guard. Permission `catalog.bulk_edit` (Owner and Manager). On hand cells also need `stock.adjust`.
-- On hand = SUM(lot.qty) in the chosen store. A saved change is an ADJUST movement with note "Bulk edit" (ref_no "BULK"). A positive change goes to the newest lot, a negative change comes off lots in FEFO order.
-- History and revert: one transaction. "Revert only the unchanged products" or "Revert all". Stock goes back with reverse movements on the same lots. A revert stops with a Conflict when it would give a SKU to two products or put a price above the MRP. Fields that an import made stay.
-- Product CSV import (`import_products_run`): a header equal to a label or `cf:<slug>` maps to the field. An unknown header can become a new field. Match by SKU, then barcode. Empty cell keeps the value, "-" clears it. One import = one revertible batch. Export and the template have the `cf:` columns.
-- Limits: an import does not change the name or the barcodes of a matched product (the batch has no Name or Barcode column, so a revert could not put them back). Export has the 8 standard import columns plus `cf:` columns. The old `import_run(kind = "products")` stays for old callers; the UI uses `import_products_run`.
+- Custom fields: Settings > Custom fields (needs `catalog.edit`). Types: text, number (unit, 0 to 3 decimals), date, yes/no. A new field gets its key from the label, and the user can change the key before the save (`custom.<a-z 0-9 _>`). A key that is in use gets `_2`. The key does not change after the save. The type locks when a product has a value.
+- The products list shows 3 custom columns at most. The field dialog tells the user when 3 fields before this field show as columns already.
+- Product form: a "Custom fields" card. A date that is not a date shows an error, and the save waits.
+- Checkout: a value that matched the search shows as a yellow chip ("Colour: Ruby Red"). All the fields with "show in billing" show under the name. A chip folds accents (search "creme" finds "Crème"). No chip shows when a query word is in the name, generic name or SKU.
+- Products list: check boxes, Shift+click, "N selected" bar, "Select all N matching" (maximum 1,000), custom field columns and a custom field filter. The search box finds all the values of active custom fields, not only the searchable ones. "Clear the filters" clears the custom field filter too.
+- Bulk edit table: full screen, plain-text cells with one live input, keyboard model, Columns menu, yellow changed cells, red error cells with a tip, leave guard. A date cell has a calendar button that opens a date picker. Permission `catalog.bulk_edit` (Owner and Manager). On hand cells also need `stock.adjust`.
+- On hand = SUM(lot.qty) in the chosen store. A saved change is an ADJUST movement with note "Bulk edit" (ref_no "BULK"). A positive change goes to the newest lot, a negative change comes off lots in FEFO order. The decimals of On hand follow the Weighed cell of the table.
+- History and revert: one transaction. "Revert only the unchanged products" or "Revert all". When all the products changed after the batch, the dialog starts on "Revert all". A revert stops with a Conflict when it would give a SKU to two products, put a price above the MRP, put a value back that the field type does not accept now, or take back more stock than the store has (when negative stock is off). Fields that an import made stay.
+- Stock revert: a negative batch movement goes back to the same lot. A positive movement comes off the same lot first, and the rest comes off the other lots in FEFO order (for example after a sale from that lot).
+- Product CSV import (`import_products_run`): a header equal to a label or `cf:<slug>` maps to the field. An exact header match comes first, so a "Price tier" custom field is not taken as "Price". An unknown header can become a new field. A new number field gets the decimals of its values. Match by SKU, then barcode. Empty cell keeps the value, "-" clears it. One import = one revertible batch. An import again after a revert makes the products active again (only the products that the revert made inactive). Export and the template have the `cf:` columns.
+
+### Where the code is
+
+- Store: `crates/rasidu-store/src/custom_fields.rs`, `bulk.rs` (save, history, revert, product import), `catalog.rs` (list search and filter), `import_export.rs` (preview and header map), `inventory.rs` (lots).
+- Core rules: `crates/rasidu-core/src/custom.rs` (keys, value check), `bulk.rs`.
+- UI: `crates/rasidu-app/src/screens/custom_fields.rs`, `bulk_grid.rs` (table model, no Slint), `bulk_edit.rs` (controller), `bulk_history.rs`, `products_bulk.rs`, `checkout.rs` (`chip_texts`). Views: `ui/screens/custom_fields.slint`, `bulk_edit.slint`, `bulk_history.slint`, `products.slint`, `ui/checkout.slint`.
+
+### Tests
+
+- Count: 405 tests pass in the workspace, 4 are ignored. App 203 and a11y 2, core 39, devices 49, store lib 15, s1_flow 6, s1_gaps 15, s1_locations 6, s2_operate 9, s2_operations 8, s3_custom_bulk 18, sync 35.
+- `crates/rasidu-store/tests/s3_custom_bulk.rs` (18 tests): import, export, save, history, revert, the 50k search speed test with custom values, and the review fixes (FEFO stock revert after a sale, revert value check, import after a revert, header map, decimals of a new number field, chips with accents, products list search).
+- `crates/rasidu-app/src/flows_test.rs`: `custom_fields_import_bulk_edit_and_revert_end_to_end` runs import, bulk edit and revert through the real Api and SQLite.
+- Unit tests in `bulk_grid.rs` (keyboard model, picks from an empty input, double click, Tab at the edges, Weighed and On hand, save while the user types, column order, date picker), `bulk_history.rs` (revert texts and mode), `custom_fields.rs` (key input, column limit note), `checkout.rs` (chips).
+
+### How to use
+
+1. Settings > Custom fields > Add field. Type the label, check the key, pick the type.
+2. Products: open a product to set its values, or tick products and click Bulk edit.
+3. In the table: type or press Enter to edit, Tab or arrows to move, Space for a tick, Ctrl+S to save. Esc (with no open edit) moves the focus to the Products button. Then Tab reaches Columns, Discard and Save. Tab at the last cell also leaves the table.
+4. Products > More > Bulk edit history: open a batch, then Revert.
+5. Products > Import: a CSV file with `cf:<key>` columns or the field labels as headers.
+
 - Debug steps: `cf_demo`, `cf_add`, `cf_bad:I=TEXT`, `hist_open:I`, `hist_revert:I`, `bulk_key:KEYS`, `bulk_save`, `bulk_back`, `bulk_import:PATH`, `u2:prod-select`, `u2:prod-bulk`, `u2:prod-history`.
-- Build memory: one `rasidu-app` compile uses about 7 GB. On a 10 GB machine use `-j1` for the app crate.
+- Build memory: one `rasidu-app` compile uses about 7 GB. On a machine with 8 to 10 GB use `-j1`, also for clippy and tests.
+
+### Windows build on Linux
+
+- `CARGO_TARGET_DIR=target-win cargo xwin build --release --target x86_64-pc-windows-msvc -p rasidu-app -j2` passed with no warnings (17 min 37 s, cargo-xwin 0.25.0, system clang and lld-link).
+- Result: `target-win/x86_64-pc-windows-msvc/release/rasidu.exe`, 56,894,976 bytes, PE32+ x86-64 GUI. This build is from before the review fixes.
+- Not done: `scripts/build-windows.sh` (it needs Homebrew paths), the installer, and a run of the exe (no Wine on the Linux VM).
+
+### Limits and open items
+
+- An import does not change the name or the barcodes of a matched product (the batch has no Name or Barcode column, so a revert could not put them back).
+- Export has the 8 standard import columns plus `cf:` columns (no category, brand, tax rate, rack or PLU).
+- The old `import_run(kind = "products")` stays for old callers; the UI uses `import_products_run`.
+- A revert where all the values are back already still records an empty Revert batch.
+- The error tip shows only for the current cell. Chips load for the first 12 results.
+- Esc does not close the history drawer (the shared Drawer component has no key handler).
+- The two 50k speed tests use a 500 ms debug limit. They can fail on a slow machine.
+
+### Not verified
+
+- No person used the new screens with a mouse or a screen reader. The captures came from debug steps under xvfb.
+- The Windows exe did not run, and it does not have the review fixes.
+- The screen reader text of the table (the current cell and each cell) was not checked with NVDA.
+- No run on macOS after the review fixes.
+
+### Level B (for later)
+
+- Multi-cell select.
+- Fill down.
+- Paste from Excel.
+- Undo.
+- The column menu with +/-% for prices.
 
 ## A4 and A5 sheet printing (2026-11-28)
 

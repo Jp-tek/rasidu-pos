@@ -82,41 +82,51 @@ fn user_action(ui: &AppWindow, id: &str) {
         "density-compact" => shell::update_prefs(ui, |p| p.compact = true),
         "shortcuts" => ui.global::<Shell>().set_help_open(true),
         "sign-out" => ui.global::<Shell>().invoke_logout(),
-        "switch-user" => bg(
-            |b| b.users(),
-            |ui, r| {
-                let users: Vec<User> = r
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|u| u.is_active && u.has_pin)
-                    .take(6)
-                    .collect();
-                if users.is_empty() {
-                    toast(
-                        ui,
-                        "No user has a PIN. Set a PIN in Settings, Users and roles.",
-                        0,
-                    );
-                    return;
-                }
-                let names: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
-                open_form(
-                    ui,
-                    "switch-user",
-                    "",
-                    "Switch user",
-                    "The open bill stays on the screen.",
-                    "Switch",
-                    vec![
-                        f_choice("user", "User", names[0], &names),
-                        f_pass("pin", "PIN"),
-                    ],
-                );
-                with(|s| s.users = users);
-            },
-        ),
+        "switch-user" => {
+            // Unsaved changes in the bulk edit table ask Save, Discard or Stay first.
+            if !crate::screens::bulk_edit::stop_session_change(ui, true) {
+                switch_user(ui);
+            }
+        }
         _ => {}
     }
+}
+
+/// Opens the Switch user form (users with a PIN).
+pub fn switch_user(_ui: &AppWindow) {
+    bg(
+        |b| b.users(),
+        |ui, r| {
+            let users: Vec<User> = r
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|u| u.is_active && u.has_pin)
+                .take(6)
+                .collect();
+            if users.is_empty() {
+                toast(
+                    ui,
+                    "No user has a PIN. Set a PIN in Settings, Users and roles.",
+                    0,
+                );
+                return;
+            }
+            let names: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
+            open_form(
+                ui,
+                "switch-user",
+                "",
+                "Switch user",
+                "The open bill stays on the screen.",
+                "Switch",
+                vec![
+                    f_choice("user", "User", names[0], &names),
+                    f_pass("pin", "PIN"),
+                ],
+            );
+            with(|s| s.users = users);
+        },
+    );
 }
 
 // ---------- Store switcher ----------

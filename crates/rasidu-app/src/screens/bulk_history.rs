@@ -189,9 +189,13 @@ pub fn revert_texts(
         kit::count(plan.unchanged_count as usize, "product", "products")
     );
     let all = format!(
-        "Revert all {}. The newer changes of the {} are lost.",
+        "Revert all {}. The newer changes of {} are lost.",
         kit::count(n, "product", "products"),
-        kit::count(changed, "other product", "other products")
+        if changed == 1 {
+            "1 of them".to_string()
+        } else {
+            format!("{changed} of them")
+        }
     );
     let kept = if plan.kept_fields.is_empty() {
         String::new()
@@ -384,13 +388,29 @@ fn open_revert(ui: &AppWindow, id: Id) {
         s.batch = Some(id.clone());
         s.plan = None;
     });
-    g.set_r_title("Revert this batch?".into());
+    // The title names the batch, as in the prototype: "Revert “CSV import · products_dec.csv”?".
+    let title = st(|s| {
+        s.list
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| {
+                if b.summary.is_empty() {
+                    kind_text(b)
+                } else {
+                    b.summary.clone()
+                }
+            })
+            .unwrap_or_default()
+    });
+    g.set_r_title(revert_title(&title).into());
     g.set_r_note("".into());
     g.set_r_warning("".into());
     g.set_r_conflicts(model(vec![]));
     g.set_r_has_conflicts(false);
     g.set_r_kept("".into());
     g.set_r_error("".into());
+    g.set_r_fail("".into());
+    g.set_r_only_enabled(true);
     g.set_r_mode("only".into());
     g.set_r_busy(false);
     g.set_r_loading(true);
@@ -412,6 +432,9 @@ fn open_revert(ui: &AppWindow, id: Id) {
                     g.set_r_only_text(only.into());
                     g.set_r_all_text(all.into());
                     g.set_r_kept(kept.into());
+                    // No product is unchanged: "Revert only ..." has nothing to do, so "Revert all" is the choice.
+                    g.set_r_only_enabled(plan.unchanged_count > 0);
+                    g.set_r_mode(revert_mode_at_open(&plan).into());
                     if !plan.can_revert {
                         g.set_r_error("This batch cannot be reverted: it is reverted already, or it is a revert.".into());
                     } else if plan.has_stock && !can(perm::STOCK_ADJUST) {
@@ -456,10 +479,35 @@ fn confirm_revert(ui: &AppWindow) {
                     );
                     load(ui, 0);
                 }
-                Err(e) => g.set_r_error(err_text(&e).into()),
+                Err(e) => g.set_r_fail(err_text(&e).into()),
             }
         },
     );
+}
+
+/// The title of the revert dialog: "Revert “Price (4 cells)”?". An empty name gives "Revert this batch?".
+pub fn revert_title(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return "Revert this batch?".into();
+    }
+    let short: String = name.chars().take(60).collect();
+    let short = if short.len() < name.len() {
+        format!("{}…", short.trim_end())
+    } else {
+        short
+    };
+    format!("Revert “{short}”?")
+}
+
+/// The mode that the revert dialog shows first: "only" when one or more products did not change after
+/// the batch, else "all".
+pub fn revert_mode_at_open(plan: &RevertPlan) -> &'static str {
+    if plan.unchanged_count > 0 {
+        "only"
+    } else {
+        "all"
+    }
 }
 
 pub fn init(ui: &AppWindow) {
@@ -616,7 +664,24 @@ mod tests {
             only,
             "Revert only the 5 products that did not change after the batch"
         );
-        assert!(all.starts_with("Revert all 6 products."));
+        assert_eq!(
+            all,
+            "Revert all 6 products. The newer changes of 1 of them are lost."
+        );
         assert_eq!(kept, "The custom fields that the import made stay: Colour.");
+        assert_eq!(revert_mode_at_open(&plan), "only");
+        // All the products changed after the batch: the dialog starts with "Revert all".
+        let all_changed = RevertPlan {
+            product_count: 1,
+            unchanged_count: 0,
+            ..plan
+        };
+        assert_eq!(revert_mode_at_open(&all_changed), "all");
+        assert_eq!(
+            revert_title("Import · dec.csv (1 new, 3 updated)"),
+            "Revert “Import · dec.csv (1 new, 3 updated)”?"
+        );
+        assert_eq!(revert_title(""), "Revert this batch?");
+        assert!(revert_title(&"x".repeat(80)).ends_with("…”?"));
     }
 }

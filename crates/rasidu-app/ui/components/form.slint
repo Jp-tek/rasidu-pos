@@ -113,7 +113,10 @@ export component DateField inherits Rectangle {
     in property <string> label: "Date";
     in property <bool> enabled: true;
     out property <bool> has-error;
+    // A new date (ISO), or "" when the user cleared the field. It runs only when the value changes.
     callback changed(string);
+    // The typed text is not a date. The value stays; the owner can show a message.
+    callback invalid(string);
     private property <[DatePreset]> presets: [
         { id: "today", label: "Today" },
         { id: "yesterday", label: "Yesterday" },
@@ -123,16 +126,22 @@ export component DateField inherits Rectangle {
     ];
     function commit(text: string) {
         if (text == "") {
-            root.has-error = false;
-            root.value = "";
-            root.changed("");
+            // A blur of an empty field with no value and no error is no change.
+            if (root.value != "" || root.has-error) {
+                root.has-error = false;
+                root.value = "";
+                root.changed("");
+            }
         } else if (Fmt.parse-date(text) == "") {
             root.has-error = true;
+            root.invalid(text);
         } else {
-            root.has-error = false;
-            root.value = Fmt.parse-date(text);
+            if (root.value != Fmt.parse-date(text) || root.has-error) {
+                root.has-error = false;
+                root.value = Fmt.parse-date(text);
+                root.changed(root.value);
+            }
             field.text = Fmt.date(root.value);
-            root.changed(root.value);
         }
     }
     changed value => { field.text = Fmt.date(root.value); }

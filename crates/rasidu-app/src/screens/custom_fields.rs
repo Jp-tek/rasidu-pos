@@ -26,6 +26,8 @@ pub fn type_text(d: &CustomFieldDef) -> String {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DialogText {
     pub label: String,
+    /// The key of a new field without "custom." ("warranty"). A field that exists keeps its key.
+    pub key: String,
     pub field_type: String,
     pub unit: String,
     pub decimals: String,
@@ -38,6 +40,7 @@ pub struct DialogText {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DialogErrors {
     pub label: String,
+    pub key: String,
     pub unit: String,
 }
 
@@ -51,6 +54,62 @@ pub fn key_text(label: &str, existing_key: &str) -> String {
         "The key is made from the label. Imports and exports use it.".into()
     } else {
         format!("Key: {key}. Imports and exports use it. It does not change later.")
+    }
+}
+
+/// The key (without "custom.") that a new field gets from its label. A key that a different field has gets
+/// "_2", "_3", .... A label with no a-z or 0-9 letters (for example "रंग") gives "field", "field_2", ....
+pub fn suggested_key(label: &str, others: &[CustomFieldDef]) -> String {
+    let base = rasidu_core::custom::key_from_label(label);
+    let used = |k: &str| others.iter().any(|d| d.key == k);
+    let mut key = base.clone();
+    let mut n = 2;
+    while used(&key) {
+        key = format!("{base}_{n}");
+        n += 1;
+    }
+    key.trim_start_matches(CUSTOM_KEY_PREFIX).to_string()
+}
+
+/// The note under "Show as a column in the products list", and true when the list is full (this field does
+/// not show as a column). `others` = all fields; `own_id` = the field of the dialog ("" for a new field).
+pub fn list_note(others: &[CustomFieldDef], own_id: &str) -> (String, bool) {
+    let max = super::products_bulk::MAX_LIST_COLUMNS;
+    let mut shown: Vec<&CustomFieldDef> = others
+        .iter()
+        .filter(|d| d.is_active && d.show_in_list)
+        .collect();
+    shown.sort_by_key(|d| d.sort_order);
+    // A field that exists keeps its place in the order; a new field comes last.
+    let own_order = others
+        .iter()
+        .find(|d| d.id == own_id && !own_id.is_empty())
+        .map(|d| d.sort_order)
+        .unwrap_or(i32::MAX);
+    let before = shown
+        .iter()
+        .filter(|d| d.id != own_id && d.sort_order < own_order)
+        .count();
+    if before >= max {
+        let fix = if own_id.is_empty() {
+            "Stop \"Show as a column\" on one of them, or move this field up after you add it."
+        } else {
+            "Move this field up, or stop \"Show as a column\" on one of them."
+        };
+        (
+            format!(
+                "The products list shows {max} custom columns at most, in the order of this list. {before} fields \
+                 before this one show as columns, so this field does not show. {fix}"
+            ),
+            true,
+        )
+    } else {
+        (
+            format!(
+                "The products list shows {max} custom columns at most, in the order of this list."
+            ),
+            false,
+        )
     }
 }
 
@@ -71,12 +130,18 @@ pub fn build_def(
         .any(|d| d.id != base.id && d.label.trim().eq_ignore_ascii_case(label))
     {
         e.label = "A field with this label exists.".into();
-    } else if base.id.is_empty() {
-        let key = rasidu_core::custom::key_from_label(label);
-        if !rasidu_core::custom::is_valid_key(&key) {
-            e.label = "Use letters or numbers in the label.".into();
+    }
+    let mut key = base.key.clone();
+    if base.id.is_empty() {
+        let slug = t.key.trim().to_lowercase();
+        key = format!("{CUSTOM_KEY_PREFIX}{slug}");
+        if slug.is_empty() {
+            e.key = "Enter a key. Example: warranty".into();
+        } else if !rasidu_core::custom::is_valid_key(&key) {
+            e.key = "Use a to z, 0 to 9 and _ only, 40 characters or fewer. Example: launch_date"
+                .into();
         } else if others.iter().any(|d| d.key == key) {
-            e.label = format!("The key {key} is in use. Use a different label.");
+            e.key = format!("The key {key} is in use. Change the key.");
         }
     }
     let field_type = CustomFieldType::parse(&t.field_type).unwrap_or_default();
@@ -112,6 +177,7 @@ pub fn build_def(
         } else {
             base.is_active
         },
+        key,
         ..base.clone()
     })
 }
@@ -146,6 +212,8 @@ struct St {
     list: Vec<CustomFieldDef>,
     /// The field in the dialog. Empty id = new field.
     base: CustomFieldDef,
+    /// A new field: the key follows the label until the user types in the key input.
+    key_typed: bool,
 }
 
 thread_local! {
@@ -221,6 +289,20 @@ fn open_dialog(ui: &AppWindow, index: Option<usize>) {
     });
     g.set_d_label(base.label.as_str().into());
     g.set_d_key(key_text(&base.label, &base.key).into());
+    g.set_d_key_editable(new);
+    let others = st(|s| s.list.clone());
+    g.set_d_key_input(
+        if new {
+            suggested_key(&base.label, &others)
+        } else {
+            String::new()
+        }
+        .into(),
+    );
+    g.set_d_err_key("".into());
+    let (note, full) = list_note(&others, &base.id);
+    g.set_d_list_note(note.into());
+    g.set_d_list_full(full);
     g.set_d_type(base.field_type.as_str().into());
     let locked = !new && base.used_by > 0;
     g.set_d_type_locked(locked);
@@ -242,7 +324,10 @@ fn open_dialog(ui: &AppWindow, index: Option<usize>) {
     g.set_d_err_unit("".into());
     g.set_d_error("".into());
     g.set_d_busy(false);
-    st(|s| s.base = base);
+    st(|s| {
+        s.base = base;
+        s.key_typed = false;
+    });
     g.set_d_open(true);
 }
 
@@ -253,6 +338,7 @@ fn save(ui: &AppWindow) {
     }
     let text = DialogText {
         label: g.get_d_label().into(),
+        key: g.get_d_key_input().into(),
         field_type: g.get_d_type().into(),
         unit: g.get_d_unit().into(),
         decimals: g.get_d_decimals().into(),
@@ -265,11 +351,13 @@ fn save(ui: &AppWindow) {
         Ok(d) => d,
         Err(e) => {
             g.set_d_err_label(e.label.into());
+            g.set_d_err_key(e.key.into());
             g.set_d_err_unit(e.unit.into());
             return;
         }
     };
     g.set_d_err_label("".into());
+    g.set_d_err_key("".into());
     g.set_d_err_unit("".into());
     g.set_d_error("".into());
     g.set_d_busy(true);
@@ -289,6 +377,7 @@ fn save(ui: &AppWindow) {
             match r {
                 Ok(d) => {
                     g.set_d_open(false);
+                    ui.invoke_refocus();
                     toast(
                         ui,
                         &if new {
@@ -385,10 +474,24 @@ pub fn init(ui: &AppWindow) {
         i.max(0) as usize
     ));
     on!(on_d_label_edited, |ui, t| {
-        let key = st(|s| s.base.key.clone());
+        let (key, typed, others) = st(|s| (s.base.key.clone(), s.key_typed, s.list.clone()));
         let g = ui.global::<CustomFieldsState>();
         g.set_d_key(key_text(t.as_str(), &key).into());
         g.set_d_err_label("".into());
+        // A new field: the key follows the label until the user types a key.
+        if key.is_empty() && !typed {
+            g.set_d_key_input(suggested_key(t.as_str(), &others).into());
+            g.set_d_err_key("".into());
+        }
+    });
+    on!(on_d_key_edited, |ui, _t| {
+        st(|s| s.key_typed = true);
+        ui.global::<CustomFieldsState>().set_d_err_key("".into());
+    });
+    on!(on_d_cancel, |ui| {
+        ui.global::<CustomFieldsState>().set_d_open(false);
+        // The dialog had the focus. The screen takes it again, so Ctrl+K, F1 and F12 work.
+        ui.invoke_refocus();
     });
     on!(on_d_type_picked, |ui, t| {
         let g = ui.global::<CustomFieldsState>();
@@ -405,6 +508,7 @@ mod tests {
 
     fn text(label: &str, ty: &str) -> DialogText {
         DialogText {
+            key: suggested_key(label, &[]),
             label: label.into(),
             field_type: ty.into(),
             unit: " months ".into(),
@@ -465,6 +569,82 @@ mod tests {
             &[]
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_new_field_takes_a_key_that_the_user_can_change() {
+        let others = vec![CustomFieldDef {
+            id: "f1".into(),
+            key: "custom.field".into(),
+            label: "रंग".into(),
+            ..CustomFieldDef::default()
+        }];
+        // A label with no Latin letters: the key is free, and the user can type a better one.
+        assert_eq!(suggested_key("आकार", &others), "field_2");
+        assert_eq!(suggested_key("Launch date", &others), "launch_date");
+        let mut t = text("आकार", "text");
+        t.key = suggested_key("आकार", &others);
+        assert_eq!(
+            build_def(&CustomFieldDef::default(), &t, &others)
+                .expect("def")
+                .key,
+            "custom.field_2"
+        );
+        t.key = "size".into();
+        assert_eq!(
+            build_def(&CustomFieldDef::default(), &t, &others)
+                .expect("def")
+                .key,
+            "custom.size"
+        );
+        t.key = "field".into();
+        assert!(build_def(&CustomFieldDef::default(), &t, &others)
+            .unwrap_err()
+            .key
+            .contains("in use"));
+        t.key = "Size!".into();
+        assert!(build_def(&CustomFieldDef::default(), &t, &others)
+            .unwrap_err()
+            .key
+            .starts_with("Use a to z"));
+        t.key = " ".into();
+        assert!(build_def(&CustomFieldDef::default(), &t, &others)
+            .unwrap_err()
+            .key
+            .starts_with("Enter a key"));
+        // A field that exists keeps its key: the key input is not used.
+        t.key = "other".into();
+        assert_eq!(
+            build_def(&others[0], &t, &others).expect("def").key,
+            "custom.field"
+        );
+    }
+
+    #[test]
+    fn the_list_note_tells_about_the_column_limit() {
+        let field = |id: &str, order: i32, list: bool| CustomFieldDef {
+            id: id.into(),
+            key: format!("custom.{id}"),
+            label: id.into(),
+            sort_order: order,
+            show_in_list: list,
+            is_active: true,
+            ..CustomFieldDef::default()
+        };
+        let three = vec![
+            field("a", 0, true),
+            field("b", 1, true),
+            field("c", 2, true),
+            field("d", 3, false),
+        ];
+        let (note, full) = list_note(&three, "");
+        assert!(full && note.contains("3 fields before this one"), "{note}");
+        let (_, full) = list_note(&three, "d");
+        assert!(full);
+        let (note, full) = list_note(&three, "b");
+        assert!(!full && note.starts_with("The products list shows 3 custom columns at most"));
+        let (_, full) = list_note(&three[..2], "");
+        assert!(!full);
     }
 
     #[test]

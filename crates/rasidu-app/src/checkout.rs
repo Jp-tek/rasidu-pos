@@ -377,22 +377,19 @@ pub fn result_rows(
         .collect()
 }
 
-/// The texts of the custom field chips of one result: (matched chip, other values).
+/// The texts of the custom field chips of one result: (matched values, other values).
+/// All values are in the texts: each field that matched the search, and each "show in billing" field.
+/// The row cuts a long text at its end; the accessible label of the row has all of it.
 pub fn chip_texts(chips: &[PickChip]) -> (String, String) {
-    let text = |c: &PickChip| format!("{}: {}", c.label, c.value);
-    let matched = chips
-        .iter()
-        .find(|c| c.is_match)
-        .map(text)
-        .unwrap_or_default();
-    let info = chips
-        .iter()
-        .filter(|c| !c.is_match)
-        .take(2)
-        .map(text)
-        .collect::<Vec<_>>()
-        .join(" · ");
-    (matched, info)
+    let join = |is_match: bool| {
+        chips
+            .iter()
+            .filter(|c| c.is_match == is_match)
+            .map(|c| format!("{}: {}", c.label, c.value))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    (join(true), join(false))
 }
 
 /// Reads the custom field chips of the first results for the search text.
@@ -2141,12 +2138,14 @@ mod tests {
         };
         let (m, info) = chip_texts(&[
             chip("Colour", "Ruby Red", true),
+            chip("Shade", "Ruby", true),
             chip("Warranty", "24 months", false),
             chip("Size", "M", false),
             chip("Fragile", "Yes", false),
         ]);
-        assert_eq!(m, "Colour: Ruby Red");
-        assert_eq!(info, "Warranty: 24 months · Size: M");
+        // Each matched field and each "show in billing" field is in the texts.
+        assert_eq!(m, "Colour: Ruby Red · Shade: Ruby");
+        assert_eq!(info, "Warranty: 24 months · Size: M · Fragile: Yes");
         assert_eq!(chip_texts(&[]), (String::new(), String::new()));
     }
 

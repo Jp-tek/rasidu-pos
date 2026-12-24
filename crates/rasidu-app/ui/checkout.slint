@@ -671,7 +671,8 @@ export component CheckoutView inherits Rectangle {
                                 // The custom field value that matched the search text.
                                 if r.chip != "": Rectangle {
                                     height: 17px;
-                                    width: chip-row.preferred-width;
+                                    // Two or more matched fields can make a long chip. It stops at 260 px.
+                                    width: min(chip-row.preferred-width, 260px);
                                     border-radius: Theme.radius-inner;
                                     background: Theme.warning-muted;
                                     chip-row := HorizontalLayout {
@@ -679,7 +680,7 @@ export component CheckoutView inherits Rectangle {
                                         padding-right: 6px;
                                         spacing: 3px;
                                         VerticalLayout { alignment: center; Icon { name: "star"; size: 11px; colour: Theme.text-warning; } }
-                                        Text { text: r.chip; color: Theme.text-warning; font-size: Theme.font-xs; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                                        Text { text: r.chip; color: Theme.text-warning; font-size: Theme.font-xs; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
                                     }
                                 }
                                 Text {

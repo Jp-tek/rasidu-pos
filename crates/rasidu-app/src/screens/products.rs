@@ -1044,6 +1044,7 @@ pub fn init(ui: &AppWindow) {
         g.set_inactive(false);
         g.set_category_text("".into());
         g.set_brand_text("".into());
+        super::products_bulk::clear_filter(ui);
         st(|s| {
             s.category = None;
             s.brand = None;
@@ -1175,19 +1176,24 @@ pub fn init(ui: &AppWindow) {
             let c = s.cf.get_mut(i.max(0) as usize)?;
             c.text = if c.def.field_type == CustomFieldType::YesNo { if text == "1" { "1".into() } else { "0".into() } } else { text.to_string() };
             c.check();
-            Some(c.view())
+            Some((c.view(), c.input().is_some()))
         });
         let g = ui.global::<ProductsState>();
-        if let Some(v) = view {
-            // Only the message changes: a new row would make the text field again.
+        if let Some((v, changed)) = view {
+            // Only the message changes: a new row would make the text field again. A date with a problem
+            // keeps its old value in the row, so the date field keeps the text that the user typed.
             let rows = g.get_e_custom();
             if let Some(old) = slint::Model::row_data(&rows, i.max(0) as usize) {
-                if old.error != v.error || (v.kind != "text" && v.kind != "number" && old.value != v.value) {
-                    slint::Model::set_row_data(&rows, i.max(0) as usize, CfInput { value: if v.kind == "text" || v.kind == "number" { old.value } else { v.value.clone() }, ..v });
+                let keep_value = v.kind == "text" || v.kind == "number" || (v.kind == "date" && !v.error.is_empty());
+                if old.error != v.error || (!keep_value && old.value != v.value) {
+                    slint::Model::set_row_data(&rows, i.max(0) as usize, CfInput { value: if keep_value { old.value } else { v.value.clone() }, ..v });
                 }
             }
+            // A blur with no change does not make the form "changed".
+            if changed {
+                g.set_e_dirty(true);
+            }
         }
-        g.set_e_dirty(true);
     });
     on!(on_e_custom_manage, |ui| {
         let go = |ui: &AppWindow| {

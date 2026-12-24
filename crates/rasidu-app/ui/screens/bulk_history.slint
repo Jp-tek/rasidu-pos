@@ -40,7 +40,12 @@ export global BulkHistoryState {
     // "only" | "all"
     in-out property <string> r-mode: "only";
     in property <string> r-kept;
+    // A problem that stops the revert (it is reverted already, no permission). Revert stays off.
     in property <string> r-error;
+    // The message of a revert that failed. A change of the mode clears it, so the user can try again.
+    in-out property <string> r-fail;
+    // False when all the products changed after the batch: "Revert only ..." has no product.
+    in property <bool> r-only-enabled: true;
     in property <bool> r-busy;
     in property <bool> r-loading;
     callback open(int);
@@ -54,15 +59,19 @@ export global BulkHistoryState {
 component HistoryRadio inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
+    in property <bool> enabled: true;
     callback clicked();
     min-height: lay.preferred-height;
+    opacity: root.enabled ? 1 : 0.5;
     accessible-role: radio-button;
     accessible-label: root.text;
     accessible-checkable: true;
     accessible-checked: root.checked;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     FocusRing { shown: fs.has-focus; radius: Theme.radius-element; }
     fs := FocusScope {
+        enabled: root.enabled;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
                 root.clicked();
@@ -71,7 +80,8 @@ component HistoryRadio inherits Rectangle {
             return reject;
         }
         TouchArea {
-            mouse-cursor: pointer;
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
             clicked => { root.clicked(); }
         }
     }
@@ -98,43 +108,51 @@ component RevertDialog inherits Modal {
     title: BulkHistoryState.r-title;
     note: BulkHistoryState.r-note;
     card-width: 520px;
+    // The scope is the parent of the content, so Esc from each control of the dialog comes here.
     FocusScope {
         // This scope only handles keys. Screen readers skip it.
         accessible-role: none;
-        height: 0px;
+        focus-on-click: false;
+        height: lay.preferred-height;
+        init => { self.focus(); }
         key-pressed(e) => {
             if (e.text == Key.Escape) { BulkHistoryState.r-open = false; return accept; }
             return reject;
         }
-    }
-    if BulkHistoryState.r-loading: Skeleton { width: 60%; }
-    if BulkHistoryState.r-warning != "": Banner { tone: 4; text: BulkHistoryState.r-warning; }
-    for c in BulkHistoryState.r-conflicts: Text { text: "• " + c; color: Theme.text-secondary; font-size: Theme.font-sm; overflow: elide; }
-    if BulkHistoryState.r-has-conflicts: VerticalLayout {
-        spacing: Theme.s1;
-        HistoryRadio {
-            text: BulkHistoryState.r-only-text;
-            checked: BulkHistoryState.r-mode == "only";
-            clicked => { BulkHistoryState.r-mode = "only"; }
-        }
-        HistoryRadio {
-            text: BulkHistoryState.r-all-text;
-            checked: BulkHistoryState.r-mode == "all";
-            clicked => { BulkHistoryState.r-mode = "all"; }
-        }
-    }
-    if BulkHistoryState.r-kept != "": Muted { text: BulkHistoryState.r-kept; wrap: word-wrap; }
-    if BulkHistoryState.r-error != "": Banner { tone: 2; text: BulkHistoryState.r-error; }
-    HorizontalLayout {
-        spacing: Theme.s2;
-        alignment: end;
-        Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { BulkHistoryState.r-open = false; } }
-        Btn {
-            text: BulkHistoryState.r-busy ? "Reverting…" : "Revert";
-            icon: "undo-2";
-            kind: "danger";
-            enabled: !BulkHistoryState.r-busy && !BulkHistoryState.r-loading && BulkHistoryState.r-error == "";
-            clicked => { BulkHistoryState.confirm-revert(); }
+        lay := VerticalLayout {
+            spacing: Theme.s3;
+            if BulkHistoryState.r-loading: Skeleton { width: 60%; }
+            if BulkHistoryState.r-warning != "": Banner { tone: 4; text: BulkHistoryState.r-warning; }
+            for c in BulkHistoryState.r-conflicts: Text { text: "• " + c; color: Theme.text-secondary; font-size: Theme.font-sm; overflow: elide; }
+            if BulkHistoryState.r-has-conflicts: VerticalLayout {
+                spacing: Theme.s1;
+                HistoryRadio {
+                    text: BulkHistoryState.r-only-text;
+                    checked: BulkHistoryState.r-mode == "only";
+                    enabled: BulkHistoryState.r-only-enabled;
+                    clicked => { BulkHistoryState.r-mode = "only"; BulkHistoryState.r-fail = ""; }
+                }
+                HistoryRadio {
+                    text: BulkHistoryState.r-all-text;
+                    checked: BulkHistoryState.r-mode == "all";
+                    clicked => { BulkHistoryState.r-mode = "all"; BulkHistoryState.r-fail = ""; }
+                }
+            }
+            if BulkHistoryState.r-kept != "": Muted { text: BulkHistoryState.r-kept; wrap: word-wrap; }
+            if BulkHistoryState.r-error != "": Banner { tone: 2; text: BulkHistoryState.r-error; }
+            if BulkHistoryState.r-fail != "": Banner { tone: 2; text: BulkHistoryState.r-fail; }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: end;
+                Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { BulkHistoryState.r-open = false; } }
+                Btn {
+                    text: BulkHistoryState.r-busy ? "Reverting…" : "Revert";
+                    icon: "undo-2";
+                    kind: "danger";
+                    enabled: !BulkHistoryState.r-busy && !BulkHistoryState.r-loading && BulkHistoryState.r-error == "" && BulkHistoryState.r-fail == "";
+                    clicked => { BulkHistoryState.confirm-revert(); }
+                }
+            }
         }
     }
 }
@@ -149,6 +167,16 @@ component Head inherits Text {
 
 export component BulkHistoryView inherits Rectangle {
     private property <length> row-h: Theme.compact ? 48px : 56px;
+    // When the revert dialog closes, the focus comes back to the view, so that Ctrl+K, F1 and F12 work.
+    private property <bool> r-open: BulkHistoryState.r-open;
+    changed r-open => { if (!root.r-open) { home.focus(); } }
+    home := FocusScope {
+        // This scope only takes the focus back after the dialog. Screen readers skip it.
+        accessible-role: none;
+        focus-on-click: false;
+        width: 0px;
+        height: 0px;
+    }
     VerticalLayout {
         padding: Theme.page-padding;
         spacing: Theme.gap;
@@ -249,23 +277,31 @@ export component BulkHistoryView inherits Rectangle {
         close => { BulkHistoryState.d-open = false; }
         VerticalLayout {
             spacing: Theme.s3;
-            alignment: start;
+            vertical-stretch: 1;
             if BulkHistoryState.d-can-revert && BulkHistoryState.can-revert: HorizontalLayout {
                 alignment: start;
                 Btn { text: "Revert this batch"; icon: "undo-2"; kind: "outline"; clicked => { BulkHistoryState.revert-detail(); } }
             }
             if BulkHistoryState.d-loading: Skeleton { width: 70%; }
-            for p in BulkHistoryState.d-products: VerticalLayout {
-                spacing: 2px;
-                accessible-role: groupbox;
-                accessible-label: p.name;
-                HorizontalLayout {
-                    spacing: Theme.s2;
-                    Text { text: p.name; color: Theme.text-primary; font-weight: Theme.weight-semibold; overflow: elide; }
-                    Muted { text: p.sku; horizontal-stretch: 1; }
+            // The products of the batch scroll. The ListView makes only the visible rows (1,000 products).
+            ListView {
+                vertical-stretch: 1;
+                for p in BulkHistoryState.d-products: Rectangle {
+                    height: pl.preferred-height;
+                    accessible-role: groupbox;
+                    accessible-label: p.name;
+                    pl := VerticalLayout {
+                        spacing: 2px;
+                        padding-right: Theme.s3;
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            Text { text: p.name; color: Theme.text-primary; font-weight: Theme.weight-semibold; overflow: elide; }
+                            Muted { text: p.sku; horizontal-stretch: 1; }
+                        }
+                        for c in p.changes: Text { text: c; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                        Rectangle { height: Theme.s2; }
+                    }
                 }
-                for c in p.changes: Text { text: c; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
-                Rectangle { height: Theme.s2; }
             }
         }
     }

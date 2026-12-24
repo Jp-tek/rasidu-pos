@@ -88,6 +88,10 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     shell.on_logout(move || {
         let Some(ui) = weak.upgrade() else { return };
+        // Unsaved changes in the bulk edit table ask Save, Discard or Stay first.
+        if crate::screens::bulk_edit::stop_session_change(&ui, false) {
+            return;
+        }
         with(|s| {
             s.session = None;
             s.cart.clear();

@@ -27,6 +27,12 @@ enum Target {
     List,
     /// A different screen (the id for `shell::navigate`).
     Screen(String),
+    /// Sign out.
+    SignOut,
+    /// Switch user with a PIN.
+    SwitchUser,
+    /// Close the app window.
+    Quit,
 }
 
 #[derive(Default)]
@@ -244,13 +250,66 @@ fn close(ui: &AppWindow) {
 
 fn go(ui: &AppWindow, target: Target) {
     close(ui);
-    if let Target::Screen(id) = target {
-        shell::navigate(ui, &id);
+    match target {
+        Target::List => {}
+        Target::Screen(id) => shell::navigate(ui, &id),
+        Target::SignOut => ui.global::<Shell>().invoke_logout(),
+        Target::SwitchUser => crate::shell_menu::switch_user(ui),
+        Target::Quit => {
+            let _ = slint::quit_event_loop();
+        }
     }
+}
+
+/// An open edit goes into the grid (the text that the user typed and did not commit yet).
+/// Call it before a count of the changes or a reload, so that the typed text is not lost.
+fn commit_open_edit(ui: &AppWindow) {
+    if !st(|s| s.grid.edit.is_some()) {
+        return;
+    }
+    let text = ui.global::<BulkEditState>().get_edit_text().to_string();
+    let before = st(|s| s.grid.change_count());
+    st(|s| s.grid.commit(&text));
+    render_state(ui, false);
+    if st(|s| s.grid.change_count()) != before {
+        changed(ui);
+    }
+}
+
+/// True while a save or a load runs. The table then takes no input: a change at that time would be marked
+/// as saved, or lost by the reload.
+fn busy(ui: &AppWindow) -> bool {
+    let g = ui.global::<BulkEditState>();
+    g.get_saving() || g.get_loading()
+}
+
+/// Sign out and switch user call this first. With unsaved changes it asks Save, Discard or Stay and
+/// returns true (the caller stops). Without changes it closes the table, so the next user does not see it.
+pub fn stop_session_change(ui: &AppWindow, switch: bool) -> bool {
+    if !st(|s| s.open) {
+        return false;
+    }
+    commit_open_edit(ui);
+    if st(|s| s.grid.change_count()) > 0 {
+        ask_leave(
+            ui,
+            if switch {
+                Target::SwitchUser
+            } else {
+                Target::SignOut
+            },
+        );
+        return true;
+    }
+    close(ui);
+    false
 }
 
 /// The shell calls this before it opens a different screen.
 fn leave_guard(ui: &AppWindow, target: &str) -> bool {
+    if st(|s| s.open) {
+        commit_open_edit(ui);
+    }
     let (open, changes) = st(|s| (s.open, s.grid.change_count()));
     if !open {
         return false;
@@ -277,6 +336,10 @@ fn ask_leave(ui: &AppWindow, target: Target) {
 }
 
 fn back(ui: &AppWindow) {
+    if ui.global::<BulkEditState>().get_saving() {
+        return;
+    }
+    commit_open_edit(ui);
     if st(|s| s.grid.change_count()) > 0 {
         ask_leave(ui, Target::List);
     } else {
@@ -448,6 +511,13 @@ fn render_all(ui: &AppWindow) {
                     w: c.width,
                     right: c.right(),
                     menu: stock && s.stores.len() > 1,
+                    date: matches!(
+                        c.editor,
+                        bulk_grid::Editor::Custom {
+                            field_type: CustomFieldType::Date,
+                            ..
+                        }
+                    ),
                 }
             })
             .collect();
@@ -525,7 +595,18 @@ fn render_menus(ui: &AppWindow) {
 }
 
 /// Draws the cells that changed and the state of the table. `scroll` = bring the current cell into view.
+/// The table takes the keyboard focus again, except when a dialog is open.
 fn render_state(ui: &AppWindow, scroll: bool) {
+    render_state_with(ui, scroll, true);
+}
+
+/// `render_state` without the focus: for a result that comes in the background (the server check), so that
+/// the focus stays where the user put it (a dialog, the Columns menu, a button).
+fn render_state_quiet(ui: &AppWindow) {
+    render_state_with(ui, false, false);
+}
+
+fn render_state_with(ui: &AppWindow, scroll: bool, take_focus: bool) {
     let g = ui.global::<BulkEditState>();
     let s = st(|s| {
         for (r, c) in s.grid.take_dirty() {
@@ -550,9 +631,11 @@ fn render_state(ui: &AppWindow, scroll: bool) {
             grid.error_count(),
             grid.rows.len(),
             grid.hidden_errors.clone(),
+            grid.describe_current(),
         )
     });
-    let (row, col, edit, suggestions, error, changes, errors, products, hidden) = s;
+    let (row, col, edit, suggestions, error, changes, errors, products, hidden, a11y) = s;
+    g.set_cur_a11y(a11y.into());
     g.set_cur_row(row as i32);
     g.set_cur_col(col as i32);
     match &edit {
@@ -561,7 +644,7 @@ fn render_state(ui: &AppWindow, scroll: bool) {
                 g.set_edit_select_all(e.select_all);
                 g.set_edit_text(e.text.as_str().into());
             }
-            g.set_suggest_index(e.pick as i32);
+            g.set_suggest_index(suggest_index(e));
             g.set_editing(true);
         }
         None => g.set_editing(false),
@@ -585,11 +668,20 @@ fn render_state(ui: &AppWindow, scroll: bool) {
     } else if g.get_banner_tone() == 2 && g.get_banner_action().is_empty() {
         g.set_banner("".into());
     }
-    if edit.is_none() {
+    if edit.is_none() && take_focus && !g.get_guard_open() {
         g.set_focus_seq(g.get_focus_seq() + 1);
     }
     if scroll {
         g.set_scroll_seq(g.get_scroll_seq() + 1);
+    }
+}
+
+/// The highlighted row of the pick list. -1 = none: Enter on an empty text then clears the cell.
+fn suggest_index(e: &bulk_grid::Edit) -> i32 {
+    if e.picked || !e.text.trim().is_empty() {
+        e.pick as i32
+    } else {
+        -1
     }
 }
 
@@ -604,6 +696,10 @@ fn on_key(ui: &AppWindow, text: &str, shift: bool, ctrl: bool) -> bool {
     let Some(key) = Key::from_event(text, shift, ctrl) else {
         return false;
     };
+    if busy(ui) {
+        // A key that the table uses does nothing while a save or a load runs.
+        return true;
+    }
     let before = st(|s| s.grid.change_count());
     let step = st(|s| s.grid.key(key));
     if !step.handled {
@@ -617,6 +713,9 @@ fn on_edit_key(ui: &AppWindow, text: &str, shift: bool, ctrl: bool, input: &str)
     let Some(key) = Key::from_event(text, shift, ctrl) else {
         return false;
     };
+    if busy(ui) {
+        return true;
+    }
     let before = st(|s| s.grid.change_count());
     let step = st(|s| s.grid.edit_key(key, input));
     if !step.handled {
@@ -674,23 +773,24 @@ fn server_check(_ui: &AppWindow) {
             // The check is a help only: an error of the call itself shows at the save.
             if let Ok(errors) = r {
                 st(|s| s.grid.set_server_errors(&errors));
-                render_state(ui, false);
+                render_state_quiet(ui);
             }
         },
     );
 }
 
 fn cell_clicked(ui: &AppWindow, row: i32, x: f32, double: bool, on_product: bool) {
+    if busy(ui) {
+        return;
+    }
     let before = st(|s| s.grid.change_count());
     st(|s| {
         let r = row.max(0) as usize;
-        let c = if on_product {
-            Some(s.grid.col)
-        } else {
-            s.grid.column_at(x)
-        };
-        if let Some(c) = c {
-            s.grid.click(r, c, double && !on_product);
+        if on_product {
+            // A click on the product name selects the row. It does not change a value.
+            s.grid.select_row(r);
+        } else if let Some(c) = s.grid.column_at(x) {
+            s.grid.click(r, c, double);
         }
     });
     after_step(ui, before, false);
@@ -702,6 +802,10 @@ fn column_toggled(ui: &AppWindow, id: &str) {
     let Some(col) = BulkEditColumn::parse(id) else {
         return;
     };
+    if busy(ui) {
+        return;
+    }
+    commit_open_edit(ui);
     let refused = st(|s| {
         if s.chosen.contains(&col) {
             if let Some(c) = s.grid.column_index(&col) {
@@ -734,6 +838,10 @@ fn column_toggled(ui: &AppWindow, id: &str) {
 }
 
 fn store_picked(ui: &AppWindow, id: &str) {
+    if busy(ui) {
+        return;
+    }
+    commit_open_edit(ui);
     let refused = st(|s| {
         let c = s.grid.column_index(&BulkEditColumn::OnHand);
         if c.is_some_and(|c| s.grid.column_has_changes(c)) {
@@ -797,6 +905,7 @@ fn save(ui: &AppWindow) {
         return;
     }
     let count = changes.len();
+    let sent = changes.clone();
     let req = st(|s| BulkEditRequest {
         changes,
         stock_store_id: s.store_id.clone(),
@@ -824,7 +933,9 @@ fn save(ui: &AppWindow) {
             match r {
                 Ok(Ok(batch)) => {
                     st(|s| {
-                        s.grid.mark_saved();
+                        // Only the cells of the request are saved. The table took no input while the save
+                        // ran, but this keeps a later change safe in each case.
+                        s.grid.mark_saved_with(&sent);
                         s.idem = new_key();
                     });
                     rerender_cells(ui);
@@ -886,6 +997,10 @@ fn rerender_cells(ui: &AppWindow) {
 }
 
 fn discard(ui: &AppWindow) {
+    if busy(ui) {
+        return;
+    }
+    commit_open_edit(ui);
     let n = st(|s| s.grid.change_count());
     if n == 0 {
         return;
@@ -911,6 +1026,10 @@ fn discard(ui: &AppWindow) {
 fn banner_clicked(ui: &AppWindow) {
     let g = ui.global::<BulkEditState>();
     if g.get_banner_action() == "Reload" {
+        if busy(ui) {
+            return;
+        }
+        commit_open_edit(ui);
         g.set_banner("".into());
         g.set_banner_action("".into());
         let pending = st(|s| s.grid.pending());
@@ -951,17 +1070,20 @@ pub fn init(ui: &AppWindow) {
         let list = st(|s| {
             (
                 s.grid.suggestions(),
-                s.grid.edit.as_ref().map(|e| e.pick).unwrap_or(0),
+                s.grid.edit.as_ref().map(suggest_index).unwrap_or(-1),
             )
         });
         let g = ui.global::<BulkEditState>();
         g.set_suggestions(model(list.0.into_iter().map(Into::into).collect()));
-        g.set_suggest_index(list.1 as i32);
+        g.set_suggest_index(list.1);
     });
     on!(on_cell_clicked, |ui, row, x, double, on_product| {
         cell_clicked(ui, row, x, double, on_product)
     });
     on!(on_suggestion_picked, |ui, i| {
+        if busy(ui) {
+            return;
+        }
         let before = st(|s| s.grid.change_count());
         st(|s| s.grid.pick_suggestion(i.max(0) as usize));
         after_step(ui, before, false);
@@ -973,6 +1095,46 @@ pub fn init(ui: &AppWindow) {
     on!(on_back, |ui| back(ui));
     on!(on_guard, |ui, action| guard_action(ui, action.as_str()));
     on!(on_banner_clicked, |ui| banner_clicked(ui));
+    on!(on_date_picker_open, |ui| {
+        // The edit text goes into the grid first, so the picker opens on the typed date.
+        let text = ui.global::<BulkEditState>().get_edit_text().to_string();
+        let date = st(|s| {
+            s.grid.edit_changed(&text);
+            s.grid.edit_date()
+        });
+        if let Some((y, m, d)) = date {
+            let g = ui.global::<BulkEditState>();
+            g.set_picker_year(y);
+            g.set_picker_month(m as i32);
+            g.set_picker_day(d as i32);
+            g.set_picker_seq(g.get_picker_seq() + 1);
+        }
+    });
+    on!(on_date_picked, |ui, y, m, d| {
+        if busy(ui) {
+            return;
+        }
+        let before = st(|s| s.grid.change_count());
+        st(|s| s.grid.pick_date(y, m.max(1) as u32, d.max(1) as u32));
+        after_step(ui, before, false);
+    });
+
+    // Closing the window with unsaved changes asks Save, Discard or Stay, like a move to a different screen.
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return slint::CloseRequestResponse::HideWindow;
+        };
+        if st(|s| s.open) {
+            commit_open_edit(&ui);
+            if st(|s| s.grid.change_count()) > 0 {
+                ui.global::<Shell>().set_full_screen(true);
+                ask_leave(&ui, Target::Quit);
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
 }
 
 /// Debug step: opens the table for the products on the current page of the list.

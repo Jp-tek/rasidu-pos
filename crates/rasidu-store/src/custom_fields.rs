@@ -559,9 +559,13 @@ pub(crate) fn filter_sql(filter: &CustomFieldFilter, first: usize) -> (String, V
 }
 
 /// Words of a text in lower case, split like the search index splits them (at each character that is
-/// not a letter or a digit).
+/// not a letter or a digit). The marks on letters go, as the index tokenizer (`remove_diacritics 2`)
+/// removes them: "Crème Brûlée" gives "creme" and "brulee".
 fn search_words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
+    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    let folded: String = text.nfkd().filter(|c| !is_combining_mark(*c)).collect();
+    folded
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
         .map(str::to_lowercase)
         .collect()

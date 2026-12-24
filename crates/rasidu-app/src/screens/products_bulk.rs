@@ -224,7 +224,11 @@ pub fn filter_label(defs: &[CustomFieldDef], id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The custom fields that are list columns. At most 3, so that the list stays easy to read.
+/// The most custom fields that show as columns in the products list, so that the list stays easy to read.
+/// Settings > Custom fields tells the user about this limit.
+pub const MAX_LIST_COLUMNS: usize = 3;
+
+/// The custom fields that are list columns: the first `MAX_LIST_COLUMNS` in the order of Settings.
 pub fn list_columns(defs: &[CustomFieldDef]) -> Vec<CustomFieldDef> {
     let mut v: Vec<CustomFieldDef> = defs
         .iter()
@@ -232,7 +236,7 @@ pub fn list_columns(defs: &[CustomFieldDef]) -> Vec<CustomFieldDef> {
         .cloned()
         .collect();
     v.sort_by_key(|d| d.sort_order);
-    v.truncate(3);
+    v.truncate(MAX_LIST_COLUMNS);
     v
 }
 
@@ -328,12 +332,13 @@ pub fn is_selected(id: &str) -> bool {
 pub fn set_defs(ui: &AppWindow, defs: Vec<CustomFieldDef>) -> bool {
     let g = ui.global::<ProductsState>();
     let before = st(|s| list_columns(&s.defs));
-    let (menu, cols, label, input) = st(|s| {
-        if !s.filter_id.is_empty()
+    let (menu, cols, label, input, filter_gone) = st(|s| {
+        // The field of the filter is not active now: the filter goes, and the list must load again.
+        let gone = !s.filter_id.is_empty()
             && !defs
                 .iter()
-                .any(|d| s.filter_id.starts_with(&format!("{}|", d.id)))
-        {
+                .any(|d| s.filter_id.starts_with(&format!("{}|", d.id)));
+        if gone {
             s.filter_id.clear();
         }
         s.defs = defs;
@@ -342,10 +347,14 @@ pub fn set_defs(ui: &AppWindow, defs: Vec<CustomFieldDef>) -> bool {
             list_columns(&s.defs),
             filter_label(&s.defs, &s.filter_id),
             s.filter_id.ends_with("|contains"),
+            gone,
         )
     });
     g.set_custom_filter_menu(model(menu));
-    let changed = cols != before;
+    if filter_gone {
+        g.set_custom_filter_value("".into());
+    }
+    let changed = cols != before || filter_gone;
     g.set_custom_cols(model(
         cols.iter()
             .map(|d| {
@@ -360,6 +369,15 @@ pub fn set_defs(ui: &AppWindow, defs: Vec<CustomFieldDef>) -> bool {
     g.set_custom_filter_text(label.into());
     g.set_custom_filter_input(input);
     changed
+}
+
+/// "Clear the filters": the custom field filter goes too.
+pub fn clear_filter(ui: &AppWindow) {
+    st(|s| s.filter_id.clear());
+    let g = ui.global::<ProductsState>();
+    g.set_custom_filter_value("".into());
+    g.set_custom_filter_text("".into());
+    g.set_custom_filter_input(false);
 }
 
 /// Products calls this after a list load.

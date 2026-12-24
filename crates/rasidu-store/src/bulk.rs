@@ -1169,13 +1169,79 @@ fn kept_fields(conn: &Connection, batch_id: &str) -> ApiResult<Vec<String>> {
     Ok(out)
 }
 
+/// True when two stored values of a cell are the same value. Numbers of a custom number field are compared
+/// by their value, so "24" and "24.0" are the same (a change of the decimal places writes the values again).
+fn same_value(lookup: &Lookup, column: &BulkEditColumn, a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if let BulkEditColumn::Custom(key) = column {
+        if lookup
+            .def(key)
+            .is_some_and(|d| d.field_type == CustomFieldType::Number)
+        {
+            let num = |v: &str| {
+                custom::parse_number(v, custom::MAX_DECIMALS)
+                    .ok()
+                    .map(|n| n.1)
+            };
+            return matches!((num(a), num(b)), (Some(x), Some(y)) if x == y);
+        }
+    }
+    false
+}
+
+/// Readable name of a field type for a message.
+fn type_name(t: CustomFieldType) -> &'static str {
+    match t {
+        CustomFieldType::Text => "text",
+        CustomFieldType::Number => "number",
+        CustomFieldType::Date => "date",
+        CustomFieldType::YesNo => "yes/no",
+    }
+}
+
+/// The value that a revert writes back to a custom field: the old value of the batch, checked and made
+/// canonical with the CURRENT definition of the field. The type or the decimal places can be different now.
+/// A value that does not fit the field gives `Conflict`, and the revert writes nothing.
+fn revert_custom_value(
+    lookup: &Lookup,
+    product_id: &str,
+    key: &str,
+    old: &str,
+) -> ApiResult<String> {
+    let Some(def) = lookup.def(key) else {
+        return Ok(old.to_string());
+    };
+    match custom::normalize(def.field_type, def.decimals, old) {
+        Ok(v) => Ok(v.map(|n| n.value).unwrap_or_default()),
+        Err(e) => {
+            let name = lookup
+                .states
+                .get(product_id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            Err(ApiError::Conflict(format!(
+                "The revert puts \"{old}\" back in {label} of {name}, but {label} is now a {kind} field ({e}). \
+                 Change the field back first, or change the value of the product.",
+                label = def.label,
+                kind = type_name(def.field_type),
+                e = e.trim_end_matches('.'),
+            )))
+        }
+    }
+}
+
 /// The products of a batch with a value that is now different from the batch's new value.
 fn changed_after(lookup: &Lookup, changes: &[BulkCellChange]) -> Vec<RevertConflict> {
     let mut out: Vec<RevertConflict> = Vec::new();
     for (pid, cells) in by_product(changes) {
         let columns: Vec<BulkEditColumn> = cells
             .iter()
-            .filter(|c| lookup.current(&pid, &c.column).as_deref() != Some(c.new_value.as_str()))
+            .filter(|c| match lookup.current(&pid, &c.column) {
+                Some(now) => !same_value(lookup, &c.column, &now, &c.new_value),
+                None => true,
+            })
             .map(|c| c.column.clone())
             .collect();
         if !columns.is_empty() {
@@ -1304,6 +1370,61 @@ fn check_revert(
     Ok(())
 }
 
+/// Puts back the stock of one product that a batch changed, with "ADJUST" movements (note "Revert bulk edit").
+/// - Stock that the batch took from a lot goes back to the same lot.
+/// - Stock that the batch added comes off the same lot first. Sales take stock in FEFO order, so that lot can
+///   have less now. The rest comes off the other lots of the product in FEFO order, as a sale takes it.
+///
+/// When negative stock is not allowed and the store has less stock than the revert takes back, the result is
+/// `Conflict` with the quantities, and the revert writes nothing.
+fn revert_stock(
+    tx: &Connection,
+    ctx: &Ctx,
+    batch: &BulkEditBatch,
+    product_id: &str,
+    lookup: &Lookup,
+    source: &AdjustRef,
+) -> ApiResult<()> {
+    let moves: Vec<(Id, Milli)> = query_all(
+        tx,
+        "SELECT lot_id, qty_delta FROM stock_movement WHERE product_id=?1 AND ref_id=?2 ORDER BY at DESC, rowid DESC",
+        params![product_id, batch.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let added: Milli = moves.iter().filter(|m| m.1 > 0).map(|m| m.1).sum();
+    let taken: Milli = moves.iter().filter(|m| m.1 < 0).map(|m| -m.1).sum();
+    if added > taken && !crate::db::org_settings(tx)?.allow_negative_stock {
+        let have = on_hand(tx, &batch.store_id, product_id)?;
+        if have + taken < added {
+            let name = lookup
+                .states
+                .get(product_id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            return Err(ApiError::Conflict(format!(
+                "The revert takes back {} of {name}, but the store has {} now. Adjust the stock first, \
+                 or choose Revert only the unchanged products.",
+                rasidu_core::money::format_qty(added - taken),
+                rasidu_core::money::format_qty(have)
+            )));
+        }
+    }
+    for (lot, delta) in moves.iter().filter(|m| m.1 < 0) {
+        inventory::adjust_stock_tx(tx, ctx, lot, -delta, source)?;
+    }
+    for (lot, delta) in moves.iter().filter(|m| m.1 > 0) {
+        let in_lot = inventory::lot_by_id(tx, lot)?.qty.max(0);
+        let first = (*delta).min(in_lot);
+        if first > 0 {
+            inventory::adjust_stock_tx(tx, ctx, lot, -first, source)?;
+        }
+        if delta - first > 0 {
+            apply_on_hand(tx, ctx, &batch.store_id, product_id, first - delta, source)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn revert_bulk_batch(
     db: &Db,
     ctx: &Ctx,
@@ -1366,12 +1487,18 @@ pub(crate) fn revert_bulk_batch(
                         }
                     }
                     _ => {
-                        if current != c.old_value {
+                        let target = match &c.column {
+                            BulkEditColumn::Custom(key) => {
+                                revert_custom_value(&lookup, &pid, key, &c.old_value)?
+                            }
+                            _ => c.old_value.clone(),
+                        };
+                        if !same_value(&lookup, &c.column, &current, &target) {
                             back.push(BulkCellChange {
                                 product_id: pid.clone(),
                                 column: c.column.clone(),
                                 old_value: current,
-                                new_value: c.old_value.clone(),
+                                new_value: target,
                             });
                         }
                     }
@@ -1384,18 +1511,10 @@ pub(crate) fn revert_bulk_batch(
         for (pid, cells, mut back) in work {
             let refs: Vec<&BulkCellChange> = back.iter().collect();
             write_cells(tx, &pid, &refs, &lookup.defs)?;
-            // Stock: one reverse movement for each movement of the batch, on the same lot.
+            // Stock: reverse movements of the movements of the batch. See `revert_stock`.
             if cells.iter().any(|c| c.column == BulkEditColumn::OnHand) {
                 let before = on_hand(tx, &batch.store_id, &pid)?;
-                let moves: Vec<(Id, Milli)> = query_all(
-                    tx,
-                    "SELECT lot_id, qty_delta FROM stock_movement WHERE product_id=?1 AND ref_id=?2 ORDER BY at DESC, rowid DESC",
-                    params![pid, batch.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                for (lot, delta) in moves {
-                    inventory::adjust_stock_tx(tx, ctx, &lot, -delta, &source)?;
-                }
+                revert_stock(tx, ctx, &batch, &pid, &lookup, &source)?;
                 let after = on_hand(tx, &batch.store_id, &pid)?;
                 if after != before {
                     back.push(BulkCellChange {
@@ -1489,6 +1608,61 @@ fn column_stats(
         }
     }
     (valid, empty, errors)
+}
+
+/// The decimal places (0 to 3) that the number cells of a column need: "1.5" needs 1, "12.250" needs 2.
+/// Cells that are empty, "-", or not a number do not count.
+fn decimals_needed(rows: &[Vec<String>], index: usize) -> u8 {
+    let mut most = 0usize;
+    for row in rows.iter().skip(1) {
+        let text: String = row
+            .get(index)
+            .map(|s| s.trim())
+            .unwrap_or("")
+            .chars()
+            .filter(|c| *c != ',' && *c != ' ')
+            .collect();
+        let digits = text.strip_prefix('-').unwrap_or(&text);
+        let Some((whole, frac)) = digits.split_once('.') else {
+            continue;
+        };
+        if whole.bytes().all(|b| b.is_ascii_digit()) && frac.bytes().all(|b| b.is_ascii_digit()) {
+            most = most.max(frac.trim_end_matches('0').len());
+        }
+    }
+    most.min(usize::from(custom::MAX_DECIMALS)) as u8
+}
+
+/// True when the last change of the Active flag of a product came from a revert (the revert of the import
+/// that made the product).
+fn made_inactive_by_revert(conn: &Connection, product_id: &str) -> ApiResult<bool> {
+    let last: Option<(String, String)> = opt(conn.query_row(
+        "SELECT b.kind, ch.new_value FROM bulk_edit_change ch JOIN bulk_edit_batch b ON b.id=ch.batch_id
+         WHERE ch.product_id=?1 AND ch.column_id=?2 ORDER BY ch.created_at DESC, ch.rowid DESC LIMIT 1",
+        params![product_id, BulkEditColumn::Active.id()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ))?;
+    Ok(last.is_some_and(|(kind, value)| kind == BulkBatchKind::Revert.as_str() && value == "0"))
+}
+
+/// The indexes of the headers of a product CSV that go to a custom field: a header that is the label of a
+/// field (no case), or a "cf:<slug>" header. The preview does not give these columns to a standard field.
+pub(crate) fn custom_header_indexes(
+    conn: &Connection,
+    headers: &[String],
+) -> ApiResult<HashSet<usize>> {
+    let defs = cf::defs(conn, true)?;
+    Ok(headers
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| {
+            let h = h.trim();
+            !h.is_empty()
+                && (custom::key_from_csv_header(h).is_some()
+                    || defs.iter().any(|d| d.label.eq_ignore_ascii_case(h)))
+        })
+        .map(|(i, _)| i)
+        .collect())
 }
 
 /// The custom columns of a product CSV for `import_preview`: each column that no standard field uses.
@@ -1624,6 +1798,12 @@ fn import_tx(
                 unit,
                 decimals,
             } => {
+                // A new number field gets the decimal places that the values of the column need (0 to 3).
+                let decimals = if *field_type == CustomFieldType::Number {
+                    (*decimals).max(decimals_needed(rows, *index))
+                } else {
+                    *decimals
+                };
                 let def = cf::create_def_tx(
                     tx,
                     ctx,
@@ -1631,7 +1811,7 @@ fn import_tx(
                         label: label.clone(),
                         field_type: *field_type,
                         unit: unit.clone(),
-                        decimals: *decimals,
+                        decimals,
                         ..Default::default()
                     },
                 )?;
@@ -1831,6 +2011,19 @@ fn import_tx(
                             column: BulkEditColumn::Custom(def.key.clone()),
                             old_value: String::new(),
                             new_value: v.clone(),
+                        });
+                    }
+                    // A product that an earlier import made, and that the revert of that import made inactive,
+                    // becomes active again. This is the flow "revert the bad import, correct the file, import
+                    // again". The Active cell is in the batch, so a revert of this import makes it inactive again.
+                    if lookup.current(pid, &BulkEditColumn::Active).as_deref() == Some("0")
+                        && made_inactive_by_revert(tx, pid)?
+                    {
+                        changes.push(BulkCellChange {
+                            product_id: pid.clone(),
+                            column: BulkEditColumn::Active,
+                            old_value: String::new(),
+                            new_value: "1".into(),
                         });
                     }
                     // A new SKU is free: a row with a SKU of a product matches that product.

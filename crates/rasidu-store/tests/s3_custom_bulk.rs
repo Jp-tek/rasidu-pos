@@ -1255,7 +1255,335 @@ fn revert_all_does_not_make_a_duplicate_sku_or_a_price_above_the_mrp() {
     assert_eq!(f.p(&b.id).price, 380 * R);
 }
 
+/// A sale of `qty` from one lot: a SALE movement and the lot quantity.
+fn sell(f: &Fx, id: &str, lot: &str, pid: &str, qty: Milli) {
+    let s = &f.ctx.store_id;
+    f.conn
+        .execute_batch(&format!(
+            "INSERT INTO stock_movement(id,at,store_id,lot_id,product_id,reason,qty_delta,created_at,updated_at)
+             VALUES('{id}','{T}','{s}','{lot}','{pid}','SALE',{},'{T}','{T}');
+             UPDATE lot SET qty=qty-{qty} WHERE id='{lot}';",
+            -qty
+        ))
+        .unwrap();
+}
+
+#[test]
+fn revert_takes_added_stock_back_in_fefo_order_after_a_sale() {
+    let f = fx("revert-fefo");
+    let s = f.ctx.store_id.clone();
+    use BulkEditColumn as C;
+    let oil = f.product("Hair Oil", "HO-1", 200 * R, 180 * R);
+    // L1 has 10 and a late expiry. L2 is newer, has 0 and an early expiry, so FEFO sells from L2 first.
+    f.lot("L1", &s, &oil.id, 10_000, "2027-12-31", T);
+    f.lot(
+        "L2",
+        &s,
+        &oil.id,
+        0,
+        "2026-06-30",
+        "2026-02-01T00:00:00.000Z",
+    );
+    let batch =
+        f.be.save_bulk_changes(
+            &f.ctx,
+            request(vec![
+                change(&oil.id, C::OnHand, "10000", "20000"),
+                change(&oil.id, C::Price, "180000000", "170000000"),
+            ]),
+        )
+        .unwrap();
+    // The bulk edit put +10 on the newest lot.
+    assert_eq!((f.lot_qty("L1"), f.lot_qty("L2")), (10_000, 10_000));
+    // A sale of 8 comes off L2.
+    sell(&f, "sale-1", "L2", &oil.id, 8_000);
+    assert_eq!(f.p(&oil.id).stock, 12_000);
+    let revert =
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::All)
+            .unwrap();
+    // 2 come off L2 (all that it has), 8 come off L1. No lot is negative.
+    assert_eq!((f.lot_qty("L1"), f.lot_qty("L2")), (2_000, 0));
+    let p = f.p(&oil.id);
+    assert_eq!((p.stock, p.price), (2_000, 180 * R));
+    let moved: i64 = f.count(&format!(
+        "SELECT COALESCE(SUM(qty_delta),0) FROM stock_movement WHERE ref_id='{}' AND note='Revert bulk edit'",
+        revert.id
+    ));
+    assert_eq!(moved, -10_000);
+
+    // The store has less than the revert takes back: a clear Conflict, and nothing changes.
+    let comb = f.product("Comb", "CO-1", 40 * R, 30 * R);
+    f.lot("L3", &s, &comb.id, 5_000, "", T);
+    let batch =
+        f.be.save_bulk_changes(
+            &f.ctx,
+            request(vec![
+                change(&comb.id, C::OnHand, "5000", "15000"),
+                change(&comb.id, C::Price, "30000000", "25000000"),
+            ]),
+        )
+        .unwrap();
+    sell(&f, "sale-2", "L3", &comb.id, 12_000);
+    let err =
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::All)
+            .unwrap_err();
+    assert!(
+        matches!(&err, ApiError::Conflict(m) if m.contains("takes back 10") && m.contains("has 3")),
+        "{err:?}"
+    );
+    let p = f.p(&comb.id);
+    assert_eq!((p.stock, p.price), (3_000, 25 * R));
+    assert_eq!(
+        f.be.bulk_edit_batch(&f.ctx, &batch.id)
+            .unwrap()
+            .batch
+            .status,
+        BulkBatchStatus::Applied
+    );
+}
+
+#[test]
+fn revert_checks_custom_values_against_the_current_field() {
+    let f = fx("revert-def");
+    let size = f.field("Size", CustomFieldType::Text, false, false);
+    let a = f.product("Shirt", "SH-1", 500 * R, 450 * R);
+    f.set(&a.id, &size, "Large").unwrap();
+    // The bulk edit clears the last value of Size, so the type can change.
+    let batch =
+        f.be.save_bulk_changes(
+            &f.ctx,
+            request(vec![change(&a.id, custom(&size), "Large", "")]),
+        )
+        .unwrap();
+    let mut def = f.be.custom_fields(true).unwrap()[0].clone();
+    assert_eq!(def.used_by, 0);
+    def.field_type = CustomFieldType::Number;
+    f.be.update_custom_field(&f.ctx, def).unwrap();
+    // "Large" is not a number: the revert stops and writes nothing.
+    let err =
+        f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::All)
+            .unwrap_err();
+    assert!(
+        matches!(&err, ApiError::Conflict(m) if m.contains("Large") && m.contains("number field")),
+        "{err:?}"
+    );
+    assert_eq!(f.value(&a.id, &size), "");
+
+    // A number field gets 1 decimal place after the batch. The stored "24" becomes "24.0".
+    let warranty =
+        f.be.create_custom_field(
+            &f.ctx,
+            CustomFieldDef {
+                label: "Warranty".into(),
+                field_type: CustomFieldType::Number,
+                ..CustomFieldDef::default()
+            },
+        )
+        .unwrap();
+    let b = f.product("Kettle", "KE-1", 900 * R, 850 * R);
+    f.set(&b.id, &warranty, "12").unwrap();
+    let batch =
+        f.be.save_bulk_changes(
+            &f.ctx,
+            request(vec![change(&b.id, custom(&warranty), "12", "24")]),
+        )
+        .unwrap();
+    let mut w = warranty.clone();
+    w.decimals = 1;
+    f.be.update_custom_field(&f.ctx, w).unwrap();
+    assert_eq!(f.value(&b.id, &warranty), "24.0");
+    // The value did not change after the batch: "24.0" is "24".
+    let plan = f.be.plan_bulk_revert(&f.ctx, &batch.id).unwrap();
+    assert_eq!((plan.changed_after.len(), plan.unchanged_count), (0, 1));
+    // The revert writes the old value in the form of the current field.
+    f.be.revert_bulk_batch(&f.ctx, &batch.id, RevertMode::OnlyUnchanged)
+        .unwrap();
+    assert_eq!(f.value(&b.id, &warranty), "12.0");
+    let num: Option<i64> = f
+        .conn
+        .query_row(
+            "SELECT num_value FROM product_custom_value WHERE product_id=?1 AND field_id=?2",
+            params![b.id, warranty.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(num, Some(12_000));
+}
+
 // ---------- Import and export ----------
+
+#[test]
+fn import_again_after_a_revert_makes_the_product_active() {
+    let f = fx("reimport");
+    let first = f.csv("first.csv", "name,sku,mrp,price\nComb,COMB-1,20,15\n");
+    let preview = f.be.import_preview("products", &first).unwrap();
+    let done =
+        f.be.import_products_run(
+            &f.ctx,
+            &first,
+            plan_from(&preview, vec![], ImportErrorMode::SkipRows),
+        )
+        .unwrap();
+    f.be.revert_bulk_batch(&f.ctx, &done.batch_id.unwrap(), RevertMode::All)
+        .unwrap();
+    let id: String = f
+        .conn
+        .query_row("SELECT id FROM product WHERE sku='COMB-1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(!f.p(&id).is_active);
+    // Correct the file and import it again.
+    let second = f.csv("second.csv", "name,sku,mrp,price\nComb,COMB-1,20,14\n");
+    let preview = f.be.import_preview("products", &second).unwrap();
+    let again =
+        f.be.import_products_run(
+            &f.ctx,
+            &second,
+            plan_from(&preview, vec![], ImportErrorMode::SkipRows),
+        )
+        .unwrap();
+    assert_eq!((again.created, again.updated), (0, 1));
+    let p = f.p(&id);
+    assert!(p.is_active);
+    assert_eq!(p.price, 14 * R);
+    // The batch records the Active cell, so a revert makes the product inactive again.
+    f.be.revert_bulk_batch(&f.ctx, &again.batch_id.unwrap(), RevertMode::All)
+        .unwrap();
+    assert!(!f.p(&id).is_active);
+    // A product that a person made inactive stays inactive after an import.
+    let mut brush = f.product("Brush", "BR-1", 30 * R, 25 * R);
+    brush.is_active = false;
+    f.be.save_product(&f.ctx, brush.clone()).unwrap();
+    let third = f.csv("third.csv", "name,sku,mrp,price\nBrush,BR-1,30,24\n");
+    let preview = f.be.import_preview("products", &third).unwrap();
+    f.be.import_products_run(
+        &f.ctx,
+        &third,
+        plan_from(&preview, vec![], ImportErrorMode::SkipRows),
+    )
+    .unwrap();
+    let p = f.p(&brush.id);
+    assert_eq!((p.is_active, p.price), (false, 24 * R));
+}
+
+#[test]
+fn preview_keeps_custom_field_headers_out_of_the_standard_fields() {
+    let f = fx("preview-prefix");
+    let hindi = f.field("Name Hindi", CustomFieldType::Text, false, false);
+    let band = f.field("Price band", CustomFieldType::Text, false, false);
+    let csv = f.csv(
+        "prefix.csv",
+        "Name Hindi,name,sku,Price band,cf:extra\nकंघी,Comb,COMB-1,Low,x\n",
+    );
+    let preview = f.be.import_preview("products", &csv).unwrap();
+    let map = |k: &str| {
+        preview
+            .suggested_mapping
+            .iter()
+            .find(|(f, _)| f == k)
+            .and_then(|(_, i)| *i)
+    };
+    assert_eq!(map("name"), Some(1));
+    assert_eq!(map("sku"), Some(2));
+    assert_eq!(map("price"), None);
+    let cols: Vec<(usize, ImportColumnAction)> = preview
+        .custom_columns
+        .iter()
+        .map(|c| (c.column_index, c.suggested.clone()))
+        .collect();
+    assert_eq!(cols[0], (0, ImportColumnAction::Field(hindi.id.clone())));
+    assert_eq!(cols[1], (3, ImportColumnAction::Field(band.id.clone())));
+    assert_eq!(cols[2].0, 4);
+    // A prefix still maps when no field claims the header: "Selling price" goes to price.
+    let csv = f.csv(
+        "loose.csv",
+        "Product name,SKU code,Selling price\nComb,C-1,10\n",
+    );
+    let preview = f.be.import_preview("products", &csv).unwrap();
+    let price = preview
+        .suggested_mapping
+        .iter()
+        .find(|(k, _)| k == "price")
+        .and_then(|(_, i)| *i);
+    assert_eq!(price, Some(2));
+}
+
+#[test]
+fn a_new_number_field_from_an_import_gets_the_decimals_of_its_values() {
+    let f = fx("import-decimals");
+    let csv = f.csv(
+        "weights.csv",
+        "name,sku,Weight\nComb,COMB-1,1.5\nBrush,BR-1,\"1,250.25\"\nGel,GEL-1,3\n",
+    );
+    let preview = f.be.import_preview("products", &csv).unwrap();
+    let plan = plan_from(
+        &preview,
+        vec![(
+            2,
+            ImportColumnAction::NewField {
+                label: "Weight".into(),
+                field_type: CustomFieldType::Number,
+                unit: "kg".into(),
+                decimals: 0,
+            },
+        )],
+        ImportErrorMode::Stop,
+    );
+    let check = f.be.check_product_import(&f.ctx, &csv, &plan).unwrap();
+    assert_eq!(check.error_rows, vec![]);
+    let done = f.be.import_products_run(&f.ctx, &csv, plan).unwrap();
+    assert!(!done.stopped);
+    let def =
+        f.be.custom_fields(true)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.label == "Weight")
+            .unwrap();
+    assert_eq!(def.decimals, 2);
+    let id: String = f
+        .conn
+        .query_row("SELECT id FROM product WHERE sku='COMB-1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(f.value(&id, &def), "1.50");
+}
+
+#[test]
+fn chips_fold_marks_and_the_products_list_finds_all_custom_values() {
+    let f = fx("chips-marks");
+    let shade = f.field("Shade", CustomFieldType::Text, true, false);
+    let size = f.field("Size", CustomFieldType::Text, false, false);
+    let cream = f.product("Face Cream", "FC-1", 300 * R, 280 * R);
+    f.set(&cream.id, &shade, "Crème Brûlée").unwrap();
+    f.set(&cream.id, &size, "XL").unwrap();
+    assert_eq!(f.names("creme"), vec!["Face Cream"]);
+    let chips =
+        f.be.product_pick_chips(&f.ctx, "creme", vec![cream.id.clone()])
+            .unwrap();
+    assert!(
+        chips[0]
+            .chips
+            .iter()
+            .any(|c| c.is_match && c.value == "Crème Brûlée"),
+        "{chips:?}"
+    );
+    // Billing search does not use Size. The products list finds it.
+    assert_eq!(f.names("xl"), Vec::<String>::new());
+    let (list, total) =
+        f.be.search_products_filtered(&f.ctx, "xl", &ProductFilter::default(), 20, 0)
+            .unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(list[0].id, cream.id);
+    // An inactive field does not count.
+    f.be.set_custom_field_active(&f.ctx, &size.id, false)
+        .unwrap();
+    let (_, total) =
+        f.be.search_products_filtered(&f.ctx, "xl", &ProductFilter::default(), 20, 0)
+            .unwrap();
+    assert_eq!(total, 0);
+}
 
 fn plan_from(
     preview: &ImportPreview,

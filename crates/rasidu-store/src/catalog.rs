@@ -359,6 +359,13 @@ pub(crate) fn filter_where(
                 "p.id IN (SELECT m.product_id FROM product_fts JOIN product_fts_map m ON m.id=product_fts.rowid WHERE product_fts MATCH ?{n})"
             ));
         }
+        // The products list also finds a product by the value of any active custom field, also a field that
+        // billing search does not use (the search index holds only the searchable fields).
+        let cv = push(&mut args, Value::Text(q.to_string()));
+        parts.push(format!(
+            "p.id IN (SELECT cv.product_id FROM product_custom_value cv JOIN custom_field_def d ON d.id=cv.field_id
+             WHERE d.is_active=1 AND instr(lower(cv.value), lower(?{cv})) > 0)"
+        ));
         if !q.contains(char::is_whitespace) {
             let lo = push(&mut args, Value::Text(q.to_string()));
             let hi = push(&mut args, Value::Text(format!("{q}\u{10FFFF}")));

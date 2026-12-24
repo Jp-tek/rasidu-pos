@@ -4,6 +4,7 @@ use crate::admin::{date_bounds, to_json};
 use crate::db::{audit, internal, new_id, now, Db};
 use rasidu_api::*;
 use rusqlite::{params, OptionalExtension};
+use std::collections::HashSet;
 
 /// Parses CSV text (RFC 4180: quotes, doubled quotes, CRLF or LF).
 pub(crate) fn parse_csv(text: &str) -> Vec<Vec<String>> {
@@ -76,16 +77,32 @@ pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<I
     let targets = fields(kind)?;
     let rows = read(csv_path)?;
     let headers = rows[0].clone();
+    let normed: Vec<String> = headers.iter().map(|h| norm(h)).collect();
+    // A header that is equal to a target goes to that target. The loose rules below (prefix, "mobile",
+    // "selling") do not take such a header, and do not take a header of a custom field (its label or
+    // "cf:<slug>"). Example: with a field "Name Hindi", the header "Name Hindi" stays a custom column.
+    let mut reserved: HashSet<usize> = targets
+        .iter()
+        .filter_map(|t| normed.iter().position(|h| *h == norm(t)))
+        .collect();
+    if kind == "products" {
+        reserved.extend(db.with_conn(|c| crate::bulk::custom_header_indexes(c, &headers))?);
+    }
     let suggested_mapping: Vec<(String, Option<usize>)> = targets
         .iter()
         .map(|t| {
             let key = norm(t);
-            let idx = headers.iter().position(|h| {
-                let h = norm(h);
-                h == key
-                    || (key == "phone" && h.contains("mobile"))
-                    || (key == "price" && h.contains("selling"))
-                    || (!h.is_empty() && h.starts_with(&key))
+            let idx = normed.iter().position(|h| *h == key).or_else(|| {
+                normed
+                    .iter()
+                    .enumerate()
+                    .find(|(i, h)| {
+                        !reserved.contains(i)
+                            && ((key == "phone" && h.contains("mobile"))
+                                || (key == "price" && h.contains("selling"))
+                                || (!h.is_empty() && h.starts_with(&key)))
+                    })
+                    .map(|(i, _)| i)
             });
             (t.trim_end_matches('*').to_string(), idx)
         })

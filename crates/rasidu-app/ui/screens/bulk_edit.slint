@@ -3,16 +3,18 @@
 //
 // Speed: the cells are plain text. Only the cell that the user edits is an input. The ListView makes
 // only the visible rows, so 1,000 rows scroll well with the software renderer.
-import { ListView } from "std-widgets.slint";
+import { ListView, DatePickerPopup } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { Shell } from "../state.slint";
 import { Icon } from "../icons.slint";
-import { Btn, Muted, FocusRing } from "../components/base.slint";
+import { Btn, IconBtn, Muted, FocusRing } from "../components/base.slint";
 import { MenuList, MenuItem } from "../components/nav.slint";
 import { Banner, EmptyState, Skeleton } from "../components/feedback.slint";
 import { Modal } from "../components/overlays.slint";
 
 // One column. x = left edge in the scrolled part of the row. menu = the header opens the store menu.
-export struct BulkCol { title: string, sub: string, x: length, w: length, right: bool, menu: bool }
+// date = the edit has a date picker button.
+export struct BulkCol { title: string, sub: string, x: length, w: length, right: bool, menu: bool, date: bool }
 // One cell. tone: 0 normal, 1 changed (not saved), 2 error. tick: -1 = text cell, 0 / 1 = tick box.
 export struct BulkCell { text: string, tone: int, tick: int, muted: bool }
 export struct BulkRowView { id: string, name: string, sku: string, cells: [BulkCell] }
@@ -34,6 +36,13 @@ export global BulkEditState {
     in property <int> suggest-index;
     // The problem of the current cell. The grid shows it in a bubble under the cell.
     in property <string> cur-error;
+    // What a screen reader says for the current cell: row, product, column, value, changed, problem.
+    in property <string> cur-a11y;
+    // The date picker of a date cell: the first date, and Rust adds 1 to picker-seq to open it.
+    in property <int> picker-year;
+    in property <int> picker-month;
+    in property <int> picker-day;
+    in property <int> picker-seq;
     in property <int> changes;
     in property <string> changes-text;
     in property <int> errors;
@@ -43,7 +52,8 @@ export global BulkEditState {
     in property <string> banner-action;
     in property <bool> saving;
     // Rust adds 1 to give the focus back to the table, or to scroll the current cell into view.
-    in property <int> focus-seq;
+    // The view also adds 1 to focus-seq when a shell dialog closes (for example Cancel in "Discard the changes?").
+    in-out property <int> focus-seq;
     in property <int> scroll-seq;
     in property <[MenuItem]> column-items;
     in property <[MenuItem]> store-items;
@@ -66,6 +76,10 @@ export global BulkEditState {
     // "save" | "discard" | "stay"
     callback guard(string);
     callback banner-clicked();
+    // The calendar button of a date cell. Rust sets the picker date and opens the picker.
+    callback date-picker-open();
+    // (year, month, day)
+    callback date-picked(int, int, int);
 }
 
 // A button on the dark unsaved bar.
@@ -169,8 +183,17 @@ component Grid inherits Rectangle {
     private property <length> cell-y: root.head-h + BulkEditState.cur-row * root.row-h + lv.content-y;
     private property <int> focus-seq: BulkEditState.focus-seq;
     private property <int> scroll-seq: BulkEditState.scroll-seq;
+    private property <int> picker-seq: BulkEditState.picker-seq;
+    // Esc when no edit is open: the focus goes to the top bar.
+    callback escape();
     public function focus-grid() { fs.focus(); }
-    changed focus-seq => { if (!BulkEditState.editing) { fs.focus(); } }
+    // The table does not take the focus from a dialog that is open over it.
+    changed focus-seq => {
+        if (!BulkEditState.editing && !BulkEditState.guard-open && Shell.modal == "" && !Shell.command-open) {
+            fs.focus();
+        }
+    }
+    changed picker-seq => { picker.show(); }
     // Scrolls so that the current cell is in view. The product column stays on the left.
     changed scroll-seq => {
         if (BulkEditState.cur-row * root.row-h < -lv.content-y) {
@@ -194,9 +217,16 @@ component Grid inherits Rectangle {
     accessible-role: table;
     accessible-label: "Bulk edit table, " + BulkEditState.rows.length + " products. " + BulkEditState.changes-text;
     fs := FocusScope {
+        // The focused table says the current cell: "Row 3 of 6, Shampoo, Price: 429.00, changed".
+        accessible-role: AccessibleRole.text;
+        accessible-label: BulkEditState.cur-a11y;
         init => { self.focus(); }
         key-pressed(e) => {
             if (BulkEditState.key(e.text, e.modifiers.shift, e.modifiers.control)) {
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.escape();
                 return accept;
             }
             return reject;
@@ -238,9 +268,20 @@ component Grid inherits Rectangle {
                     accessible-role: button;
                     accessible-label: "Store of the On hand column: " + c.sub;
                     accessible-action-default => { stores.show(); }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { stores.show(); }
+                    FocusRing { shown: sfs.has-focus; radius: Theme.radius-inner; }
+                    // Tab reaches the store menu. Enter, Space or Down opens it.
+                    sfs := FocusScope {
+                        key-pressed(e) => {
+                            if (e.text == Key.Return || e.text == " " || e.text == Key.DownArrow) {
+                                stores.show();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { stores.show(); }
+                        }
                     }
                 }
                 Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
@@ -303,6 +344,9 @@ component Grid inherits Rectangle {
             for cell[j] in r.cells: Rectangle {
                 x: root.prod-w + BulkEditState.cols[j].x;
                 width: BulkEditState.cols[j].w;
+                accessible-role: AccessibleRole.text;
+                accessible-label: BulkEditState.cols[j].title + ": " + (cell.tick >= 0 ? (cell.tick == 1 ? "ticked" : "not ticked") : cell.text)
+                    + (cell.tone == 2 ? ", problem" : cell.tone == 1 ? ", changed, not saved" : "");
                 background: cell.tone == 2 ? Theme.error-muted : cell.tone == 1 ? Theme.warning-muted : transparent;
                 if cell.tick < 0: Text {
                     x: Theme.s2;
@@ -364,7 +408,7 @@ component Grid inherits Rectangle {
                         // The cell above gives the role, the name and the value.
                         accessible-role: none;
                         x: Theme.s2;
-                        width: parent.width - 2 * Theme.s2;
+                        width: parent.width - 2 * Theme.s2 - (BulkEditState.cols[BulkEditState.cur-col].date ? 28px : 0px);
                         text <=> BulkEditState.edit-text;
                         single-line: true;
                         vertical-alignment: center;
@@ -383,6 +427,16 @@ component Grid inherits Rectangle {
                         }
                         edited => { BulkEditState.edit-changed(self.text); }
                     }
+                }
+                // A date cell: the calendar button opens the date picker.
+                if BulkEditState.cols[BulkEditState.cur-col].date: IconBtn {
+                    x: parent.width - self.width - 2px;
+                    y: (parent.height - self.height) / 2;
+                    icon: "calendar";
+                    label: "Pick the date";
+                    size: 26px;
+                    tip-side: "left";
+                    clicked => { BulkEditState.date-picker-open(); }
                 }
             }
             // The product column stays on the left when the table scrolls sideways.
@@ -437,6 +491,22 @@ component Grid inherits Rectangle {
         }
     }
 
+    // The date picker of a date cell.
+    picker := DatePickerPopup {
+        x: max(0px, min(root.cell-x, root.width - self.width));
+        y: max(0px, min(root.cell-y + root.row-h, root.height - self.height));
+        title: "Pick the date";
+        date: { year: BulkEditState.picker-year, month: BulkEditState.picker-month, day: BulkEditState.picker-day };
+        accepted(d) => {
+            picker.close();
+            BulkEditState.date-picked(d.year, d.month, d.day);
+        }
+        canceled => {
+            picker.close();
+            fs.focus();
+        }
+    }
+
     // The pick list of a Category, Brand or Tax rate cell.
     if BulkEditState.editing && BulkEditState.suggestions.length > 0: Rectangle {
         x: max(root.prod-w, min(root.cell-x, root.width - self.width - Theme.s2));
@@ -487,6 +557,20 @@ export component BulkEditView inherits Rectangle {
     private property <length> prod-w: Theme.compact ? 200px : 230px;
     private property <length> row-h: Theme.compact ? 40px : 46px;
     background: Theme.body;
+    // A shell dialog closed (for example Cancel in "Discard the changes?"). The app frame gives the focus to
+    // its key scope first, so a short timer gives it back to the table after that.
+    private property <string> modal: Shell.modal;
+    changed modal => { if (root.modal == "") { refocus.running = true; } }
+    refocus := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!BulkEditState.guard-open && !BulkEditState.editing && Shell.modal == "") {
+                BulkEditState.focus-seq += 1;
+            }
+        }
+    }
     VerticalLayout {
         // Top bar: back, title, Columns menu, and the unsaved bar.
         Rectangle {
@@ -498,7 +582,7 @@ export component BulkEditView inherits Rectangle {
                 spacing: Theme.s3;
                 VerticalLayout {
                     alignment: center;
-                    Btn { text: "Products"; icon: "arrow-left"; kind: "ghost"; clicked => { BulkEditState.back(); } }
+                    back-btn := Btn { text: "Products"; icon: "arrow-left"; kind: "ghost"; clicked => { BulkEditState.back(); } }
                 }
                 Text {
                     text: BulkEditState.title;
@@ -542,7 +626,7 @@ export component BulkEditView inherits Rectangle {
                                 font-weight: Theme.weight-semibold;
                                 vertical-alignment: center;
                             }
-                            VerticalLayout { alignment: center; BarBtn { text: "Discard"; clicked => { BulkEditState.discard(); } } }
+                            VerticalLayout { alignment: center; BarBtn { text: "Discard"; enabled: !BulkEditState.saving; clicked => { BulkEditState.discard(); } } }
                             VerticalLayout {
                                 alignment: center;
                                 BarBtn {
@@ -588,12 +672,17 @@ export component BulkEditView inherits Rectangle {
             }
             Rectangle {
                 vertical-stretch: 1;
-                if !BulkEditState.loading && BulkEditState.load-error == "" && BulkEditState.rows.length > 0: Grid {
+                // The grid stays during a reload (a column or store change), so the scroll place and the
+                // current cell stay. The loading cover is on top of it.
+                if BulkEditState.load-error == "" && BulkEditState.rows.length > 0: Grid {
                     prod-w: root.prod-w;
                     row-h: root.row-h;
                     head-h: Theme.size-lg + 6px;
+                    escape => { back-btn.focus-button(); }
                 }
                 if BulkEditState.loading: Rectangle {
+                    // This TouchArea stops clicks on the grid under the cover.
+                    TouchArea { }
                     background: Theme.card;
                     border-radius: Theme.radius-container;
                     border-width: Theme.border-width;

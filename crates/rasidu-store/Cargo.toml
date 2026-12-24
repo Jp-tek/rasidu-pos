@@ -13,3 +13,4 @@ rasidu-core = { path = "../rasidu-core" }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 uuid = { version = "1", features = ["v7", "v4"] }
 argon2 = "0.5"
+unicode-normalization = "0.1"

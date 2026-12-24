@@ -285,6 +285,9 @@ pub struct Edit {
     pub text: String,
     /// The highlighted suggestion of a pick column.
     pub pick: usize,
+    /// The user moved the highlight (Up or Down) or clicked a suggestion. Then the highlighted suggestion is
+    /// the value, also when the text is empty. Typing clears it.
+    pub picked: bool,
     /// The input selects all text when it opens (Enter), or puts the cursor at the end (typing).
     pub select_all: bool,
 }
@@ -478,15 +481,20 @@ impl Grid {
         pick: Option<usize>,
     ) -> Result<String, String> {
         let col = &self.cols[c];
-        let weighed = self.rows.get(r).is_some_and(|row| row.weighed);
+        let weighed = self.is_weighed(r);
         match &col.editor {
             Editor::ReadOnly => Err("This cell cannot change.".into()),
             Editor::Pick => {
                 let t = text.trim();
-                if t.is_empty() {
+                // Empty text and no highlighted suggestion = no value.
+                if t.is_empty() && pick.is_none() {
                     return Ok(String::new());
                 }
-                if let Some(o) = col.options.iter().find(|o| o.1.eq_ignore_ascii_case(t)) {
+                if let Some(o) = col
+                    .options
+                    .iter()
+                    .find(|o| !t.is_empty() && o.1.eq_ignore_ascii_case(t))
+                {
                     return Ok(o.0.clone());
                 }
                 let found = self.suggestions_for(c, t);
@@ -519,6 +527,20 @@ impl Grid {
                 cells::parse_custom_cell(*field_type, *decimals, t)
             }
             _ => cells::parse_cell(&col.col, text, weighed),
+        }
+    }
+
+    /// The Weighed value of a row now: the grid value when the Weighed column is in the grid, else the stored
+    /// value. The On hand cell of a weighed product takes 3 decimal places (the same rule as the back end).
+    pub fn is_weighed(&self, r: usize) -> bool {
+        let Some(row) = self.rows.get(r) else {
+            return false;
+        };
+        match self.column_index(&BulkEditColumn::Weighed) {
+            Some(wc) if !self.bad.contains_key(&(r, wc)) => {
+                row.cur.get(wc).is_some_and(|v| v == "1")
+            }
+            _ => row.weighed,
         }
     }
 
@@ -575,8 +597,24 @@ impl Grid {
         match self.cols[c].col {
             BulkEditColumn::Price | BulkEditColumn::Mrp => self.check_price(r),
             BulkEditColumn::Sku => self.check_skus(),
+            BulkEditColumn::Weighed => self.recheck_on_hand(r),
             _ => {}
         }
+    }
+
+    /// The Weighed value of a row changed: the On hand cell is checked again with the new decimal places.
+    fn recheck_on_hand(&mut self, r: usize) {
+        let Some(oc) = self.column_index(&BulkEditColumn::OnHand) else {
+            return;
+        };
+        let text = match self.bad.get(&(r, oc)) {
+            Some((typed, _)) => typed.clone(),
+            None if self.rows[r].cur[oc] != self.rows[r].orig[oc] => {
+                self.format(oc, &self.rows[r].cur[oc]).replace(',', "")
+            }
+            None => return,
+        };
+        self.set_text(r, oc, &text, None);
     }
 
     // ---------- Checks between cells ----------
@@ -784,16 +822,22 @@ impl Grid {
         }
     }
 
-    /// After a save: the current values become the loaded values.
-    pub fn mark_saved(&mut self) {
-        for row in &mut self.rows {
-            row.orig = row.cur.clone();
+    /// After a save: the cells of the saved request get their new value as the loaded value. A cell that the
+    /// user changed again while the save ran keeps its new change (it is not in the database yet).
+    pub fn mark_saved_with(&mut self, saved: &[BulkCellChange]) {
+        for ch in saved {
+            let (Some(r), Some(c)) = (
+                self.rows.iter().position(|row| row.id == ch.product_id),
+                self.column_index(&ch.column),
+            ) else {
+                continue;
+            };
+            self.rows[r].orig[c] = ch.new_value.clone();
+            self.server.remove(&(r, c));
+            self.touch(r, c);
         }
-        self.bad.clear();
-        self.rule.clear();
-        self.server.clear();
         self.hidden_errors.clear();
-        self.edit = None;
+        self.rule.clear();
         self.check_rules();
     }
 
@@ -840,6 +884,10 @@ impl Grid {
         }
     }
 
+    fn is_last_cell(&self) -> bool {
+        self.row + 1 >= self.rows.len() && self.col + 1 >= self.cols.len()
+    }
+
     fn prev(&mut self) {
         if self.col > 0 {
             self.go(self.row, self.col - 1);
@@ -877,6 +925,7 @@ impl Grid {
         self.edit = Some(Edit {
             text,
             pick: 0,
+            picked: false,
             select_all: typed.is_none(),
         });
         self.touch(self.row, self.col);
@@ -887,9 +936,14 @@ impl Grid {
     pub fn commit(&mut self, text: &str) {
         let Some(edit) = self.edit.take() else { return };
         let (r, c) = (self.row, self.col);
-        let pick = self.cols[c].is_pick().then_some(edit.pick);
+        let is_pick = self.cols[c].is_pick();
+        // A pick cell uses the highlighted suggestion when the user chose it, or when there is text to match.
+        let pick = (is_pick && (edit.picked || !text.trim().is_empty())).then_some(edit.pick);
         // No change of the text = no change of the value (a money cell can show "1899.00" for "1,899.00").
-        if text == self.edit_text(r, c) && !self.bad.contains_key(&(r, c)) {
+        if text == self.edit_text(r, c)
+            && !self.bad.contains_key(&(r, c))
+            && !(is_pick && edit.picked)
+        {
             self.touch(r, c);
             return;
         }
@@ -942,6 +996,9 @@ impl Grid {
             Key::Down => self.down(1),
             Key::PageUp => self.up(PAGE_ROWS),
             Key::PageDown => self.down(PAGE_ROWS),
+            // Tab at the last cell and Shift+Tab at the first cell go on: the focus leaves the table.
+            Key::Tab if self.is_last_cell() => return IGNORED,
+            Key::BackTab if self.row == 0 && self.col == 0 => return IGNORED,
             Key::Right | Key::Tab => self.next(),
             Key::Left | Key::BackTab => self.prev(),
             Key::Home => self.go(self.row, 0),
@@ -1011,9 +1068,12 @@ impl Grid {
                 let n = self.suggestions().len();
                 if let Some(e) = self.edit.as_mut() {
                     e.pick = match key {
+                        // The first Down highlights the first suggestion when the text is empty.
+                        Key::Down if !e.picked && e.text.trim().is_empty() => 0,
                         Key::Up => e.pick.saturating_sub(1),
                         _ => (e.pick + 1).min(n.saturating_sub(1)),
                     };
+                    e.picked = n > 0;
                 }
             }
             Key::Up => {
@@ -1042,11 +1102,14 @@ impl Grid {
             if e.text != text {
                 e.text = text.to_string();
                 e.pick = 0;
+                e.picked = false;
             }
         }
     }
 
     /// A click on a cell. A double click starts the edit. A click on the current tick cell toggles it.
+    /// The UI sends a double click as "click, click, double click", so a double click on a tick cell does
+    /// nothing more: the second click toggled it already.
     pub fn click(&mut self, r: usize, c: usize, double: bool) {
         if self.is_empty() {
             return;
@@ -1060,7 +1123,7 @@ impl Grid {
         let same = (r, c) == (self.row, self.col);
         self.go(r, c);
         if self.cols[self.col].is_tick() {
-            if same || double {
+            if same && !double {
                 self.toggle();
             }
         } else if double {
@@ -1068,10 +1131,97 @@ impl Grid {
         }
     }
 
+    /// A click on the product name of a row: the row becomes current in the same column. No value changes.
+    pub fn select_row(&mut self, r: usize) {
+        if self.is_empty() {
+            return;
+        }
+        if let Some(e) = self.edit.clone() {
+            if r == self.row {
+                return;
+            }
+            self.commit(&e.text);
+        }
+        self.go(r, self.col);
+    }
+
+    /// The date of the open edit of a date cell, for the date picker: (year, month, day). Today when the cell
+    /// is empty. `None` when the edit is not on a date cell.
+    pub fn edit_date(&self) -> Option<(i32, u32, u32)> {
+        use chrono::Datelike;
+        let col = self.cols.get(self.col)?;
+        if !matches!(
+            col.editor,
+            Editor::Custom {
+                field_type: CustomFieldType::Date,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let text = match &self.edit {
+            Some(e) => e.text.clone(),
+            None => self
+                .rows
+                .get(self.row)
+                .and_then(|r| r.cur.get(self.col))
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let d = rasidu_core::custom::parse_date(&text)
+            .and_then(|iso| crate::dates::parse_iso(&iso))
+            .or_else(|| crate::dates::parse_user_date(&text, crate::dates::today_local()))
+            .unwrap_or_else(crate::dates::today_local);
+        Some((d.year(), d.month(), d.day()))
+    }
+
+    /// The date picker gave a date: the open edit of the date cell ends with it.
+    pub fn pick_date(&mut self, year: i32, month: u32, day: u32) {
+        if self.edit_date().is_none() {
+            return;
+        }
+        let text = format!("{day:02}/{month:02}/{year:04}");
+        self.commit(&text);
+    }
+
+    /// The text that a screen reader says for the current cell: "Row 3 of 6, Shampoo, Price: 429.00,
+    /// changed, Price is above MRP (400.00)."
+    pub fn describe_current(&self) -> String {
+        let (r, c) = (self.row, self.col);
+        let (Some(row), Some(col)) = (self.rows.get(r), self.cols.get(c)) else {
+            return String::new();
+        };
+        let v = self.view(r, c);
+        let value = if v.tick >= 0 {
+            if v.tick == 1 { "ticked" } else { "not ticked" }.to_string()
+        } else if v.muted {
+            "empty".to_string()
+        } else {
+            v.text
+        };
+        let mut out = format!(
+            "Row {} of {}, {}, {}: {}",
+            r + 1,
+            self.rows.len(),
+            row.name,
+            col.title,
+            value
+        );
+        if self.is_changed(r, c) {
+            out.push_str(", changed, not saved");
+        }
+        if let Some(e) = self.error_at(r, c) {
+            out.push_str(", problem: ");
+            out.push_str(&e);
+        }
+        out
+    }
+
     /// Picks a suggestion with the mouse.
     pub fn pick_suggestion(&mut self, index: usize) {
         if let Some(e) = self.edit.as_mut() {
             e.pick = index;
+            e.picked = true;
             let text = e.text.clone();
             self.commit(&text);
         }
@@ -1101,19 +1251,25 @@ impl Grid {
     }
 }
 
-/// The columns of the "Columns" menu: the standard columns, then the active custom fields.
-/// On hand needs `stock.adjust`.
+/// The columns of the "Columns" menu, in the order of the table: the standard columns, On hand, the active
+/// custom fields, then Weighed and Active (the prototype order). On hand needs `stock.adjust`.
+/// A column that the user adds goes to its place in this order, so the other columns do not move.
 pub fn available_columns(defs: &[CustomFieldDef], can_stock: bool) -> Vec<BulkEditColumn> {
+    let flags = [BulkEditColumn::Weighed, BulkEditColumn::Active];
     let mut out: Vec<BulkEditColumn> = BulkEditColumn::STANDARD
         .iter()
-        .filter(|c| can_stock || **c != BulkEditColumn::OnHand)
+        .filter(|c| !flags.contains(c) && **c != BulkEditColumn::OnHand)
         .cloned()
         .collect();
+    if can_stock {
+        out.push(BulkEditColumn::OnHand);
+    }
     out.extend(
         defs.iter()
             .filter(|d| d.is_active)
             .map(|d| BulkEditColumn::Custom(d.key.clone())),
     );
+    out.extend(flags);
     out
 }
 
@@ -1286,9 +1442,12 @@ mod tests {
         assert_eq!((g.row, g.col), (0, 0));
         press(&mut g, &[Key::End, Key::Last]);
         assert_eq!((g.row, g.col), (2, 8));
-        // The last cell: Tab stays.
-        press(&mut g, &[Key::Tab]);
+        // The last cell: the table does not use Tab, so the focus can leave the table.
+        assert!(!g.key(Key::Tab).handled);
         assert_eq!((g.row, g.col), (2, 8));
+        g.go(0, 0);
+        assert!(!g.key(Key::BackTab).handled);
+        assert!(g.key(Key::Tab).handled);
     }
 
     #[test]
@@ -1483,6 +1642,101 @@ mod tests {
     }
 
     #[test]
+    fn a_pick_from_an_empty_input_takes_the_highlighted_name() {
+        let mut g = grid();
+        // Backspace opens an empty input. Down highlights the first name, Down again the second.
+        g.go(0, 1);
+        g.key(Key::Backspace);
+        assert_eq!(g.suggestions().len(), 3);
+        g.edit_key(Key::Down, "");
+        assert_eq!(g.edit.as_ref().map(|e| (e.pick, e.picked)), Some((0, true)));
+        g.edit_key(Key::Down, "");
+        g.edit_key(Key::Enter, "");
+        assert_eq!(g.rows[0].cur[1], "c2", "Grocery, not an empty category");
+        // A row with no category: a click on a name of the list sets it.
+        g.go(1, 1);
+        g.key(Key::Delete);
+        assert_eq!(g.rows[1].cur[1], "");
+        g.key(Key::Backspace);
+        g.pick_suggestion(2);
+        assert_eq!(g.rows[1].cur[1], "c3");
+        // Enter on an empty input with no highlight clears the category.
+        g.go(2, 1);
+        g.key(Key::Backspace);
+        g.edit_key(Key::Enter, "");
+        assert_eq!(g.rows[2].cur[1], "");
+    }
+
+    #[test]
+    fn on_hand_decimals_follow_the_weighed_value_of_the_grid() {
+        let cols = vec![
+            Column::standard(BulkEditColumn::OnHand, vec![]),
+            Column::standard(BulkEditColumn::Weighed, vec![]),
+        ];
+        let row = |id: &str, weighed: bool| {
+            Row::new(BulkEditRow {
+                product_id: id.into(),
+                name: id.into(),
+                sku: String::new(),
+                is_weighed: weighed,
+                values: vec!["1000".into(), if weighed { "1" } else { "0" }.into()],
+            })
+        };
+        let mut g = Grid::new(cols, vec![row("a", false), row("b", true)]);
+        // Not weighed: 1.255 is an error. Tick Weighed: the same text is good.
+        g.go(0, 0);
+        g.key(Key::Char("1".into()));
+        g.edit_key(Key::Enter, "1.255");
+        assert_eq!(g.error_at(0, 0).as_deref(), Some("Must be a whole number."));
+        g.go(0, 1);
+        g.key(Key::Space);
+        assert_eq!(g.error_at(0, 0), None);
+        assert_eq!(g.rows[0].cur[0], "1255");
+        // Weighed: untick Weighed and the 3 decimals become an error.
+        g.go(1, 0);
+        g.key(Key::Char("2".into()));
+        g.edit_key(Key::Enter, "2.5");
+        assert_eq!(g.error_at(1, 0), None);
+        g.go(1, 1);
+        g.key(Key::Space);
+        assert_eq!(g.error_at(1, 0).as_deref(), Some("Must be a whole number."));
+    }
+
+    #[test]
+    fn a_date_cell_takes_the_date_of_the_picker() {
+        let mut g = Grid::new(
+            vec![Column::custom(&def(
+                "launch",
+                "Launch",
+                CustomFieldType::Date,
+            ))],
+            vec![Row::new(BulkEditRow {
+                product_id: "p1".into(),
+                name: "Soap".into(),
+                sku: String::new(),
+                is_weighed: false,
+                values: vec!["2026-03-12".into()],
+            })],
+        );
+        assert_eq!(g.edit_date(), Some((2026, 3, 12)));
+        g.key(Key::Enter);
+        g.pick_date(2026, 12, 24);
+        assert!(g.edit.is_none());
+        assert_eq!(g.rows[0].cur[0], "2026-12-24");
+        assert!(g
+            .describe_current()
+            .starts_with("Row 1 of 1, Soap, Launch: "));
+        assert!(g.describe_current().ends_with("changed, not saved"));
+        // A picker date for a cell that is not a date does nothing.
+        let mut g = grid();
+        g.go(0, 3);
+        g.key(Key::Enter);
+        assert_eq!(g.edit_date(), None);
+        g.pick_date(2026, 1, 1);
+        assert_eq!(g.rows[0].cur[3], "449000000");
+    }
+
+    #[test]
     fn server_errors_map_to_cells_and_hidden_columns() {
         let mut g = grid();
         g.set_server_errors(&[
@@ -1533,9 +1787,18 @@ mod tests {
         assert_eq!(ch[1].new_value, "40000");
         assert_eq!(summary_text(&g.change_summary()), "Price (1), On hand (1)");
         assert!(g.column_has_changes(3) && !g.column_has_changes(0));
-        g.mark_saved();
-        assert_eq!(g.change_count(), 0);
+        // The user changes the MRP while the save runs. The save marks only the cells that it sent.
+        g.go(1, 2);
+        g.key(Key::Char("5".into()));
+        g.edit_key(Key::Enter, "520");
+        g.mark_saved_with(&ch);
+        assert_eq!(g.change_count(), 1);
+        assert!(g.is_changed(1, 2), "the later change is not saved yet");
         assert_eq!(g.rows[0].orig[3], "429000000");
+        assert_eq!(g.changes()[0].column, BulkEditColumn::Mrp);
+        g.discard();
+        assert_eq!(g.change_count(), 0);
+        g.go(0, 3);
         g.key(Key::Char("1".into()));
         g.edit_key(Key::Enter, "1");
         assert_eq!(g.change_count(), 1);
@@ -1593,6 +1856,18 @@ mod tests {
         );
         g.click(2, 5, false);
         assert_eq!(g.rows[2].cur[5], "0");
+        // A double click arrives as click, click, double click: one toggle in all.
+        g.click(1, 8, false);
+        g.click(1, 8, false);
+        g.click(1, 8, true);
+        assert_eq!(g.rows[1].cur[8], "0");
+        // A click on the product name selects the row in the same column. No value changes.
+        g.go(0, 5);
+        g.select_row(0);
+        g.select_row(2);
+        assert_eq!((g.row, g.col), (2, 5));
+        assert_eq!(g.rows[0].cur[5], "1");
+        assert_eq!(g.rows[2].cur[5], "0");
         let (xs, total) = g.x_positions();
         assert_eq!(xs[1], 130.0);
         assert_eq!(g.column_at(131.0), Some(1));
@@ -1617,6 +1892,24 @@ mod tests {
         assert_eq!(d.last(), Some(&BulkEditColumn::Active));
         let o = ordered(&[BulkEditColumn::Price, BulkEditColumn::Sku], &all);
         assert_eq!(o, vec![BulkEditColumn::Sku, BulkEditColumn::Price]);
+        // The default columns are in the menu order, so an added column does not move the others.
+        let all = available_columns(&defs, true);
+        assert_eq!(ordered(&d, &all), d);
+        let mut more = d.clone();
+        more.push(BulkEditColumn::Category);
+        let o = ordered(&more, &all);
+        assert_eq!(
+            o,
+            vec![
+                BulkEditColumn::Sku,
+                BulkEditColumn::Category,
+                BulkEditColumn::Mrp,
+                BulkEditColumn::Price,
+                BulkEditColumn::OnHand,
+                BulkEditColumn::Custom("custom.colour".into()),
+                BulkEditColumn::Active,
+            ]
+        );
         assert_eq!(
             Column::custom(&def("warranty", "Warranty", CustomFieldType::Number)).title,
             "Warranty (months)"
