@@ -6,6 +6,8 @@
 //! - Thermal receipts in ESC/POS for 58 mm and 80 mm paper (HW-01), with a
 //!   plain text preview of the same layout.
 //! - A printable A4/A5 HTML invoice for the print fallback (HW-02).
+//! - A4/A5 page layout that prints through the printer driver on Windows
+//!   (laser and inkjet printers), with no print dialog.
 //! - The cash drawer kick through the receipt printer (HW-03).
 //! - Barcode and shelf labels in TSPL and ZPL (HW-05).
 //! - The shift close (Z) report.
@@ -16,24 +18,35 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod code128;
 mod error;
 mod escpos;
+mod gdi;
 mod html;
 mod label;
 mod layout;
+mod page;
 mod receipt;
+mod template;
+mod templated;
 pub mod text;
 mod transport;
 mod zreport;
 
 pub use error::DeviceError;
 pub use escpos::{drawer_kick_bytes, drawer_kick_bytes_for, qr_code as escpos_qr_code, DrawerPin};
+pub use gdi::{print_pages, PrintedPaper};
 pub use html::{escape_html, render_invoice_html, render_invoice_html_page, PageSize};
 pub use label::{clean_barcode, is_ean13, render_label_tspl, render_label_zpl, LabelDoc};
 pub use layout::PaperWidth;
+pub use page::{layout_invoice, layout_text, page_mm, Align, Page, PageOp};
 pub use receipt::{
     render_receipt_escpos, render_receipt_text, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax,
 };
+pub use template::{
+    FontSize, FontSpec, HeaderAlign, LineSpacing, MonoImage, ReceiptTemplate, STANDARD_TEMPLATE,
+};
+pub use templated::{layout_invoice_with, render_receipt_escpos_with, render_receipt_text_with};
 pub use transport::{
     list_system_printers, open_html_for_print, send_raw, PrinterTarget, DEFAULT_RAW_PORT,
 };

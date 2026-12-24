@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use rasidu_api::{OrgSettings, PaymentMode, Sale, SaleReturn, Shift, Store};
 use rasidu_devices::{
-    PaperWidth, PrinterTarget, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax, ZModeRow,
-    ZReport,
+    PageSize, PaperWidth, PrinterTarget, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax,
+    ZModeRow, ZReport,
 };
 
 use crate::prefs::Prefs;
@@ -60,6 +60,211 @@ fn paper(prefs: &Prefs) -> PaperWidth {
     } else {
         PaperWidth::Mm80
     }
+}
+
+/// The sheet size when the paper setting is "A4" or "A5" (half an A4 sheet).
+/// `None` = a thermal roll (58 mm or 80 mm).
+pub fn page_size(prefs: &Prefs) -> Option<PageSize> {
+    match prefs.paper.as_str() {
+        "A4" => Some(PageSize::A4),
+        "A5" => Some(PageSize::A5),
+        _ => None,
+    }
+}
+
+fn size_name(size: PageSize) -> &'static str {
+    match size {
+        PageSize::A4 => "A4",
+        PageSize::A5 => "A5",
+    }
+}
+
+/// Prints sheets (A4 or A5) through the printer driver, with no dialog.
+/// A laser or inkjet printer needs this path: it cannot read raw receipt bytes.
+///
+/// The direct print needs a printer name of this computer and Windows.
+/// In other cases, or when the direct print fails, the HTML version opens in
+/// the system print dialog. `prefs.print_dialog` = true always uses the dialog.
+fn print_sheets(
+    prefs: &Prefs,
+    size: PageSize,
+    pages: &[rasidu_devices::Page],
+    html: impl FnOnce() -> String,
+    doc_name: &str,
+) -> Result<String, String> {
+    let dialog = |note: String| {
+        rasidu_devices::open_html_for_print(&html())
+            .map(|_| format!("{note}Opened in the print dialog."))
+            .map_err(|e| format!("{note}The print dialog did not open: {e}"))
+    };
+    if prefs.print_dialog {
+        return dialog(String::new());
+    }
+    match target(prefs) {
+        Some(PrinterTarget::System(name)) if cfg!(windows) => {
+            match rasidu_devices::print_pages(&name, size, pages, doc_name, None) {
+                Ok(paper) => Ok(sheet_message(size, pages.len(), paper)),
+                Err(e) => dialog(format!("The direct print failed ({e}). ")),
+            }
+        }
+        _ => dialog(String::new()),
+    }
+}
+
+/// The message after a direct print. It tells the user when the driver used
+/// other paper than the setting (the driver has no A5 size, for example).
+fn sheet_message(size: PageSize, pages: usize, paper: rasidu_devices::PrintedPaper) -> String {
+    let (w, h) = rasidu_devices::page_mm(size);
+    let sheets = if pages == 1 {
+        "1 sheet".to_string()
+    } else {
+        format!("{pages} sheets")
+    };
+    let mut m = format!("Sent to the printer queue ({sheets}, {}).", size_name(size));
+    let off = (paper.width_mm - w).abs() > 3.0 || (paper.height_mm - h).abs() > 3.0;
+    if off && paper.width_mm > 0.0 {
+        m.push_str(&format!(
+            " Note: the printer driver uses {:.0} x {:.0} mm paper. Set the paper size in the Windows printer settings.",
+            paper.width_mm, paper.height_mm
+        ));
+    }
+    m
+}
+
+/// Prints an invoice or a credit note on A4 or A5 sheets.
+fn print_invoice_sheets(
+    prefs: &Prefs,
+    size: PageSize,
+    doc: &ReceiptDoc,
+    tpl: &rasidu_devices::ReceiptTemplate,
+) -> Result<String, String> {
+    let logo = crate::receipt_format::logo(tpl);
+    let one = rasidu_devices::layout_invoice_with(doc, size, tpl, logo.as_deref());
+    let mut pages = Vec::with_capacity(one.len() * usize::from(tpl.copies.max(1)));
+    for _ in 0..tpl.copies.max(1) {
+        pages.extend(one.iter().cloned());
+    }
+    let name = format!("{} {}", doc.title.trim(), doc.bill_no.trim());
+    print_sheets(
+        prefs,
+        size,
+        &pages,
+        || rasidu_devices::render_invoice_html_page(doc, size),
+        name.trim(),
+    )
+}
+
+/// Prints plain text lines on A4 or A5 sheets (Z report, khata receipt).
+fn print_text_sheets(
+    prefs: &Prefs,
+    size: PageSize,
+    name: &str,
+    lines: &[String],
+) -> Result<String, String> {
+    let pages = rasidu_devices::layout_text(lines, size);
+    print_sheets(prefs, size, &pages, || text_html(lines, size), name)
+}
+
+/// A plain HTML page with the text lines, for the print dialog.
+fn text_html(lines: &[String], size: PageSize) -> String {
+    let body: Vec<String> = lines
+        .iter()
+        .map(|l| rasidu_devices::escape_html(l))
+        .collect();
+    format!(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><style>@page {{ size: {}; margin: 10mm; }} \
+body {{ font-family: 'Courier New', monospace; font-size: 10pt; }}</style></head>\n<body><pre>{}</pre></body></html>\n",
+        size_name(size),
+        body.join("\n")
+    )
+}
+
+/// A sample invoice for the test print on A4 or A5 paper.
+pub fn test_invoice_doc(store_name: &str, when: &str) -> ReceiptDoc {
+    ReceiptDoc {
+        store_name: if store_name.trim().is_empty() {
+            "RASIDU".into()
+        } else {
+            store_name.to_string()
+        },
+        title: "TEST PRINT".into(),
+        bill_no: "TEST-1".into(),
+        date_time: when.to_string(),
+        lines: vec![ReceiptLine {
+            name: "Test item".into(),
+            hsn: "0000".into(),
+            qty_milli: 1000,
+            unit: "pc".into(),
+            mrp: 100_000_000,
+            unit_price: 100_000_000,
+            tax_rate_bps: 0,
+            line_total: 100_000_000,
+            ..ReceiptLine::default()
+        }],
+        subtotal: 100_000_000,
+        taxable_total: 100_000_000,
+        grand_total: 100_000_000,
+        footer_text: "The printer works. This is not a bill.".into(),
+        ..ReceiptDoc::default()
+    }
+}
+
+/// Prints the test page. A4 and A5 paper use the same path as a bill.
+/// Thermal paper gets the short text receipt.
+pub fn print_test(
+    data_dir: &Path,
+    prefs: &Prefs,
+    store_name: &str,
+    lines: &[String],
+    when: &str,
+) -> Result<String, String> {
+    let _ = lines;
+    let tpl = crate::receipt_format::active(data_dir);
+    print_doc_with(data_dir, prefs, &test_invoice_doc(store_name, when), &tpl)
+}
+
+/// Prints a bill document with a template: sheets for A4 and A5, ESC/POS for
+/// thermal paper. It does not open the cash drawer.
+pub fn print_doc_with(
+    data_dir: &Path,
+    prefs: &Prefs,
+    doc: &ReceiptDoc,
+    tpl: &rasidu_devices::ReceiptTemplate,
+) -> Result<String, String> {
+    if let Some(size) = page_size(prefs) {
+        return print_invoice_sheets(prefs, size, doc, tpl);
+    }
+    let width = paper(prefs);
+    let logo = crate::receipt_format::logo(tpl);
+    output(
+        data_dir,
+        prefs,
+        if doc.bill_no.trim().is_empty() {
+            "receipt"
+        } else {
+            doc.bill_no.trim()
+        },
+        &rasidu_devices::render_receipt_escpos_with(doc, width, tpl, logo.as_deref()),
+        &rasidu_devices::render_receipt_text_with(doc, width, tpl),
+    )
+}
+
+/// Adds the UPI payment QR text to a bill when the template shows the QR and
+/// the shop has a UPI ID.
+fn with_upi(
+    mut doc: ReceiptDoc,
+    tpl: &rasidu_devices::ReceiptTemplate,
+    settings: &OrgSettings,
+) -> ReceiptDoc {
+    if tpl.show_upi_qr && !settings.upi_vpa.trim().is_empty() && doc.grand_total > 0 {
+        doc.upi_uri = rasidu_core::upi::upi_uri(
+            settings.upi_vpa.trim(),
+            &settings.org_name,
+            doc.grand_total,
+            &doc.bill_no,
+        );
+    }
+    doc
 }
 
 /// Fills the printer document from a sale.
@@ -191,7 +396,7 @@ fn output(
 ) -> Result<String, String> {
     match target(prefs) {
         Some(t) => rasidu_devices::send_raw(&t, bytes)
-            .map(|_| "Printed.".to_string())
+            .map(|_| "Sent to the printer queue.".to_string())
             .map_err(|e| e.to_string()),
         None => {
             let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
@@ -245,14 +450,18 @@ pub fn print_sale_versioned(
     version: u32,
     reprint: bool,
 ) -> Result<String, String> {
-    let doc = receipt_doc_versioned(sale, settings, store, version);
-    if prefs.paper == "A4" {
-        return rasidu_devices::open_html_for_print(&rasidu_devices::render_invoice_html(&doc))
-            .map(|_| "Invoice opened for print.".to_string())
-            .map_err(|e| e.to_string());
+    let tpl = crate::receipt_format::active(data_dir);
+    let doc = with_upi(
+        receipt_doc_versioned(sale, settings, store, version),
+        &tpl,
+        settings,
+    );
+    if let Some(size) = page_size(prefs) {
+        return print_invoice_sheets(prefs, size, &doc, &tpl);
     }
     let width = paper(prefs);
-    let mut bytes = rasidu_devices::render_receipt_escpos(&doc, width);
+    let logo = crate::receipt_format::logo(&tpl);
+    let mut bytes = rasidu_devices::render_receipt_escpos_with(&doc, width, &tpl, logo.as_deref());
     if !reprint && sale.payments.iter().any(|p| p.mode == PaymentMode::Cash) {
         bytes.extend(rasidu_devices::drawer_kick_bytes());
     }
@@ -261,7 +470,7 @@ pub fn print_sale_versioned(
         prefs,
         &sale.bill_no,
         &bytes,
-        &rasidu_devices::render_receipt_text(&doc, width),
+        &rasidu_devices::render_receipt_text_with(&doc, width, &tpl),
     )
 }
 
@@ -314,19 +523,8 @@ pub fn print_credit_note(
     store: Option<&Store>,
 ) -> Result<String, String> {
     let doc = credit_note_doc(ret, settings, store);
-    if prefs.paper == "A4" {
-        return rasidu_devices::open_html_for_print(&rasidu_devices::render_invoice_html(&doc))
-            .map(|_| "Credit note opened for print.".to_string())
-            .map_err(|e| e.to_string());
-    }
-    let width = paper(prefs);
-    output(
-        data_dir,
-        prefs,
-        &ret.credit_note_no,
-        &rasidu_devices::render_receipt_escpos(&doc, width),
-        &rasidu_devices::render_receipt_text(&doc, width),
-    )
+    let tpl = crate::receipt_format::active(data_dir);
+    print_doc_with(data_dir, prefs, &doc, &tpl)
 }
 
 /// Fills the Z-report document from a shift. The shift can be open (a preview) or closed.
@@ -397,6 +595,11 @@ pub fn print_z(
     footer: &str,
 ) -> Result<String, String> {
     let z = z_doc(shift, store_name, footer);
+    if let (Some(size), Some(_)) = (page_size(prefs), target(prefs)) {
+        let text = rasidu_devices::render_zreport_text(&z, PaperWidth::Mm80);
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        return print_text_sheets(prefs, size, &format!("Z report {}", z.shift_no), &lines);
+    }
     let width = paper(prefs);
     output(
         data_dir,
@@ -458,6 +661,11 @@ pub fn print_lines(
     name: &str,
     lines: &[String],
 ) -> Result<String, String> {
+    if let Some(size) = page_size(prefs) {
+        if target(prefs).is_some() {
+            return print_text_sheets(prefs, size, name, lines);
+        }
+    }
     let mut text = lines.join("\n");
     text.push_str("\n\n\n\n");
     output(data_dir, prefs, name, text.as_bytes(), &lines.join("\n"))
@@ -500,6 +708,44 @@ mod tests {
     fn kv_pads_to_width() {
         assert_eq!(kv(10, "ab", "cd"), "ab      cd");
         assert_eq!(kv(3, "abc", "def"), "abc def");
+    }
+
+    #[test]
+    fn sheet_paper_settings() {
+        let p = |paper: &str| Prefs {
+            paper: paper.into(),
+            ..Prefs::default()
+        };
+        assert_eq!(page_size(&p("A4")), Some(PageSize::A4));
+        assert_eq!(page_size(&p("A5")), Some(PageSize::A5));
+        assert_eq!(page_size(&p("80")), None);
+        assert_eq!(page_size(&p("")), None);
+    }
+
+    #[test]
+    fn sheet_message_warns_on_other_paper() {
+        let ok = rasidu_devices::PrintedPaper {
+            width_mm: 148.2,
+            height_mm: 209.9,
+        };
+        let m = sheet_message(PageSize::A5, 1, ok);
+        assert_eq!(m, "Sent to the printer queue (1 sheet, A5).");
+        let a4 = rasidu_devices::PrintedPaper {
+            width_mm: 210.0,
+            height_mm: 297.0,
+        };
+        let m = sheet_message(PageSize::A5, 2, a4);
+        assert!(
+            m.starts_with("Sent to the printer queue (2 sheets, A5). Note:"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn test_page_is_a_full_invoice() {
+        let pages =
+            rasidu_devices::layout_invoice(&test_invoice_doc("Shop", "28-11-2026"), PageSize::A5);
+        assert_eq!(pages.len(), 1);
     }
 
     #[test]

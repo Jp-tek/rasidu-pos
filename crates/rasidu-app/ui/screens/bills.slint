@@ -799,7 +799,7 @@ export component BillsScreen inherits Rectangle {
             SplitButton {
                 text: "Print";
                 icon: "printer";
-                items: [{ id: "print-thermal", label: "Thermal receipt", icon: "receipt-text" }, { id: "print-a4", label: "A4 invoice", icon: "file-text" }];
+                items: [{ id: "print-thermal", label: "Thermal receipt", icon: "receipt-text" }, { id: "print-a4", label: "A4 / A5 invoice", icon: "file-text" }];
                 clicked => { BillsState.detail-action("print"); }
                 picked(id) => { BillsState.detail-action(id); }
             }

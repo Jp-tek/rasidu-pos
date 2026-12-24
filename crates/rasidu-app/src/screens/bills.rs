@@ -788,8 +788,10 @@ fn print(paper: Option<&str>) {
     let Some((sale, version)) = st(|s| s.sale.clone().map(|x| (x, s.version))) else { return };
     let (mut prefs, settings, store) = with(|s| (s.prefs.clone(), s.settings.clone(), s.store.clone()));
     match paper {
-        Some("A4") => prefs.paper = "A4".into(),
-        Some(_) if prefs.paper == "A4" => prefs.paper = "80".into(),
+        // "A4 invoice" keeps an A5 setting: both are sheet sizes of the same printer.
+        Some("A4") if prefs.paper != "A5" => prefs.paper = "A4".into(),
+        Some("A4") => {}
+        Some(_) if prefs.paper == "A4" || prefs.paper == "A5" => prefs.paper = "80".into(),
         _ => {}
     }
     let dir = data_dir();

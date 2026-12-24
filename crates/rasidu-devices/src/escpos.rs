@@ -36,6 +36,85 @@ pub(crate) fn size(size: Size) -> [u8; 3] {
     [0x1D, 0x21, n]
 }
 
+/// ESC 3 n: line spacing in dots.
+pub fn line_spacing(dots: u8) -> [u8; 3] {
+    [0x1B, 0x33, dots]
+}
+
+/// The most rows of one GS v 0 command. Some printers have a small buffer.
+const RASTER_BAND_ROWS: u32 = 128;
+
+/// GS v 0: prints a raster image. Tall images go in bands of 128 rows.
+/// Returns an empty vector for an image that is not valid.
+pub fn raster(image: &crate::template::MonoImage) -> Vec<u8> {
+    if !image.is_valid() {
+        return Vec::new();
+    }
+    let rb = image.row_bytes();
+    let mut out = Vec::with_capacity(image.bits.len() + 16);
+    let mut y = 0u32;
+    while y < image.height {
+        let rows = (image.height - y).min(RASTER_BAND_ROWS);
+        out.extend_from_slice(&[
+            0x1D,
+            0x76,
+            0x30,
+            0x00,
+            (rb & 0xFF) as u8,
+            ((rb >> 8) & 0xFF) as u8,
+            (rows & 0xFF) as u8,
+            ((rows >> 8) & 0xFF) as u8,
+        ]);
+        let start = y as usize * rb;
+        let end = start + rows as usize * rb;
+        out.extend_from_slice(&image.bits[start..end]);
+        y += rows;
+    }
+    out
+}
+
+/// The CODE128 data characters that this crate sends: printable ASCII except "{"
+/// (the code set escape of ESC/POS).
+pub fn code128_data(data: &str) -> String {
+    data.chars()
+        .filter(|c| (' '..='~').contains(c) && *c != '{')
+        .take(60)
+        .collect()
+}
+
+/// GS k 73: a CODE128 barcode (code set B) with the text under it.
+/// The module width is 2 dots when the barcode fits `dots`, else 1 dot.
+/// Returns an empty vector for empty data.
+pub fn code128(data: &str, dots: u32) -> Vec<u8> {
+    let d = code128_data(data);
+    if d.is_empty() {
+        return Vec::new();
+    }
+    // Start, data, check and stop symbols are 11 modules each; the stop has 2 more.
+    let modules = 11 * (d.len() as u32 + 3) + 2 + 20;
+    let module_w: u8 = if modules * 2 <= dots { 2 } else { 1 };
+    let mut out = vec![
+        0x1D,
+        0x68,
+        60, // GS h: height 60 dots
+        0x1D,
+        0x77,
+        module_w, // GS w: module width
+        0x1D,
+        0x48,
+        0x02, // GS H 2: text under the barcode
+        0x1D,
+        0x6B,
+        73, // GS k m=73: CODE128
+        (d.len() + 2) as u8,
+        b'{',
+        b'B',
+    ];
+    out.extend_from_slice(d.as_bytes());
+    out.push(LF);
+    out
+}
+
 /// ESC d n: print and feed n lines.
 pub fn feed(lines: u8) -> [u8; 3] {
     [0x1B, 0x64, lines]

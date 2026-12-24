@@ -1,0 +1,202 @@
+// Settings > Receipt format: templates of the printed bill, with a live preview.
+// Controller: src/receipt_format.rs.
+import { Theme } from "../theme.slint";
+import { Btn, Muted, Surface } from "../components/base.slint";
+import { TextField, Select, Switch } from "../components/inputs.slint";
+import { FormRow } from "../components/form.slint";
+import { Banner } from "../components/feedback.slint";
+import { Dropdown } from "../components/page.slint";
+import { MenuItem } from "../components/nav.slint";
+
+// One option. kind: 0 = switch, 1 = choice, 2 = text, 3 = text size (choice + bold).
+export struct RfField { key: string, label: string, help: string, kind: int, checked: bool, value: string, options: [string] }
+export struct RfGroup { title: string, fields: [RfField] }
+// One drawing of the sheet preview. kind: 0 = text, 1 = line, 2 = fill, 3 = image. Positions in px.
+export struct RfOp { kind: int, x: float, y: float, w: float, h: float, text: string, size: float, bold: bool, mono: bool, align: int, shade: color, img: image }
+
+export global ReceiptFormatState {
+    in property <[MenuItem]> templates;
+    in property <string> current;
+    in property <bool> is-default;
+    in property <bool> read-only;
+    in property <[RfGroup]> groups;
+    in property <string> logo-error;
+    in-out property <string> new-name;
+    in-out property <string> preview-paper;
+    in property <bool> sheet;
+    in property <string> preview-text;
+    in property <[RfOp]> preview-ops;
+    in property <float> sheet-height;
+    callback pick(string);
+    callback field(string, string);
+    callback action(string);
+    callback set-preview(string);
+}
+
+component Group inherits Surface {
+    in property <RfGroup> group;
+    in property <bool> read-only;
+    min-height: lay.min-height;
+    accessible-role: groupbox;
+    accessible-label: root.group.title;
+    lay := VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        padding-top: Theme.s1;
+        Text {
+            height: 30px;
+            text: root.group.title;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+        for f in root.group.fields: FormRow {
+            label: f.label;
+            help: f.help;
+            control-width: f.kind == 2 ? 300px : 280px;
+            if f.kind == 0: HorizontalLayout {
+                alignment: end;
+                Switch { label: f.label; checked: f.checked; enabled: !root.read-only; toggled(v) => { ReceiptFormatState.field(f.key, v ? "on" : "off"); } }
+            }
+            if f.kind == 1: Select { label: f.label; options: f.options; value: f.value; selected(v) => { if (!root.read-only) { ReceiptFormatState.field(f.key, v); } } }
+            if f.kind == 2: TextField { label: f.label; text: f.value; enabled: !root.read-only; edited => { ReceiptFormatState.field(f.key, self.text); } }
+            if f.kind == 3: HorizontalLayout {
+                spacing: Theme.s2;
+                Select { label: f.label + " size"; options: f.options; value: f.value; selected(v) => { if (!root.read-only) { ReceiptFormatState.field(f.key + ".size", v); } } }
+                VerticalLayout {
+                    alignment: center;
+                    Switch { label: f.label + " bold"; checked: f.checked; enabled: !root.read-only; toggled(v) => { ReceiptFormatState.field(f.key + ".bold", v ? "on" : "off"); } }
+                }
+                Text { text: "Bold"; color: Theme.text-secondary; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+export component ReceiptFormatPage inherits HorizontalLayout {
+    spacing: Theme.gap;
+
+    // The options.
+    Flickable {
+        horizontal-stretch: 1;
+        content-width: self.width;
+        content-height: form.preferred-height;
+        form := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.gap;
+            alignment: start;
+            Surface {
+                min-height: head.min-height;
+                head := VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        Text { text: "Format"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                        Dropdown {
+                            label: "Receipt format";
+                            items: ReceiptFormatState.templates;
+                            text: ReceiptFormatState.current + (ReceiptFormatState.is-default ? " (default)" : "");
+                            picked(id) => { ReceiptFormatState.pick(id); }
+                        }
+                        Btn { text: "Use for bills"; icon: "check"; enabled: !ReceiptFormatState.is-default; clicked => { ReceiptFormatState.action("default"); } }
+                        Btn { text: "Print a test"; icon: "printer"; clicked => { ReceiptFormatState.action("test"); } }
+                    }
+                    TextField { label: "Name of a new format"; placeholder: "Name for a new format or a rename (optional)"; text <=> ReceiptFormatState.new-name; }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: start;
+                        Btn { text: "New"; icon: "plus"; clicked => { ReceiptFormatState.action("new"); } }
+                        Btn { text: "Duplicate"; icon: "copy"; clicked => { ReceiptFormatState.action("duplicate"); } }
+                        Btn { text: "Rename"; icon: "pencil"; enabled: !ReceiptFormatState.read-only; clicked => { ReceiptFormatState.action("rename"); } }
+                        Btn { text: "Delete"; icon: "trash"; enabled: !ReceiptFormatState.read-only; clicked => { ReceiptFormatState.action("delete"); } }
+                    }
+                    if ReceiptFormatState.read-only: Banner { tone: 1; text: "Standard is the built-in format. It cannot change. Click Duplicate to make your own format, then change it."; }
+                    if ReceiptFormatState.logo-error != "": Banner { tone: 2; text: ReceiptFormatState.logo-error; }
+                }
+            }
+            for g in ReceiptFormatState.groups: Group { group: g; read-only: ReceiptFormatState.read-only; }
+        }
+    }
+
+    // The preview.
+    Surface {
+        width: 420px;
+        VerticalLayout {
+            padding: Theme.card-padding;
+            spacing: Theme.s2;
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Text { text: "Preview"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-stretch: 1; }
+                Select { label: "Preview paper"; options: ["58", "80", "A5", "A4"]; value: ReceiptFormatState.preview-paper; selected(v) => { ReceiptFormatState.set-preview(v); } }
+            }
+            Muted { text: "A sample bill. Bills print with the format marked (default)."; wrap: word-wrap; }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.muted;
+                border-radius: Theme.radius-element;
+                clip: true;
+                if !ReceiptFormatState.sheet: Flickable {
+                    content-height: thermal.preferred-height + 24px;
+                    content-width: self.width;
+                    Rectangle {
+                        x: (parent.width - thermal.preferred-width - 24px) / 2;
+                        y: 8px;
+                        width: thermal.preferred-width + 24px;
+                        height: thermal.preferred-height + 16px;
+                        background: #ffffff;
+                        drop-shadow-blur: 4px;
+                        drop-shadow-color: #00000030;
+                        thermal := Text {
+                            x: 12px;
+                            y: 8px;
+                            text: ReceiptFormatState.preview-text;
+                            font-family: "Courier New";
+                            font-size: ReceiptFormatState.preview-paper == "58" ? 11px : 7.4px;
+                            color: #000000;
+                            accessible-role: text;
+                            accessible-label: "Receipt preview";
+                        }
+                    }
+                }
+                if ReceiptFormatState.sheet: Flickable {
+                    content-height: ReceiptFormatState.sheet-height * 1px + 16px;
+                    content-width: self.width;
+                    Rectangle {
+                        x: (parent.width - 380px) / 2;
+                        y: 8px;
+                        width: 380px;
+                        height: ReceiptFormatState.sheet-height * 1px;
+                        accessible-role: image;
+                        accessible-label: "Bill preview";
+                        for op in ReceiptFormatState.preview-ops: Rectangle {
+                            x: op.x * 1px;
+                            y: op.y * 1px;
+                            width: op.w * 1px;
+                            height: op.h * 1px;
+                            background: op.kind == 1 || op.kind == 2 ? op.shade : transparent;
+                            if op.kind == 0: Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: op.text;
+                                font-size: max(4px, op.size * 1px);
+                                font-weight: op.bold ? 700 : 400;
+                                font-family: op.mono ? "Courier New" : "Arial";
+                                color: #000000;
+                                overflow: elide;
+                                vertical-alignment: top;
+                                horizontal-alignment: op.align == 1 ? center : op.align == 2 ? right : left;
+                            }
+                            if op.kind == 3: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: op.img;
+                                image-fit: fill;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

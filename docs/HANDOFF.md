@@ -8,6 +8,24 @@
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
+## A4 and A5 sheet printing (2026-11-28)
+
+- Paper = A4 or A5 (half an A4 sheet) prints bills, credit notes, the Z report, khata receipts and the test print through the printer driver (Windows GDI). No browser and no print dialog open.
+- This path is for laser and inkjet printers, for example the Canon LBP6030. These printers cannot read ESC/POS or TSPL bytes.
+- The app sets the paper size in the driver settings (DEVMODE). When the driver uses other paper, the message tells the user.
+- When the direct print fails, or the printer is not a printer name of the computer, the invoice opens in the print dialog. The "Show the print dialog" switch always uses the dialog.
+- Code: `crates/rasidu-devices/src/page.rs` (layout), `gdi.rs` (Windows print), `examples/page_print.rs` (manual test), `crates/rasidu-app/src/print_wiring.rs`.
+- Tested: unit tests, and a Wine print to a PostScript test printer (A5 = 148 x 210 mm, A4, and a 3-sheet bill). Not tested: a real Canon printer.
+
+## Receipt formats (2026-11-28)
+
+- Settings > Receipt format: templates of the printed bill for 58 mm, 80 mm, A5 and A4, with a live preview.
+- "Standard" is built in and gives the old output byte for byte (golden tests in `crates/rasidu-devices/tests/golden`). Users duplicate it to make their own formats.
+- The templates are in `<data dir>/receipt_templates.json` on each computer. They do not sync.
+- Options: header parts, logo (PNG/JPG), bill details, item columns, sections, UPI QR, bill barcode (CODE128), text size and bold per part, line spacing, margins, characters per line, copies, feed and cut.
+- Code: `crates/rasidu-devices/src/template.rs`, `templated.rs`, `code128.rs`, `crates/rasidu-app/src/receipt_format.rs`, `ui/screens/receipt_format.slint`.
+- The HTML print-dialog fallback does not use the template.
+
 ## Open items from the second audit
 
 - P2: at 1024x768 the pick panel covers the cart columns.

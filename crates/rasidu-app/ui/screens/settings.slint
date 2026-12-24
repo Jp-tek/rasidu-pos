@@ -10,6 +10,7 @@ import { Card, KeyValueList, KeyValueItem } from "../components/card.slint";
 import { FormRow, DateField } from "../components/form.slint";
 import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec, RowAction } from "../components/data_table.slint";
+import { ReceiptFormatPage } from "receipt_format.slint";
 
 export struct SettingsNav { id: string, label: string, icon: string, text: string }
 // One store in the user form.
@@ -74,6 +75,7 @@ export global SettingsState {
     // Printers
     in-out property <string> printer;
     in-out property <string> paper;
+    in-out property <bool> print-dialog;
     in-out property <string> label-printer;
     in-out property <string> label-lang;
     in property <string> printers-found;
@@ -535,13 +537,20 @@ export component SettingsScreen inherits Rectangle {
                         }
                         FormRow {
                             label: "Paper";
-                            help: "58 mm and 80 mm are thermal rolls. A4 opens the invoice in the system print dialog.";
+                            help: "58 and 80 are thermal rolls (mm). A4 and A5 (half an A4 sheet) are for laser and inkjet printers. They print through the printer driver.";
                             control-width: 220px;
-                            Select { label: "Paper"; options: ["58", "80", "A4"]; value: SettingsState.paper; selected(v) => { SettingsState.paper = v; SettingsState.dirty = true; } }
+                            Select { label: "Paper"; options: ["58", "80", "A5", "A4"]; value: SettingsState.paper; selected(v) => { SettingsState.paper = v; SettingsState.dirty = true; } }
                         }
+                        if SettingsState.paper == "A4" || SettingsState.paper == "A5": FormRow {
+                            label: "Print dialog";
+                            help: "Off: bills print directly on the printer above, with no dialog (Windows). On: each bill opens in the system print dialog.";
+                            control-width: 220px;
+                            HorizontalLayout { alignment: end; Switch { label: "Show the print dialog"; checked: SettingsState.print-dialog; toggled(v) => { SettingsState.print-dialog = v; SettingsState.dirty = true; } } }
+                        }
+                        Banner { tone: 4; text: "Laser and inkjet printers (for example Canon LBP or HP LaserJet) cannot print 58 mm or 80 mm receipts or labels. For these printers, set Paper to A4 or A5. For half an A4 sheet, use A5 and set A5 in the Windows printer settings too."; }
                         FormRow {
                             label: "Test";
-                            help: "Prints a short test receipt with the saved settings.";
+                            help: "Prints a test with the saved settings. A4 and A5 print a sample invoice through the printer driver.";
                             control-width: 220px;
                             HorizontalLayout { alignment: end; Btn { text: "Print a test receipt"; icon: "printer"; enabled: !SettingsState.dirty; clicked => { SettingsState.action("test-receipt", ""); } } }
                         }
@@ -550,7 +559,7 @@ export component SettingsScreen inherits Rectangle {
                         title: "Label printer";
                         FormRow {
                             label: "Printer";
-                            help: "The printer for product labels. Empty = save label commands to files.";
+                            help: "A TSC or Zebra label printer. Empty = save label commands to files. A laser printer cannot print TSPL or ZPL labels.";
                             TextField { text <=> SettingsState.label-printer; label: "Label printer"; placeholder: "Save to files"; edited => { SettingsState.dirty = true; } }
                         }
                         FormRow {
@@ -568,6 +577,8 @@ export component SettingsScreen inherits Rectangle {
                     }
                     if SettingsState.printers-found != "": Banner { tone: 1; text: "Printers of this computer: " + SettingsState.printers-found; }
                 }
+
+                if SettingsState.section == "receipt": ReceiptFormatPage { vertical-stretch: 1; }
 
                 if SettingsState.section == "backup": FormPage {
                     FormCard {

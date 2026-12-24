@@ -30,6 +30,7 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "users", label: "Users and roles", icon: "users", description: "Who can sign in, and what each role can do.", words: "user role owner manager cashier accountant password pin permission staff", admin: true },
     Section { id: "taxes", label: "Tax rates", icon: "badge-percent", description: "GST and cess rates for products.", words: "tax gst cess rate hsn percent", admin: true },
     Section { id: "printers", label: "Printers", icon: "printer", description: "Receipt printer, label printer and paper width.", words: "printer receipt label paper 58 80 a4 thermal tspl zpl test print drawer", admin: false },
+    Section { id: "receipt", label: "Receipt format", icon: "file-text", description: "What a bill shows and how it looks, with a live preview.", words: "receipt bill invoice format template layout logo columns font size bold footer header copies qr barcode a5 a4 58 80", admin: true },
     Section { id: "backup", label: "Backup and integrity", icon: "database", description: "Copy the data to a file, and check that the records agree.", words: "backup back up restore copy integrity check data folder database", admin: true },
     Section { id: "sync", label: "Sync", icon: "cloud", description: "Send a copy of the data to your own database.", words: "sync cloud postgres mysql mongodb sql server connection schedule consent", admin: true },
     Section { id: "import", label: "Import", icon: "file-up", description: "Bring in products, stock, customers or suppliers from a CSV file.", words: "import csv file products opening stock customers suppliers excel", admin: true },
@@ -182,6 +183,7 @@ fn fill_printers(ui: &AppWindow) {
     let p = with(|s| s.prefs.clone());
     st.set_printer(p.printer.as_str().into());
     st.set_paper(if p.paper.is_empty() { "80".into() } else { p.paper.as_str().into() });
+    st.set_print_dialog(p.print_dialog);
     st.set_label_printer(p.label_printer.as_str().into());
     st.set_label_lang(if p.label_lang == "ZPL" { "ZPL".into() } else { "TSPL".into() });
     st.set_dirty(false);
@@ -337,6 +339,7 @@ fn load_section(ui: &AppWindow, id: &str) {
                 ui.global::<SettingsState>().set_printers_found(found.join(", ").into());
             });
         }
+        "receipt" => crate::receipt_format::show(ui),
         "backup" => fill_backup(ui),
         "sync" => load_sync(ui),
         "import" => {
@@ -484,9 +487,11 @@ fn save(ui: &AppWindow) {
     let st = ui.global::<SettingsState>();
     if st.get_section() == "printers" {
         let (printer, paper, label_printer, label_lang) = (st.get_printer().trim().to_string(), st.get_paper().to_string(), st.get_label_printer().trim().to_string(), st.get_label_lang().to_string());
+        let print_dialog = st.get_print_dialog();
         shell::update_prefs(ui, |p| {
             p.printer = printer;
             p.paper = paper;
+            p.print_dialog = print_dialog;
             p.label_printer = label_printer;
             p.label_lang = label_lang;
         });
@@ -1086,9 +1091,10 @@ fn action(ui: &AppWindow, id: &str, arg: &str) {
             }
         }
         "test-receipt" => {
-            let (dir, prefs) = (data_dir(), with(|s| s.prefs.clone()));
+            let (dir, prefs, store) = (data_dir(), with(|s| s.prefs.clone()), with(|s| s.settings.org_name.clone()));
+            let when = dates::fmt_date_time(&chrono::Local::now().to_rfc3339());
             bg_slow(
-                move || print_wiring::print_lines(&dir, &prefs, "test-receipt", &test_lines("receipt")),
+                move || print_wiring::print_test(&dir, &prefs, &store, &test_lines("receipt"), &when),
                 |ui, r| match r {
                     Ok(m) => toast(ui, &format!("Test receipt: {m}"), 3),
                     Err(e) => toast(ui, &format!("The test receipt did not print: {e}"), 2),

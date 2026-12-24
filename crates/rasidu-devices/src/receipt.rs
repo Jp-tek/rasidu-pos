@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::escpos;
-use crate::layout::{to_escpos, to_text, Layout, PaperWidth, Style};
+use crate::layout::{to_escpos, to_text, Layout, PaperWidth, Size, Style};
+use crate::template::{FontSize, FontSpec, HeaderAlign, MonoImage, ReceiptTemplate};
 use crate::text::{
     format_bps, format_money, format_money_signed, format_qty, sanitize, sanitize_lines, wrap,
     wrap_hanging, Align,
@@ -128,49 +129,131 @@ fn qty_text(line: &ReceiptLine) -> String {
     }
 }
 
-fn push_labeled(l: &mut Layout, label: &str, value: &str) {
+fn push_labeled(l: &mut Layout, label: &str, value: &str, style: Style) {
     let v = sanitize(value);
     if !v.is_empty() {
-        let w = l.width();
+        let w = l.width_for(style);
         let lines = wrap_hanging(&format!("{label}: {v}"), w, 2);
-        l.lines(lines, Style::NORMAL);
+        l.lines(lines, style);
+    }
+}
+
+/// The thermal style of a template font.
+/// Thermal fonts are fixed: Small and Normal are normal size, Large is double height,
+/// and Extra large is double size.
+pub(crate) fn thermal_style(f: FontSpec) -> Style {
+    let size = match f.size {
+        FontSize::Small | FontSize::Normal => Size::Normal,
+        FontSize::Large => Size::Tall,
+        FontSize::XLarge => Size::Double,
+    };
+    Style { bold: f.bold, size }
+}
+
+/// The characters on one thermal line for the template.
+pub(crate) fn thermal_chars(width: PaperWidth, tpl: &ReceiptTemplate) -> usize {
+    let custom = match width {
+        PaperWidth::Mm58 => tpl.chars_58,
+        PaperWidth::Mm80 => tpl.chars_80,
+    };
+    if custom == 0 {
+        width.chars()
+    } else {
+        usize::from(custom)
+    }
+}
+
+/// The template text when it is not empty, else the document text.
+pub(crate) fn pick<'a>(tpl_text: &'a str, doc_text: &'a str) -> &'a str {
+    if tpl_text.trim().is_empty() {
+        doc_text
+    } else {
+        tpl_text
     }
 }
 
 pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
-    let mut l = Layout::new(width);
-    let w = l.width();
+    build_receipt_with(doc, width, &legacy_template(), None)
+}
+
+/// The template of the functions without a template. It prints the UPI QR code
+/// when the document has a UPI link, as before templates.
+pub(crate) fn legacy_template() -> ReceiptTemplate {
+    ReceiptTemplate {
+        show_upi_qr: true,
+        ..ReceiptTemplate::default()
+    }
+}
+
+pub(crate) fn build_receipt_with(
+    doc: &ReceiptDoc,
+    width: PaperWidth,
+    tpl: &ReceiptTemplate,
+    logo: Option<&MonoImage>,
+) -> Layout {
+    let mut l = Layout::with_chars(
+        thermal_chars(width, tpl),
+        usize::from(tpl.thermal_left_margin),
+    );
+    let header_style = thermal_style(tpl.font_header);
+    let details = thermal_style(tpl.font_details);
+    let items = thermal_style(tpl.font_items);
+    let totals = thermal_style(tpl.font_totals);
+    let footer_style = thermal_style(tpl.font_footer);
+    let head = |l: &mut Layout, text: &str, style: Style| match tpl.header_align {
+        HeaderAlign::Center => l.center(text, style),
+        HeaderAlign::Left => l.left(text, style),
+    };
+
+    // The logo.
+    if tpl.show_logo {
+        match logo.filter(|i| i.is_valid()) {
+            Some(img) => {
+                let pct = u32::from(tpl.logo_width_pct.clamp(10, 100));
+                // Whole bytes: the raster width is a multiple of 8 dots.
+                let dots = (width.dots() * pct / 100) / 8 * 8;
+                l.raster(img.scaled_to_width(dots.max(8)));
+            }
+            None => l.raster(MonoImage::default()),
+        }
+    }
 
     // Store details.
     let store = sanitize(&doc.store_name);
-    if !store.is_empty() {
-        l.center(&store, Style::DOUBLE_BOLD);
+    if tpl.show_store_name && !store.is_empty() {
+        head(&mut l, &store, thermal_style(tpl.font_store_name));
     }
-    for line in sanitize_lines(&doc.store_address) {
-        l.center(&line, Style::NORMAL);
-    }
-    let phone = sanitize(&doc.store_phone);
-    if !phone.is_empty() {
-        l.center(&format!("Ph: {phone}"), Style::NORMAL);
-    }
-    let gstin = sanitize(&doc.store_gstin);
-    if !gstin.is_empty() {
-        l.center(&format!("GSTIN: {gstin}"), Style::NORMAL);
-    }
-    for dl in &doc.drug_licence_nos {
-        let dl = sanitize(dl);
-        if !dl.is_empty() {
-            l.center(&format!("DL No: {dl}"), Style::NORMAL);
+    if tpl.show_address {
+        for line in sanitize_lines(&doc.store_address) {
+            head(&mut l, &line, header_style);
         }
     }
-    for line in sanitize_lines(&doc.header_text) {
-        l.center(&line, Style::NORMAL);
+    let phone = sanitize(&doc.store_phone);
+    if tpl.show_phone && !phone.is_empty() {
+        head(&mut l, &format!("Ph: {phone}"), header_style);
+    }
+    let gstin = sanitize(&doc.store_gstin);
+    if tpl.show_gstin && !gstin.is_empty() {
+        head(&mut l, &format!("GSTIN: {gstin}"), header_style);
+    }
+    if tpl.show_dl {
+        for dl in &doc.drug_licence_nos {
+            let dl = sanitize(dl);
+            if !dl.is_empty() {
+                head(&mut l, &format!("DL No: {dl}"), header_style);
+            }
+        }
+    }
+    if tpl.show_header_text {
+        for line in sanitize_lines(pick(&tpl.header_text, &doc.header_text)) {
+            head(&mut l, &line, header_style);
+        }
     }
     l.rule('-');
 
     // Bill details.
     let title = sanitize(&doc.title);
-    if !title.is_empty() {
+    if tpl.show_title && !title.is_empty() {
         l.center(&title, Style::BOLD);
     }
     let bill_no = sanitize(&doc.bill_no);
@@ -181,65 +264,96 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
         } else {
             format!("Bill No: {bill_no}")
         };
-        l.kv(&left, &date, Style::NORMAL);
+        l.kv(&left, &date, details);
     }
-    push_labeled(&mut l, "Against Bill", &doc.original_bill_no);
-    push_labeled(&mut l, "Cashier", &doc.cashier);
-    push_labeled(&mut l, "Customer", &doc.customer_name);
-    push_labeled(&mut l, "Phone", &doc.customer_phone);
-    push_labeled(&mut l, "GSTIN", &doc.customer_gstin);
-    push_labeled(&mut l, "Place of Supply", &doc.place_of_supply);
-    push_labeled(&mut l, "Patient", &doc.patient_name);
-    push_labeled(&mut l, "Doctor", &doc.doctor_name);
+    push_labeled(&mut l, "Against Bill", &doc.original_bill_no, details);
+    if tpl.show_cashier {
+        push_labeled(&mut l, "Cashier", &doc.cashier, details);
+    }
+    if tpl.show_customer {
+        push_labeled(&mut l, "Customer", &doc.customer_name, details);
+    }
+    if tpl.show_customer_phone {
+        push_labeled(&mut l, "Phone", &doc.customer_phone, details);
+    }
+    if tpl.show_customer_gstin {
+        push_labeled(&mut l, "GSTIN", &doc.customer_gstin, details);
+    }
+    if tpl.show_place_of_supply {
+        push_labeled(&mut l, "Place of Supply", &doc.place_of_supply, details);
+    }
+    if tpl.show_patient {
+        push_labeled(&mut l, "Patient", &doc.patient_name, details);
+        push_labeled(&mut l, "Doctor", &doc.doctor_name, details);
+    }
     l.rule('-');
 
     // Item lines.
+    let w = l.width_for(items);
     let (qw, rw, aw) = item_columns(w);
+    let head_style = Style {
+        bold: true,
+        size: items.size,
+    };
     l.row(
         &[
-            ("Item/Qty", qw, Align::Left),
-            ("Rate", rw, Align::Right),
+            (
+                if tpl.col_qty { "Item/Qty" } else { "Item" },
+                qw,
+                Align::Left,
+            ),
+            (if tpl.col_rate { "Rate" } else { "" }, rw, Align::Right),
             ("Amount", aw, Align::Right),
         ],
-        Style::BOLD,
+        head_style,
     );
     l.rule('-');
     for (i, line) in doc.lines.iter().enumerate() {
         let name = sanitize(&line.name);
         let numbered = format!("{}. {}", i + 1, name);
         let indent = format!("{}. ", i + 1).len();
-        l.lines(wrap_hanging(&numbered, w, indent), Style::NORMAL);
+        l.lines(wrap_hanging(&numbered, w, indent), items);
 
-        let mut details: Vec<String> = Vec::new();
+        let mut extra: Vec<String> = Vec::new();
         let hsn = sanitize(&line.hsn);
-        if !hsn.is_empty() {
-            details.push(format!("HSN:{hsn}"));
+        if tpl.col_hsn && !hsn.is_empty() {
+            extra.push(format!("HSN:{hsn}"));
         }
-        let batch = sanitize(&line.batch);
-        if !batch.is_empty() {
-            details.push(format!("Batch:{batch}"));
+        if tpl.col_batch {
+            let batch = sanitize(&line.batch);
+            if !batch.is_empty() {
+                extra.push(format!("Batch:{batch}"));
+            }
+            let exp = sanitize(&line.expiry);
+            if !exp.is_empty() {
+                extra.push(format!("Exp:{exp}"));
+            }
         }
-        let exp = sanitize(&line.expiry);
-        if !exp.is_empty() {
-            details.push(format!("Exp:{exp}"));
+        if tpl.col_tax && line.tax_rate_bps > 0 {
+            extra.push(format!("GST:{}%", format_bps(line.tax_rate_bps)));
         }
-        if line.tax_rate_bps > 0 {
-            details.push(format!("GST:{}%", format_bps(line.tax_rate_bps)));
+        if tpl.col_mrp && line.mrp > 0 && line.mrp != line.unit_price {
+            extra.push(format!("MRP:{}", format_money(line.mrp)));
         }
-        if line.mrp > 0 && line.mrp != line.unit_price {
-            details.push(format!("MRP:{}", format_money(line.mrp)));
-        }
-        if !details.is_empty() {
+        if !extra.is_empty() {
             let pad = " ".repeat(indent);
-            let lines = wrap(&details.join(" "), w.saturating_sub(indent))
+            let lines = wrap(&extra.join(" "), w.saturating_sub(indent))
                 .into_iter()
                 .map(|d| format!("{pad}{d}"))
                 .collect();
-            l.lines(lines, Style::NORMAL);
+            l.lines(lines, items);
         }
 
-        let qty = qty_text(line);
-        let rate = format_money(line.unit_price);
+        let qty = if tpl.col_qty {
+            qty_text(line)
+        } else {
+            String::new()
+        };
+        let rate = if tpl.col_rate {
+            format_money(line.unit_price)
+        } else {
+            String::new()
+        };
         let amount = format_money(line.line_total);
         l.row(
             &[
@@ -247,102 +361,86 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
                 (&rate, rw, Align::Right),
                 (&amount, aw, Align::Right),
             ],
-            Style::NORMAL,
+            items,
         );
-        if line.discount != 0 {
+        if tpl.col_discount && line.discount != 0 {
             l.kv(
                 "  Discount",
                 &format_money(line.discount.saturating_neg()),
-                Style::NORMAL,
+                items,
             );
         }
     }
     l.rule('-');
 
     // Totals.
-    l.kv(&format!("Items: {}", doc.lines.len()), "", Style::NORMAL);
-    l.kv("Subtotal", &format_money(doc.subtotal), Style::NORMAL);
+    if tpl.show_item_count {
+        l.kv(&format!("Items: {}", doc.lines.len()), "", totals);
+    }
+    l.kv("Subtotal", &format_money(doc.subtotal), totals);
     if doc.discount_total != 0 {
         l.kv(
             "Discount",
             &format_money(doc.discount_total.saturating_neg()),
-            Style::NORMAL,
+            totals,
         );
     }
     if !doc.taxes.is_empty() {
-        l.kv(
-            "Taxable Value",
-            &format_money(doc.taxable_total),
-            Style::NORMAL,
-        );
-        l.rule('-');
-        l.left("Tax Summary", Style::BOLD);
+        l.kv("Taxable Value", &format_money(doc.taxable_total), totals);
         let mut tax_total: i64 = 0;
         for t in &doc.taxes {
             tax_total = tax_total.saturating_add(t.total());
-            let rate = format_bps(t.rate_bps);
-            l.kv(
-                &format!("GST {rate}% on"),
-                &format_money(t.taxable),
-                Style::NORMAL,
-            );
-            let half = format_bps(t.rate_bps / 2);
-            if t.cgst != 0 {
-                l.kv(
-                    &format!("  CGST {half}%"),
-                    &format_money(t.cgst),
-                    Style::NORMAL,
-                );
-            }
-            if t.sgst != 0 {
-                l.kv(
-                    &format!("  SGST {half}%"),
-                    &format_money(t.sgst),
-                    Style::NORMAL,
-                );
-            }
-            if t.igst != 0 {
-                l.kv(
-                    &format!("  IGST {rate}%"),
-                    &format_money(t.igst),
-                    Style::NORMAL,
-                );
-            }
-            if t.cess != 0 {
-                l.kv("  Cess", &format_money(t.cess), Style::NORMAL);
+        }
+        if tpl.show_tax_summary {
+            l.rule('-');
+            l.left("Tax Summary", Style::BOLD);
+            for t in &doc.taxes {
+                let rate = format_bps(t.rate_bps);
+                l.kv(&format!("GST {rate}% on"), &format_money(t.taxable), totals);
+                let half = format_bps(t.rate_bps / 2);
+                if t.cgst != 0 {
+                    l.kv(&format!("  CGST {half}%"), &format_money(t.cgst), totals);
+                }
+                if t.sgst != 0 {
+                    l.kv(&format!("  SGST {half}%"), &format_money(t.sgst), totals);
+                }
+                if t.igst != 0 {
+                    l.kv(&format!("  IGST {rate}%"), &format_money(t.igst), totals);
+                }
+                if t.cess != 0 {
+                    l.kv("  Cess", &format_money(t.cess), totals);
+                }
             }
         }
-        l.kv("Total Tax", &format_money(tax_total), Style::NORMAL);
+        l.kv("Total Tax", &format_money(tax_total), totals);
     }
     if doc.round_off != 0 {
-        l.kv(
-            "Round Off",
-            &format_money_signed(doc.round_off),
-            Style::NORMAL,
-        );
+        l.kv("Round Off", &format_money_signed(doc.round_off), totals);
     }
     l.rule('=');
     l.kv(
         "TOTAL",
         &format!("Rs.{}", format_money(doc.grand_total)),
-        Style::TALL_BOLD,
+        thermal_style(tpl.font_grand_total),
     );
     l.rule('=');
 
     // Payments.
-    for p in &doc.payments {
-        let mode = sanitize(&p.mode);
-        let mode = if mode.is_empty() {
-            "Paid".to_string()
-        } else {
-            mode
-        };
-        l.kv(&mode, &format_money(p.amount), Style::NORMAL);
+    if tpl.show_payments {
+        for p in &doc.payments {
+            let mode = sanitize(&p.mode);
+            let mode = if mode.is_empty() {
+                "Paid".to_string()
+            } else {
+                mode
+            };
+            l.kv(&mode, &format_money(p.amount), totals);
+        }
     }
-    if doc.change_due != 0 {
-        l.kv("Change", &format_money(doc.change_due), Style::NORMAL);
+    if tpl.show_change && doc.change_due != 0 {
+        l.kv("Change", &format_money(doc.change_due), totals);
     }
-    if doc.savings > 0 {
+    if tpl.show_savings && doc.savings > 0 {
         l.blank();
         l.center(
             &format!("You saved Rs.{} on MRP", format_money(doc.savings)),
@@ -352,17 +450,24 @@ pub(crate) fn build_receipt(doc: &ReceiptDoc, width: PaperWidth) -> Layout {
 
     // UPI QR code.
     let upi = sanitize(&doc.upi_uri);
-    if escpos::qr_fits(upi.len()) {
+    if tpl.show_upi_qr && escpos::qr_fits(upi.len()) {
         l.blank();
         l.qr(upi);
         l.center("Scan to pay with UPI", Style::NORMAL);
     }
 
-    let footer = sanitize_lines(&doc.footer_text);
-    if !footer.is_empty() {
+    // The barcode of the bill number.
+    let code = escpos::code128_data(&bill_no);
+    if tpl.show_bill_barcode && !code.is_empty() {
+        l.blank();
+        l.barcode(code);
+    }
+
+    let footer = sanitize_lines(pick(&tpl.footer_text, &doc.footer_text));
+    if tpl.show_footer && !footer.is_empty() {
         l.blank();
         for line in footer {
-            l.center(&line, Style::NORMAL);
+            l.center(&line, footer_style);
         }
     }
     l

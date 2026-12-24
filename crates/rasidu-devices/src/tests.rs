@@ -459,3 +459,324 @@ fn golden_bill_of_supply_58() {
         &render_receipt_text(&bill_of_supply(), PaperWidth::Mm58),
     );
 }
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 3);
+    for (i, b) in bytes.iter().enumerate() {
+        s.push_str(&format!("{b:02x}"));
+        s.push(if i % 32 == 31 { '\n' } else { ' ' });
+    }
+    s
+}
+
+/// The ESC/POS bytes of the standard template must not change.
+#[test]
+fn golden_escpos_bytes() {
+    golden(
+        "intra_state_80.escpos.hex",
+        &hex(&render_receipt_escpos(&intra_state(), PaperWidth::Mm80)),
+    );
+    golden(
+        "inter_state_80.escpos.hex",
+        &hex(&render_receipt_escpos(&inter_state(), PaperWidth::Mm80)),
+    );
+    golden(
+        "bill_of_supply_58.escpos.hex",
+        &hex(&render_receipt_escpos(&bill_of_supply(), PaperWidth::Mm58)),
+    );
+}
+
+// ---- Receipt templates ----
+
+fn std_tpl() -> ReceiptTemplate {
+    ReceiptTemplate::default()
+}
+
+fn count(hay: &[u8], needle: &[u8]) -> usize {
+    hay.windows(needle.len()).filter(|w| *w == needle).count()
+}
+
+#[test]
+fn standard_template_matches_old_output() {
+    // The app sets the UPI link only when the template shows the QR code.
+    for (doc, width) in [
+        (intra_state(), PaperWidth::Mm80),
+        (inter_state(), PaperWidth::Mm80),
+        (intra_state(), PaperWidth::Mm58),
+    ] {
+        let doc = ReceiptDoc {
+            upi_uri: String::new(),
+            ..doc
+        };
+        assert_eq!(
+            render_receipt_escpos_with(&doc, width, &std_tpl(), None),
+            render_receipt_escpos(&doc, width)
+        );
+        assert_eq!(
+            render_receipt_text_with(&doc, width, &std_tpl()),
+            render_receipt_text(&doc, width)
+        );
+    }
+}
+
+#[test]
+fn template_toggles_remove_text() {
+    let doc = intra_state();
+    let on = render_receipt_text_with(&doc, PaperWidth::Mm80, &std_tpl());
+    let cases: Vec<(ReceiptTemplate, &str)> = vec![
+        (
+            ReceiptTemplate {
+                show_gstin: false,
+                ..std_tpl()
+            },
+            "GSTIN: 29ABCDE1234F1Z5",
+        ),
+        (
+            ReceiptTemplate {
+                show_phone: false,
+                ..std_tpl()
+            },
+            "Ph: 080-12345678",
+        ),
+        (
+            ReceiptTemplate {
+                show_cashier: false,
+                ..std_tpl()
+            },
+            "Cashier: Ravi",
+        ),
+        (
+            ReceiptTemplate {
+                show_customer: false,
+                ..std_tpl()
+            },
+            "Customer: Anita Rao",
+        ),
+        (
+            ReceiptTemplate {
+                show_tax_summary: false,
+                ..std_tpl()
+            },
+            "Tax Summary",
+        ),
+        (
+            ReceiptTemplate {
+                show_item_count: false,
+                ..std_tpl()
+            },
+            "Items: ",
+        ),
+        (
+            ReceiptTemplate {
+                show_title: false,
+                ..std_tpl()
+            },
+            "TAX INVOICE",
+        ),
+        (
+            ReceiptTemplate {
+                col_hsn: false,
+                ..std_tpl()
+            },
+            "HSN:",
+        ),
+        (
+            ReceiptTemplate {
+                col_rate: false,
+                ..std_tpl()
+            },
+            "Rate",
+        ),
+        (
+            ReceiptTemplate {
+                show_store_name: false,
+                ..std_tpl()
+            },
+            "Sharma General Store",
+        ),
+    ];
+    for (tpl, text) in cases {
+        assert!(on.contains(text), "{text} missing in the standard output");
+        let off = render_receipt_text_with(&doc, PaperWidth::Mm80, &tpl);
+        assert!(!off.contains(text), "{text} still shows:\n{off}");
+    }
+}
+
+#[test]
+fn template_overrides_and_codes_in_text() {
+    let tpl = ReceiptTemplate {
+        header_text: "Open 9 to 9".into(),
+        footer_text: "No returns after 7 days".into(),
+        show_logo: true,
+        show_bill_barcode: true,
+        show_upi_qr: true,
+        header_align: HeaderAlign::Left,
+        ..std_tpl()
+    };
+    let t = render_receipt_text_with(&intra_state(), PaperWidth::Mm80, &tpl);
+    assert!(t.contains("Open 9 to 9"));
+    assert!(t.contains("No returns after 7 days"));
+    assert!(t.contains("[LOGO]"));
+    assert!(t.contains("[BARCODE S1/25-26/0042]"));
+    // The address line starts at the left edge.
+    assert!(t.lines().any(|l| l.starts_with("12, MG Road")), "{t}");
+}
+
+#[test]
+fn template_widths_and_margin() {
+    let tpl = ReceiptTemplate {
+        chars_80: 42,
+        thermal_left_margin: 2,
+        ..std_tpl()
+    };
+    let t = render_receipt_text_with(&intra_state(), PaperWidth::Mm80, &tpl);
+    for l in t.lines() {
+        assert!(l.chars().count() <= 42, "{l}");
+        if !l.trim().is_empty() && !l.contains('[') {
+            assert!(l.starts_with(' '), "no margin: {l:?}");
+        }
+    }
+}
+
+#[test]
+fn template_copies_feed_cut_and_spacing() {
+    let doc = intra_state();
+    let two = render_receipt_escpos_with(
+        &doc,
+        PaperWidth::Mm80,
+        &ReceiptTemplate {
+            copies: 2,
+            ..std_tpl()
+        },
+        None,
+    );
+    assert_eq!(count(&two, &[0x1D, 0x56, 0x42, 0x00]), 2);
+    let no_cut = render_receipt_escpos_with(
+        &doc,
+        PaperWidth::Mm80,
+        &ReceiptTemplate {
+            cut: false,
+            feed_lines: 6,
+            line_spacing: LineSpacing::Compact,
+            ..std_tpl()
+        },
+        None,
+    );
+    assert_eq!(count(&no_cut, &[0x1D, 0x56, 0x42, 0x00]), 0);
+    assert!(no_cut.ends_with(&[0x1B, 0x64, 6]));
+    assert!(no_cut.starts_with(&[0x1B, 0x40, 0x1B, 0x33, 22]));
+}
+
+#[test]
+fn template_logo_raster_bytes() {
+    let logo = MonoImage::from_gray(100, 50, &vec![0u8; 5000]);
+    let tpl = ReceiptTemplate {
+        show_logo: true,
+        logo_width_pct: 50,
+        ..std_tpl()
+    };
+    let b = render_receipt_escpos_with(&intra_state(), PaperWidth::Mm80, &tpl, Some(&logo));
+    // 50% of 576 dots = 288 dots = 36 bytes; 50 * 288 / 100 = 144 rows: 128 + 16.
+    let head = [0x1D, 0x76, 0x30, 0x00, 36, 0, 128, 0];
+    let pos = b.windows(8).position(|w| w == head).expect("raster header");
+    assert_eq!(&b[pos - 3..pos], &[0x1B, 0x61, 0x01]);
+    assert_eq!(count(&b, &[0x1D, 0x76, 0x30, 0x00, 36, 0, 16, 0]), 1);
+}
+
+#[test]
+fn template_barcode_bytes() {
+    let tpl = ReceiptTemplate {
+        show_bill_barcode: true,
+        ..std_tpl()
+    };
+    let b = render_receipt_escpos_with(&intra_state(), PaperWidth::Mm80, &tpl, None);
+    let data = b"S1/25-26/0042";
+    let mut cmd = vec![0x1D, 0x6B, 73, (data.len() + 2) as u8, b'{', b'B'];
+    cmd.extend_from_slice(data);
+    assert_eq!(count(&b, &cmd), 1);
+    assert_eq!(count(&b, &[0x1D, 0x48, 0x02]), 1);
+}
+
+#[test]
+fn template_bigger_fonts_still_fit() {
+    let big = FontSpec::new(FontSize::XLarge, true);
+    let tpl = ReceiptTemplate {
+        font_items: big,
+        font_totals: FontSpec::new(FontSize::Large, false),
+        font_details: big,
+        ..std_tpl()
+    };
+    for width in [PaperWidth::Mm58, PaperWidth::Mm80] {
+        let t = render_receipt_text_with(&intra_state(), width, &tpl);
+        assert_width(&t, width);
+    }
+}
+
+#[test]
+fn sheets_with_template() {
+    let logo = MonoImage::from_gray(200, 80, &vec![0u8; 16000]);
+    let tpl = ReceiptTemplate {
+        show_logo: true,
+        show_bill_barcode: true,
+        show_upi_qr: true,
+        col_hsn: false,
+        col_mrp: false,
+        show_signatory: false,
+        margin_mm: 12,
+        font_items: FontSpec::new(FontSize::Large, false),
+        line_spacing: LineSpacing::Relaxed,
+        ..std_tpl()
+    };
+    let doc = bill_of_supply();
+    for size in [PageSize::A5, PageSize::A4] {
+        let pages = layout_invoice_with(&doc, size, &tpl, Some(&logo));
+        let (w, h) = page_mm(size);
+        let mut images = 0;
+        for p in &pages {
+            for op in &p.ops {
+                let (x, y, ow, oh) = match op {
+                    PageOp::Text { x, y, w, .. } => (*x, *y, *w, 0.0),
+                    PageOp::Fill { x, y, w, h, .. } => (*x, *y, *w, *h),
+                    PageOp::Image { x, y, w, h, .. } => {
+                        images += 1;
+                        (*x, *y, *w, *h)
+                    }
+                    PageOp::Line { x1, y1, x2, .. } => (*x1, *y1, x2 - x1, 0.0),
+                };
+                assert!(x >= 11.99 && x + ow <= w - 11.99, "{size:?} {op:?}");
+                assert!(y >= 11.99 && y + oh <= h - 11.99, "{size:?} {op:?}");
+                if let PageOp::Text { text, .. } = op {
+                    assert!(!text.contains("Authorised Signatory"));
+                    assert_ne!(text, "HSN");
+                }
+            }
+        }
+        assert_eq!(images, 3, "{size:?}: logo, barcode, QR");
+    }
+}
+
+#[test]
+fn sheets_long_bill_with_big_fonts() {
+    let mut doc = intra_state();
+    let line = doc.lines[0].clone();
+    doc.lines = (0..60).map(|_| line.clone()).collect();
+    let tpl = ReceiptTemplate {
+        font_items: FontSpec::new(FontSize::XLarge, true),
+        ..std_tpl()
+    };
+    let pages = layout_invoice_with(&doc, PageSize::A5, &tpl, None);
+    assert!(pages.len() > 2);
+    let rows: usize = pages
+        .iter()
+        .flat_map(|p| p.ops.iter())
+        .filter(|op| matches!(op, PageOp::Text { text, .. } if text.starts_with("Tata")))
+        .count();
+    assert!(rows >= 60, "rows {rows}");
+}
+
+#[test]
+fn qr_image_is_square() {
+    let img = crate::page::qr_image("upi://pay?pa=a@b").expect("qr");
+    assert_eq!(img.width, img.height);
+    assert!(img.is_valid());
+}

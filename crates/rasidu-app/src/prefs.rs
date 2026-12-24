@@ -10,8 +10,11 @@ pub struct Prefs {
     pub dark: bool,
     /// Empty = save receipts to files. Other values: a system printer name, `host:port`, or a file or serial path.
     pub printer: String,
-    /// "58", "80" or "A4".
+    /// "58", "80", "A4" or "A5" (half an A4 sheet).
     pub paper: String,
+    /// A4 and A5: open the system print dialog for each print.
+    /// false = print directly through the printer driver (Windows).
+    pub print_dialog: bool,
     /// Label printer target. Empty = save label commands to files.
     pub label_printer: String,
     /// "TSPL" or "ZPL".

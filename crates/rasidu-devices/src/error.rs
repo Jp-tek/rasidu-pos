@@ -21,4 +21,7 @@ pub enum DeviceError {
     /// A Windows spooler call failed. `code` is the Win32 error code.
     #[error("Windows spooler call {call} failed with error code {code}")]
     Spooler { call: &'static str, code: u32 },
+    /// The operation is not available on this system.
+    #[error("not supported: {0}")]
+    Unsupported(String),
 }

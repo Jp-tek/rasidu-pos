@@ -22,6 +22,7 @@ mod money;
 mod perm_test;
 mod prefs;
 mod print_wiring;
+mod receipt_format;
 mod screens;
 mod shell;
 mod shell_menu;
@@ -104,6 +105,7 @@ fn main() {
     checkout::wire(&ui);
     forms::wire(&ui);
     screens::init_all(&ui);
+    receipt_format::init(&ui);
 
     let shell = ui.global::<Shell>();
     match fatal {
