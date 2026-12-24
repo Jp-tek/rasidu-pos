@@ -289,6 +289,41 @@ pub(crate) fn search_filtered(
 ) -> ApiResult<(Vec<Product>, u32)> {
     use rusqlite::types::Value;
     let limit = if limit == 0 { 50 } else { limit.min(500) };
+    let Some((filter_sql, mut args)) = filter_where(conn, store_id, query, filter, extra_where)?
+    else {
+        return Ok((Vec::new(), 0));
+    };
+    let total: u32 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM product p WHERE {filter_sql}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    args.push(Value::Integer(i64::from(limit)));
+    let limit_n = args.len();
+    args.push(Value::Integer(i64::from(offset)));
+    let offset_n = args.len();
+    let rows = query_all(
+        conn,
+        &format!("{PRODUCT_SELECT} WHERE {filter_sql} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?{limit_n} OFFSET ?{offset_n}"),
+        rusqlite::params_from_iter(args.iter()),
+        product_from_row,
+    )?;
+    Ok((rows, total))
+}
+
+/// The WHERE condition of the products list (search text and filter) on `p`, and its parameters.
+/// Parameter ?1 is the store id. `None` when the search text can match no product.
+/// `search_filtered` and the bulk edit "Select all N matching" use it, so both find the same products.
+pub(crate) fn filter_where(
+    conn: &Connection,
+    store_id: &str,
+    query: &str,
+    filter: &ProductFilter,
+    extra_where: &str,
+) -> ApiResult<Option<(String, Vec<rusqlite::types::Value>)>> {
+    use rusqlite::types::Value;
     let mut args: Vec<Value> = vec![Value::Text(store_id.to_string())];
     // `?1 IS NOT NULL` keeps parameter 1 in use when no condition needs the store.
     let mut conds: Vec<String> = vec!["?1 IS NOT NULL".to_string()];
@@ -330,7 +365,7 @@ pub(crate) fn search_filtered(
             parts.push(format!("p.id IN (SELECT product_id FROM product_barcode WHERE barcode>=?{lo} AND barcode<?{hi})"));
         }
         if parts.is_empty() {
-            return Ok((Vec::new(), 0));
+            return Ok(None);
         }
         conds.push(format!("({})", parts.join(" OR ")));
     }
@@ -363,23 +398,7 @@ pub(crate) fn search_filtered(
     if !extra_where.trim().is_empty() {
         conds.push(format!("({extra_where})"));
     }
-    let filter_sql = conds.join(" AND ");
-    let total: u32 = conn
-        .query_row(
-            &format!("SELECT COUNT(*) FROM product p WHERE {filter_sql}"),
-            rusqlite::params_from_iter(args.iter()),
-            |r| r.get(0),
-        )
-        .map_err(internal)?;
-    let limit_n = push(&mut args, Value::Integer(i64::from(limit)));
-    let offset_n = push(&mut args, Value::Integer(i64::from(offset)));
-    let rows = query_all(
-        conn,
-        &format!("{PRODUCT_SELECT} WHERE {filter_sql} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?{limit_n} OFFSET ?{offset_n}"),
-        rusqlite::params_from_iter(args.iter()),
-        product_from_row,
-    )?;
-    Ok((rows, total))
+    Ok(Some((conds.join(" AND "), args)))
 }
 
 pub(crate) fn search_products_filtered(

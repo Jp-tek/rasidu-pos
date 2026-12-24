@@ -1011,3 +1011,124 @@ fn sync_to_postgres_pushes_new_rows() {
     assert!(history.len() >= 3 && history.iter().all(|h| h.is_ok));
     engine.remove_connection(&saved.id).expect("remove");
 }
+
+/// Custom fields: a field, a product with a value, the list column and the filter, and the pick chip.
+/// The store methods can be "not built" in an early build of the store: the test then stops early.
+#[test]
+fn custom_field_flows_from_settings_to_checkout() {
+    let s = shop("custom-fields");
+    let def = CustomFieldDef {
+        label: "Colour".into(),
+        searchable: true,
+        show_in_pick: true,
+        show_in_list: true,
+        is_active: true,
+        ..CustomFieldDef::default()
+    };
+    let def = match s.b.create_custom_field(&s.ctx, def) {
+        Err(ApiError::NotImplemented) => return,
+        r => r.expect("create field"),
+    };
+    assert_eq!(def.key, "custom.colour");
+    // The product editor saves the product and the value in one call.
+    let p =
+        s.b.search_products(&s.ctx, "", 1, 0)
+            .expect("products")
+            .remove(0);
+    let input = crate::screens::products::CfEdit {
+        def: def.clone(),
+        orig: String::new(),
+        text: " Ruby Red ".into(),
+        error: String::new(),
+    };
+    let values = vec![input.input().expect("a change")];
+    let (_, saved) = match s.b.save_product_with_custom(&s.ctx, p.clone(), values) {
+        Err(ApiError::NotImplemented) => return,
+        r => r.expect("save"),
+    };
+    assert_eq!(
+        saved
+            .iter()
+            .find(|v| v.field_id == def.id)
+            .map(|v| v.value.as_str()),
+        Some("Ruby Red")
+    );
+    // Products list: the column and the filter.
+    let cols = crate::screens::products_bulk::list_columns(std::slice::from_ref(&def));
+    let values =
+        s.b.custom_values_for_products(vec![p.id.clone()], vec![def.id.clone()])
+            .expect("values");
+    assert_eq!(
+        crate::screens::products_bulk::column_values(&cols, &values[0].1),
+        vec!["Ruby Red".to_string()]
+    );
+    let filter = ProductFilter {
+        custom: crate::screens::products_bulk::parse_filter(
+            &format!("{}|contains", def.id),
+            "ruby",
+        ),
+        include_inactive: true,
+        ..ProductFilter::default()
+    };
+    let (found, total) =
+        s.b.search_products_filtered(&s.ctx, "", &filter, 50, 0)
+            .expect("filter");
+    assert_eq!(total, 1);
+    assert_eq!(found[0].id, p.id);
+    // Checkout: the search finds the product by the value, and the chip names the match.
+    let chips = match s.b.product_pick_chips(&s.ctx, "ruby", vec![p.id.clone()]) {
+        Err(ApiError::NotImplemented) => return,
+        r => r.expect("chips"),
+    };
+    let (chip, _) = crate::checkout::chip_texts(&chips[0].chips);
+    assert_eq!(chip, "Colour: Ruby Red");
+}
+
+/// Bulk set from the selection bar, then the history and a revert.
+#[test]
+fn bulk_set_category_then_revert() {
+    let s = shop("bulk-set");
+    let products = s.b.search_products(&s.ctx, "", 3, 0).expect("products");
+    let ids: Vec<Id> = products.iter().map(|p| p.id.clone()).collect();
+    let cat =
+        s.b.save_category(
+            &s.ctx,
+            Category {
+                id: String::new(),
+                name: "Bulk test".into(),
+                parent_id: None,
+            },
+        )
+        .expect("category");
+    let req = BulkSetRequest {
+        product_ids: ids.clone(),
+        column: BulkEditColumn::Category,
+        value: cat.id.clone(),
+        idempotency_key: "set-1".into(),
+    };
+    let batch = match s.b.bulk_set_value(&s.ctx, req) {
+        Err(ApiError::NotImplemented) => return,
+        r => r.expect("bulk set"),
+    };
+    for id in &ids {
+        assert_eq!(
+            s.b.product(&s.ctx, id)
+                .expect("product")
+                .category_id
+                .as_deref(),
+            Some(cat.id.as_str())
+        );
+    }
+    let list = s.b.bulk_edit_batches(&s.ctx, 10, 0).expect("history");
+    let row = crate::screens::bulk_history::history_row(&list[0]);
+    assert_eq!(row.id, batch.id.as_str());
+    assert!(row.can_revert);
+    s.b.revert_bulk_batch(&s.ctx, &batch.id, RevertMode::OnlyUnchanged)
+        .expect("revert");
+    for p in &products {
+        assert_eq!(
+            s.b.product(&s.ctx, &p.id).expect("product").category_id,
+            p.category_id
+        );
+    }
+}

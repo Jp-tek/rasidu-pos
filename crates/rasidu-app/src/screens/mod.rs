@@ -41,3 +41,11 @@ screens! {
     stock_take,
     suppliers,
 }
+
+// --- sub-views: modules without their own navigation entry. The owner screen calls their `init`. ---
+pub mod bulk_edit;
+pub mod bulk_grid;
+pub mod bulk_history;
+pub mod custom_fields;
+pub mod product_import;
+pub mod products_bulk;

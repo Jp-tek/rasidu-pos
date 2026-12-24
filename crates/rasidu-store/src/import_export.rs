@@ -55,7 +55,7 @@ fn fields(kind: &str) -> ApiResult<&'static [&'static str]> {
     }
 }
 
-fn read(csv_path: &str) -> ApiResult<Vec<Vec<String>>> {
+pub(crate) fn read(csv_path: &str) -> ApiResult<Vec<Vec<String>>> {
     let text = std::fs::read_to_string(csv_path)
         .map_err(|e| ApiError::Validation(format!("cannot read the file: {e}")))?;
     let rows = parse_csv(&text);
@@ -73,11 +73,10 @@ fn norm(s: &str) -> String {
 }
 
 pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<ImportPreview> {
-    let _ = db;
     let targets = fields(kind)?;
     let rows = read(csv_path)?;
     let headers = rows[0].clone();
-    let suggested_mapping = targets
+    let suggested_mapping: Vec<(String, Option<usize>)> = targets
         .iter()
         .map(|t| {
             let key = norm(t);
@@ -91,13 +90,19 @@ pub(crate) fn import_preview(db: &Db, kind: &str, csv_path: &str) -> ApiResult<I
             (t.trim_end_matches('*').to_string(), idx)
         })
         .collect();
+    // Products: the columns that no standard field uses can go to custom fields.
+    let custom_columns = if kind == "products" {
+        let used: Vec<usize> = suggested_mapping.iter().filter_map(|(_, i)| *i).collect();
+        db.with_conn(|c| crate::bulk::preview_custom_columns(c, &rows, &used))?
+    } else {
+        Vec::new()
+    };
     Ok(ImportPreview {
         headers,
         sample_rows: rows.iter().skip(1).take(10).cloned().collect(),
         suggested_mapping,
         target_fields: targets.iter().map(|t| t.to_string()).collect(),
-        // Filled for kind "products" by the custom field import (not built yet).
-        custom_columns: Vec::new(),
+        custom_columns,
     })
 }
 

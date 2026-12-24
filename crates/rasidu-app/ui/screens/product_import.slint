@@ -1,0 +1,196 @@
+// Product CSV import, step 2: what each column of the file becomes, the check of the rows, and the
+// choice for rows with errors. It is the view "import" of the Products screen.
+// Controller: src/screens/product_import.rs.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, Muted, Surface, Tag, FocusRing } from "../components/base.slint";
+import { MenuItem } from "../components/nav.slint";
+import { Banner, Skeleton } from "../components/feedback.slint";
+import { PageHeader, Dropdown } from "../components/page.slint";
+
+// One column of the file. tone of the check: 0 normal, 2 error, 3 good, 4 warning.
+export struct ImportColRow { header: string, sample: string, target: string, check: string, tone: int, custom: bool }
+
+export global ProductImportState {
+    in property <string> file;
+    in property <[ImportColRow]> cols;
+    // The same menu for each column (standard fields, custom fields, new field, skip).
+    in property <[MenuItem]> menu;
+    in property <string> summary;
+    in property <int> summary-tone;
+    in property <bool> checking;
+    in property <int> error-count;
+    in property <string> error-title;
+    in property <[string]> error-lines;
+    // "skip" | "stop"
+    in property <string> on-error;
+    in property <string> run-text;
+    in property <bool> can-run;
+    in property <bool> running;
+    in property <string> note;
+    callback target-picked(int, string);
+    callback on-error-picked(string);
+    callback run();
+    callback back();
+}
+
+component Radio inherits Rectangle {
+    in property <string> text;
+    in property <string> sub;
+    in property <bool> checked;
+    callback clicked();
+    min-height: lay.preferred-height;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-description: root.sub;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; radius: Theme.radius-element; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    lay := HorizontalLayout {
+        padding: Theme.s1;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.checked ? 5px : Theme.border-width;
+                border-color: root.checked ? Theme.accent : Theme.border-emphasized;
+                background: Theme.surface;
+            }
+        }
+        VerticalLayout {
+            spacing: 1px;
+            Text { text: root.text; color: Theme.text-primary; font-weight: Theme.weight-medium; wrap: word-wrap; }
+            if root.sub != "": Muted { text: root.sub; wrap: word-wrap; }
+        }
+    }
+}
+
+export component ProductImportView inherits VerticalLayout {
+    padding: Theme.page-padding;
+    spacing: Theme.gap;
+    PageHeader {
+        back: true;
+        title: "Import products";
+        subtitle: ProductImportState.file;
+        back-clicked => { ProductImportState.back(); }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Back"; kind: "ghost"; clicked => { ProductImportState.back(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn {
+                text: ProductImportState.running ? "Importing…" : ProductImportState.run-text;
+                icon: "file-up";
+                kind: "primary";
+                enabled: ProductImportState.can-run && !ProductImportState.running && !ProductImportState.checking;
+                clicked => { ProductImportState.run(); }
+            }
+        }
+    }
+    if ProductImportState.summary != "": Banner { tone: ProductImportState.summary-tone; text: ProductImportState.summary; }
+    Flickable {
+        vertical-stretch: 1;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.gap;
+            alignment: start;
+            Surface {
+                min-height: tbl.preferred-height;
+                accessible-role: table;
+                accessible-label: "Columns of the file";
+                tbl := VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: 0;
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        height: 32px;
+                        Text { width: 24%; text: "Column in the file"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                        Text { width: 20%; text: "First value"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                        Text { width: 28%; text: "Import as"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: "Check"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+                    for c[i] in ProductImportState.cols: VerticalLayout {
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            padding-top: Theme.s1-5;
+                            padding-bottom: Theme.s1-5;
+                            HorizontalLayout {
+                                width: 24%;
+                                spacing: Theme.s2;
+                                Text { text: c.header; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; overflow: elide; }
+                                if c.custom: VerticalLayout { alignment: center; Tag { text: "Custom"; tone: 1; } }
+                            }
+                            Text { width: 20%; text: c.sample == "" ? "—" : c.sample; color: c.sample == "" ? Theme.text-disabled : Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                            Dropdown {
+                                width: 28%;
+                                label: "Import " + c.header + " as";
+                                text: c.target;
+                                items: ProductImportState.menu;
+                                menu-width: 280px;
+                                picked(id) => { ProductImportState.target-picked(i, id); }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: c.check;
+                                color: c.tone == 2 ? Theme.text-error : c.tone == 3 ? Theme.text-success : c.tone == 4 ? Theme.text-warning : Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                    }
+                    if ProductImportState.checking: Skeleton { width: 40%; }
+                }
+            }
+            if ProductImportState.error-count > 0: Surface {
+                min-height: errs.preferred-height;
+                accessible-role: groupbox;
+                accessible-label: ProductImportState.error-title;
+                errs := VerticalLayout {
+                    padding: Theme.card-padding;
+                    spacing: Theme.s2;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        VerticalLayout { alignment: center; Icon { name: "triangle-alert"; size: 16px; colour: Theme.text-error; } }
+                        Text { text: ProductImportState.error-title; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                    }
+                    for line in ProductImportState.error-lines: Text { text: line; color: Theme.text-error; font-size: Theme.font-sm; overflow: elide; }
+                    Radio {
+                        text: "Skip these rows and import the rest";
+                        sub: "The import report lists the skipped rows. Correct them and import the file again.";
+                        checked: ProductImportState.on-error == "skip";
+                        clicked => { ProductImportState.on-error-picked("skip"); }
+                    }
+                    Radio {
+                        text: "Stop: import nothing";
+                        sub: "Correct the file first. Then import it again.";
+                        checked: ProductImportState.on-error == "stop";
+                        clicked => { ProductImportState.on-error-picked("stop"); }
+                    }
+                }
+            }
+            if ProductImportState.note != "": Muted { text: ProductImportState.note; wrap: word-wrap; }
+        }
+    }
+}

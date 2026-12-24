@@ -558,15 +558,97 @@ pub(crate) fn filter_sql(filter: &CustomFieldFilter, first: usize) -> (String, V
     }
 }
 
-/// Billing pick chips. Not built yet (the store agent builds it).
+/// Words of a text in lower case, split like the search index splits them (at each character that is
+/// not a letter or a digit).
+fn search_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Billing pick chips. Reads need no permission, so `ctx` is not used.
+/// A searchable value is a match when a word of the query is the start of a word of the value, and that
+/// query word is not the start of a word of the name, the generic name, or the SKU. So the chip shows only
+/// when the custom value is the reason that the product is in the results.
 pub(crate) fn product_pick_chips(
     db: &Db,
     ctx: &Ctx,
     query: &str,
     product_ids: Vec<Id>,
 ) -> ApiResult<Vec<ProductPickInfo>> {
-    let _ = (db, ctx, query, product_ids);
-    Err(crate::bulk::not_built("product_pick_chips"))
+    let _ = ctx;
+    db.with_conn(|c| {
+        let fields: Vec<CustomFieldDef> = defs(c, false)?
+            .into_iter()
+            .filter(|d| d.searchable || d.show_in_pick)
+            .collect();
+        let mut names: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut values: std::collections::HashMap<(String, String), String> = Default::default();
+        if !fields.is_empty() {
+            for chunk in product_ids.chunks(500) {
+                let marks = vec!["?"; chunk.len()].join(",");
+                let rows: Vec<(String, String)> = query_all(
+                    c,
+                    &format!("SELECT id, name||' '||generic_name||' '||sku FROM product WHERE id IN ({marks})"),
+                    rusqlite::params_from_iter(chunk.iter()),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                for (id, text) in rows {
+                    names.insert(id, search_words(&text));
+                }
+                let rows: Vec<(String, String, String)> = query_all(
+                    c,
+                    &format!("SELECT product_id, field_id, value FROM product_custom_value WHERE product_id IN ({marks})"),
+                    rusqlite::params_from_iter(chunk.iter()),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                for (p, f, v) in rows {
+                    values.insert((p, f), v);
+                }
+            }
+        }
+        let terms = search_words(query);
+        Ok(product_ids
+            .into_iter()
+            .map(|pid| {
+                let name_words = names.get(&pid).cloned().unwrap_or_default();
+                let free: Vec<&String> = terms
+                    .iter()
+                    .filter(|t| !name_words.iter().any(|w| w.starts_with(t.as_str())))
+                    .collect();
+                let chip = |d: &CustomFieldDef, value: &str, is_match: bool| PickChip {
+                    field_id: d.id.clone(),
+                    label: d.label.clone(),
+                    value: custom::display(d.field_type, &d.unit, value),
+                    is_match,
+                };
+                let mut chips: Vec<PickChip> = Vec::new();
+                for d in fields.iter().filter(|d| d.searchable) {
+                    if let Some(v) = values.get(&(pid.clone(), d.id.clone())) {
+                        let hit = search_words(v)
+                            .iter()
+                            .any(|w| free.iter().any(|t| w.starts_with(t.as_str())));
+                        if hit {
+                            chips.push(chip(d, v, true));
+                        }
+                    }
+                }
+                for d in fields.iter().filter(|d| d.show_in_pick) {
+                    if chips.iter().any(|ch| ch.field_id == d.id) {
+                        continue;
+                    }
+                    if let Some(v) = values.get(&(pid.clone(), d.id.clone())) {
+                        chips.push(chip(d, v, false));
+                    }
+                }
+                ProductPickInfo {
+                    product_id: pid,
+                    chips,
+                }
+            })
+            .collect())
+    })
 }
 
 #[cfg(test)]

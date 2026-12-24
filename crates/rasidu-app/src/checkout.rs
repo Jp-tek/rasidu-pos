@@ -43,6 +43,8 @@ struct Extra {
     quick_store: Id,
     last: Option<Sale>,
     edit: Option<Edit>,
+    /// Custom field chips of the search results: (search text, chips of each product).
+    chips: (String, HashMap<Id, Vec<PickChip>>),
 }
 
 thread_local! {
@@ -311,7 +313,14 @@ fn show_results(ui: &AppWindow, query: String, r: ScanResult) {
     let co = ui.global::<Checkout>();
     co.set_results(model(rows));
     co.set_result_selected(0);
+    let query = with(|s| s.results_for.clone());
+    ex(|e| {
+        if e.chips.0 != query {
+            e.chips.1.clear();
+        }
+    });
     render_results(ui);
+    load_chips(query, ids.clone());
     load_extras(ui, ids, true);
 }
 
@@ -361,9 +370,59 @@ pub fn result_rows(
                 loc_locked: b.locked,
                 loc_muted: b.muted,
                 loc_more: b.more.into(),
+                chip: "".into(),
+                info: "".into(),
             }
         })
         .collect()
+}
+
+/// The texts of the custom field chips of one result: (matched chip, other values).
+pub fn chip_texts(chips: &[PickChip]) -> (String, String) {
+    let text = |c: &PickChip| format!("{}: {}", c.label, c.value);
+    let matched = chips
+        .iter()
+        .find(|c| c.is_match)
+        .map(text)
+        .unwrap_or_default();
+    let info = chips
+        .iter()
+        .filter(|c| !c.is_match)
+        .take(2)
+        .map(text)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (matched, info)
+}
+
+/// Reads the custom field chips of the first results for the search text.
+fn load_chips(query: String, ids: Vec<Id>) {
+    if ids.is_empty() {
+        ex(|e| e.chips = (query, HashMap::new()));
+        return;
+    }
+    let cx = app::ctx();
+    bg(
+        move |b| {
+            (
+                b.product_pick_chips(&cx, &query, ids).unwrap_or_default(),
+                query,
+            )
+        },
+        |ui, (list, query)| {
+            // A newer search is on the screen: these chips are old.
+            if with(|s| s.results_for != query) {
+                return;
+            }
+            ex(|e| {
+                e.chips = (
+                    query,
+                    list.into_iter().map(|p| (p.product_id, p.chips)).collect(),
+                )
+            });
+            render_results(ui);
+        },
+    );
 }
 
 fn render_results(ui: &AppWindow) {
@@ -374,13 +433,21 @@ fn render_results(ui: &AppWindow) {
         )
     });
     let rows = ex(|e| {
-        result_rows(
+        let mut rows = result_rows(
             &products,
             &e.locs,
             &e.expiry,
             crate::dates::today_local(),
             near,
-        )
+        );
+        for (row, p) in rows.iter_mut().zip(&products) {
+            if let Some(chips) = e.chips.1.get(&p.id) {
+                let (chip, info) = chip_texts(chips);
+                row.chip = chip.into();
+                row.info = info.into();
+            }
+        }
+        rows
     });
     let sell = ui.global::<Sell>();
     if !app::sync_model(&sell.get_results(), &rows) {
@@ -2061,6 +2128,26 @@ mod tests {
             register_id: register,
         };
         (b, ctx)
+    }
+
+    /// Checkout search: the custom field that matched shows as a chip, the other values as text.
+    #[test]
+    fn pick_chips_give_the_match_and_the_info() {
+        let chip = |label: &str, value: &str, is_match: bool| PickChip {
+            field_id: label.into(),
+            label: label.into(),
+            value: value.into(),
+            is_match,
+        };
+        let (m, info) = chip_texts(&[
+            chip("Colour", "Ruby Red", true),
+            chip("Warranty", "24 months", false),
+            chip("Size", "M", false),
+            chip("Fragile", "Yes", false),
+        ]);
+        assert_eq!(m, "Colour: Ruby Red");
+        assert_eq!(info, "Warranty: 24 months · Size: M");
+        assert_eq!(chip_texts(&[]), (String::new(), String::new()));
     }
 
     /// Checkout search: the rows of the panel show the location badge of a mapped product.

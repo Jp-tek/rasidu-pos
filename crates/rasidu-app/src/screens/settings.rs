@@ -29,6 +29,7 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "stores", label: "Stores and registers", icon: "building", description: "Each store has an address, a GSTIN and one or more registers.", words: "store branch register counter gstin state bill prefix drug licence address", admin: true },
     Section { id: "users", label: "Users and roles", icon: "users", description: "Who can sign in, and what each role can do.", words: "user role owner manager cashier accountant password pin permission staff", admin: true },
     Section { id: "taxes", label: "Tax rates", icon: "badge-percent", description: "GST and cess rates for products.", words: "tax gst cess rate hsn percent", admin: true },
+    Section { id: "custom_fields", label: "Custom fields", icon: "sliders-horizontal", description: "Extra product details: colour, warranty, size and more.", words: "custom field extra attribute colour color size warranty column detail", admin: true },
     Section { id: "printers", label: "Printers", icon: "printer", description: "Receipt printer, label printer and paper width.", words: "printer receipt label paper 58 80 a4 thermal tspl zpl test print drawer", admin: false },
     Section { id: "receipt", label: "Receipt format", icon: "file-text", description: "What a bill shows and how it looks, with a live preview.", words: "receipt bill invoice format template layout logo columns font size bold footer header copies qr barcode a5 a4 58 80", admin: true },
     Section { id: "backup", label: "Backup and integrity", icon: "database", description: "Copy the data to a file, and check that the records agree.", words: "backup back up restore copy integrity check data folder database", admin: true },
@@ -38,12 +39,26 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "activity", label: "Activity log", icon: "history", description: "Each change of a record, with the user and the time.", words: "activity audit log history changes who when", admin: true },
 ];
 
+/// Sections that the catalogue permission (`catalog.edit`) opens without the admin permission.
+pub const CATALOG_SECTIONS: &[&str] = &["custom_fields"];
+
+/// True when a user with these permissions can open the section.
+pub fn allowed(s: &Section, is_admin: bool, can_catalog: bool) -> bool {
+    is_admin || !s.admin || (can_catalog && CATALOG_SECTIONS.contains(&s.id))
+}
+
 /// Sections for a search text and a permission. The search looks at the label, the description and the words.
+#[cfg(test)]
 pub fn find_sections(query: &str, is_admin: bool) -> Vec<&'static Section> {
+    find_sections_for(query, is_admin, false)
+}
+
+/// Sections for a search text, the admin permission and the catalogue permission.
+pub fn find_sections_for(query: &str, is_admin: bool, can_catalog: bool) -> Vec<&'static Section> {
     let q = query.trim().to_lowercase();
     SECTIONS
         .iter()
-        .filter(|s| is_admin || !s.admin)
+        .filter(|s| allowed(s, is_admin, can_catalog))
         .filter(|s| {
             q.split_whitespace().all(|w| {
                 let hay = format!("{} {} {}", s.label, s.description, s.words).to_lowercase();
@@ -110,13 +125,17 @@ fn is_admin() -> bool {
     can(perm::ADMIN_MANAGE)
 }
 
+fn can_open(s: &Section) -> bool {
+    allowed(s, is_admin(), can(perm::CATALOG_EDIT))
+}
+
 fn yes_no(b: bool) -> &'static str {
     if b { "Yes" } else { "No" }
 }
 
 fn set_sections(ui: &AppWindow, query: &str) {
     let st = ui.global::<SettingsState>();
-    let found = find_sections(query, is_admin());
+    let found = find_sections_for(query, is_admin(), can(perm::CATALOG_EDIT));
     let current = st.get_section().to_string();
     let nav: Vec<SettingsNav> = found
         .iter()
@@ -136,7 +155,7 @@ fn open_section(ui: &AppWindow, id: &str) {
         toast(ui, "Save or discard the changes first.", 0);
         return;
     }
-    let Some(sec) = SECTIONS.iter().find(|s| s.id == id && (is_admin() || !s.admin)) else { return };
+    let Some(sec) = SECTIONS.iter().find(|s| s.id == id && can_open(s)) else { return };
     st.set_section(sec.id.into());
     st.set_title(sec.label.into());
     st.set_description(sec.description.into());
@@ -153,7 +172,7 @@ fn show(ui: &AppWindow) {
     }
     let current = st.get_section().to_string();
     let target = wanted.unwrap_or(current);
-    let allowed = SECTIONS.iter().any(|s| s.id == target && (is_admin() || !s.admin));
+    let allowed = SECTIONS.iter().any(|s| s.id == target && can_open(s));
     open_section(ui, if allowed { &target } else { "appearance" });
 }
 
@@ -356,6 +375,7 @@ fn load_section(ui: &AppWindow, id: &str) {
             }
         }
         "appearance" => fill_appearance(ui),
+        "custom_fields" => super::custom_fields::show(ui),
         "activity" => load_log(ui, 0),
         _ => {}
     }
@@ -1347,6 +1367,7 @@ pub fn dev(ui: &AppWindow, step: &str) {
 
 pub fn init(ui: &AppWindow) {
     shell::on_show("settings", show);
+    super::custom_fields::init(ui);
     shell::on_form(on_submit);
     let st = ui.global::<SettingsState>();
     let weak = ui.as_weak();
@@ -1402,6 +1423,10 @@ mod tests {
         assert!(ids("zzz", true).is_empty());
         // A user without the admin permission sees only the local sections.
         assert_eq!(ids("", false), vec!["printers", "appearance"]);
+        // The catalogue permission adds the custom fields.
+        let cat = find_sections_for("", false, true).iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(cat, vec!["custom_fields", "printers", "appearance"]);
+        assert_eq!(find_sections_for("warranty", true, false).iter().map(|s| s.id).collect::<Vec<_>>(), vec!["custom_fields"]);
     }
 
     #[test]

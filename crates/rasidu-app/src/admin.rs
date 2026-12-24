@@ -89,6 +89,11 @@ pub fn on_submit(ui: &AppWindow, id: &str, arg: &str, v: &Values) -> bool {
             bg(
                 move |b| b.import_preview(kind, &path).map(|p| (path, p)),
                 move |ui, r| match r {
+                    // Products: the import screen sets the custom field columns too.
+                    Ok((path, p)) if kind == "products" => {
+                        close_modal(ui);
+                        crate::screens::product_import::open(ui, path, p);
+                    }
                     Ok((path, p)) => {
                         let fields = p
                             .target_fields

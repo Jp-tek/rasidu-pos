@@ -12,7 +12,7 @@ use crate::app::{bg, can, close_modal, ctx, err_text, f_text, form_busy, form_er
 use crate::dates;
 use crate::money::{fmt_bps, fmt_money, fmt_qty, parse_qty};
 use crate::shell;
-use crate::{AppWindow, ConvRow, KeyValueItem, MenuItem, NameRow, ProductLot, ProductMove, ProductRow, ProductTag, ProductsState};
+use crate::{AppWindow, CfInput, ConvRow, KeyValueItem, MenuItem, NameRow, ProductLot, ProductMove, ProductRow, ProductTag, ProductsState};
 
 const PAGE: u32 = 50;
 
@@ -247,6 +247,45 @@ struct Screen {
     base: Product,
     barcodes: Vec<String>,
     conv: Vec<(String, String)>,
+    total: u32,
+    /// Custom fields of the product in the editor.
+    cf: Vec<CfEdit>,
+}
+
+/// One custom field in the editor: the loaded value and the current text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CfEdit {
+    pub def: CustomFieldDef,
+    pub orig: String,
+    pub text: String,
+    pub error: String,
+}
+
+impl CfEdit {
+    /// The input of the field for the save. `None` = no change.
+    pub fn input(&self) -> Option<CustomValueInput> {
+        let same = self.text.trim() == self.orig.trim() || (self.def.field_type == CustomFieldType::YesNo && self.orig.is_empty() && self.text == "0");
+        (!same).then(|| CustomValueInput { field_id: self.def.id.clone(), value: self.text.trim().to_string() })
+    }
+
+    /// Checks the text. The message is empty when the text is good.
+    pub fn check(&mut self) {
+        self.error = match rasidu_core::custom::normalize(self.def.field_type, self.def.decimals, &self.text) {
+            Ok(_) => String::new(),
+            Err(e) => e,
+        };
+    }
+
+    fn view(&self) -> CfInput {
+        CfInput {
+            id: self.def.id.as_str().into(),
+            label: self.def.label.as_str().into(),
+            kind: self.def.field_type.as_str().into(),
+            unit: self.def.unit.as_str().into(),
+            value: if self.def.field_type == CustomFieldType::YesNo { if self.text == "1" { "1".into() } else { "".into() } } else { self.text.as_str().into() },
+            error: self.error.as_str().into(),
+        }
+    }
 }
 
 thread_local! {
@@ -292,8 +331,66 @@ fn load(ui: &AppWindow) {
     if g.get_view() == "edit" {
         return;
     }
+    if g.get_view() == "bulk" {
+        // The navigation shows the sidebar again. The open table uses the full window.
+        if super::bulk_edit::is_open() {
+            ui.global::<crate::Shell>().set_full_screen(true);
+            return;
+        }
+        g.set_view("list".into());
+    }
     load_meta(ui);
-    refresh(ui);
+    if g.get_view() == "list" {
+        refresh(ui);
+    }
+}
+
+/// Shows the products list again (after the bulk edit table, the history, or the import).
+pub fn show_list(ui: &AppWindow) {
+    ui.global::<crate::Shell>().set_full_screen(false);
+    let g = ui.global::<ProductsState>();
+    g.set_view("list".into());
+    g.set_tab("products".into());
+    if kit::on_screen("products") {
+        load_meta(ui);
+        load_list(ui);
+    }
+}
+
+/// Reads the list again on the same page.
+pub fn reload(ui: &AppWindow) {
+    if kit::on_screen("products") {
+        load_list(ui);
+    }
+}
+
+/// Reads the list again from the first page (a new filter).
+pub fn reload_first_page(ui: &AppWindow) {
+    st(|s| s.page = 0);
+    reload(ui);
+}
+
+/// The filter of the list as it is now.
+pub fn list_filter(ui: &AppWindow) -> ProductFilter {
+    let g = ui.global::<ProductsState>();
+    let (category_id, brand_id) = st(|s| (s.category.clone(), s.brand.clone()));
+    ProductFilter { category_id, brand_id, stock_state: stock_state(g.get_stock().as_str()), include_inactive: g.get_inactive(), custom: super::products_bulk::current_filter(ui) }
+}
+
+pub fn category_name(id: &str) -> String {
+    st(|s| s.categories.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default())
+}
+
+/// (id, name) of the brands in name order.
+pub fn brand_names() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = st(|s| s.brands.iter().map(|b| (b.id.clone(), b.name.clone())).collect());
+    v.sort_by_key(|x| x.1.to_lowercase());
+    v
+}
+
+/// (id, name) of the active tax rates.
+pub fn tax_names() -> Vec<(String, String)> {
+    st(|s| s.taxes.iter().filter(|t| t.is_active).map(|t| (t.id.clone(), t.name.clone())).collect())
 }
 
 fn refresh(ui: &AppWindow) {
@@ -306,8 +403,8 @@ fn refresh(ui: &AppWindow) {
 
 fn load_meta(_ui: &AppWindow) {
     bg(
-        |b| (b.categories().unwrap_or_default(), b.brands().unwrap_or_default(), b.tax_rates().unwrap_or_default()),
-        |ui, (categories, brands, taxes)| {
+        |b| (b.categories().unwrap_or_default(), b.brands().unwrap_or_default(), b.tax_rates().unwrap_or_default(), b.custom_fields(false).unwrap_or_default()),
+        |ui, (categories, brands, taxes, defs)| {
             let g = ui.global::<ProductsState>();
             let item = |id: &str, label: &str, depth: i32| MenuItem { id: id.into(), label: format!("{}{label}", "   ".repeat(depth.max(0) as usize)).into(), ..MenuItem::default() };
             let tree = category_tree(&categories);
@@ -327,6 +424,10 @@ fn load_meta(_ui: &AppWindow) {
             let mut tax = vec![item("", "No tax", 0)];
             tax.extend(taxes.iter().filter(|t| t.is_active).map(|t| item(&t.id, &t.name, 0)));
             g.set_e_tax_menu(model(tax));
+            g.set_bar_category_menu(with_first("No category", &cats));
+            if super::products_bulk::set_defs(ui, defs) && ui.global::<ProductsState>().get_view() == "list" {
+                reload(ui);
+            }
             st(|s| {
                 s.categories = categories;
                 s.brands = brands;
@@ -343,16 +444,22 @@ fn load_list(ui: &AppWindow) {
     let n = kit::next(&SEQ);
     let cx = ctx();
     let query = g.get_query().to_string();
-    let (category_id, brand_id, page) = st(|s| (s.category.clone(), s.brand.clone(), s.page));
-    let filter = ProductFilter { category_id, brand_id, stock_state: stock_state(g.get_stock().as_str()), include_inactive: g.get_inactive(), custom: None };
+    let page = st(|s| s.page);
+    let filter = list_filter(ui);
+    let custom_cols = super::products_bulk::columns();
     let (today, near) = (crate::app::today(), with(|s| s.settings.near_expiry_days));
     let cost = can(perm::COST_VIEW);
     bg(
         move |b| {
             let (list, total) = b.search_products_filtered(&cx, &query, &filter, PAGE, page * PAGE)?;
             let ids: Vec<Id> = list.iter().map(|p| p.id.clone()).collect();
-            let locs = b.product_locations(&cx, ids).unwrap_or_default();
+            let locs = b.product_locations(&cx, ids.clone()).unwrap_or_default();
             let taxes = b.tax_rates().unwrap_or_default();
+            let values = if custom_cols.is_empty() {
+                Vec::new()
+            } else {
+                b.custom_values_for_products(ids.clone(), custom_cols.iter().map(|d| d.id.clone()).collect()).unwrap_or_default()
+            };
             let rows: Vec<ProductRowData> = list
                 .iter()
                 .map(|p| {
@@ -362,6 +469,7 @@ fn load_list(ui: &AppWindow) {
                         loc: kit::loc_text(&l),
                         tags: row_tags(p, &lots, &today, near),
                         margin: if cost { margin_text(margin_bps(p.price, tax_bps(&taxes, &p.tax_rate_id), current_cost(&lots))) } else { String::new() },
+                        custom: super::products_bulk::column_values(&custom_cols, values.iter().find(|v| v.0 == p.id).map(|v| v.1.as_slice()).unwrap_or(&[])),
                     }
                 })
                 .collect();
@@ -390,7 +498,12 @@ fn load_list(ui: &AppWindow) {
                     g.set_count_text(if total == 0 { "".into() } else { format!("{} to {} of {}", first + 1, (first + PAGE).min(total), kit::count(total as usize, "product", "products")).into() });
                     g.set_page(page as i32);
                     g.set_page_count(total.div_ceil(PAGE) as i32);
-                    st(|s| s.list = list);
+                    let ids: Vec<Id> = list.iter().map(|p| p.id.clone()).collect();
+                    st(|s| {
+                        s.list = list;
+                        s.total = total;
+                    });
+                    super::products_bulk::page_loaded(ui, ids, total as usize);
                 }
                 Err(e) => {
                     g.set_rows(model(vec![]));
@@ -407,6 +520,7 @@ struct ProductRowData {
     loc: (String, String, bool),
     tags: Vec<(String, i32)>,
     margin: String,
+    custom: Vec<String>,
 }
 
 fn product_row(p: &Product, d: ProductRowData) -> ProductRow {
@@ -429,6 +543,8 @@ fn product_row(p: &Product, d: ProductRowData) -> ProductRow {
         margin: d.margin.into(),
         inactive: !p.is_active,
         tags: tags(d.tags),
+        checked: super::products_bulk::is_selected(&p.id),
+        custom: model(d.custom.into_iter().map(SharedString::from).collect()),
     }
 }
 
@@ -581,6 +697,7 @@ fn open_editor(ui: &AppWindow, p: Option<Product>) {
     g.set_e_saving(false);
     g.set_d_open(false);
     g.set_view("edit".into());
+    load_custom(ui, if is_new { None } else { Some(p.id.clone()) });
     if let Some(parent) = p.variant_of.clone() {
         let cx = ctx();
         bg(move |b| b.product(&cx, &parent), |ui, r| {
@@ -589,6 +706,52 @@ fn open_editor(ui: &AppWindow, p: Option<Product>) {
             }
         });
     }
+}
+
+/// Reads the custom fields and the values of the product for the Custom fields card.
+fn load_custom(ui: &AppWindow, id: Option<Id>) {
+    let g = ui.global::<ProductsState>();
+    st(|s| s.cf.clear());
+    g.set_e_custom(model(vec![]));
+    g.set_e_custom_note("".into());
+    g.set_e_custom_loading(true);
+    let n = kit::next(&DSEQ);
+    bg(
+        move |b| {
+            let defs = b.custom_fields(false)?;
+            let values = match &id {
+                Some(id) => b.product_custom_values(id).unwrap_or_default(),
+                None => Vec::new(),
+            };
+            Ok::<_, ApiError>((defs, values))
+        },
+        move |ui, r| {
+            if !kit::is_current(&DSEQ, n) {
+                return;
+            }
+            let g = ui.global::<ProductsState>();
+            g.set_e_custom_loading(false);
+            let (defs, values) = match r {
+                Ok(x) => x,
+                Err(ApiError::NotImplemented) => return,
+                Err(e) => {
+                    g.set_e_custom_note(err_text(&e).into());
+                    return;
+                }
+            };
+            let cf: Vec<CfEdit> = defs
+                .into_iter()
+                .filter(|d| d.is_active)
+                .map(|def| {
+                    let orig = values.iter().find(|v| v.field_id == def.id || v.key == def.key).map(|v| v.value.clone()).unwrap_or_default();
+                    CfEdit { def, text: orig.clone(), orig, error: String::new() }
+                })
+                .collect();
+            g.set_e_custom_note(if cf.is_empty() { "No custom fields yet. Add them in Settings, Custom fields.".into() } else { "".into() });
+            g.set_e_custom(model(cf.iter().map(CfEdit::view).collect()));
+            st(|s| s.cf = cf);
+        },
+    );
 }
 
 /// Makes the barcode and pack unit lists again. A new model makes the text fields again.
@@ -690,10 +853,21 @@ fn save(ui: &AppWindow) {
             return;
         }
     };
+    let (custom, bad) = st(|s| {
+        for c in s.cf.iter_mut() {
+            c.check();
+        }
+        (s.cf.iter().filter_map(CfEdit::input).collect::<Vec<_>>(), s.cf.iter().any(|c| !c.error.is_empty()))
+    });
+    if bad {
+        g.set_e_custom(model(st(|s| s.cf.iter().map(CfEdit::view).collect())));
+        g.set_e_error("Correct the custom fields with a message, then save again.".into());
+        return;
+    }
     g.set_e_saving(true);
     let cx = ctx();
     bg(
-        move |b| b.save_product(&cx, product),
+        move |b| if custom.is_empty() { b.save_product(&cx, product) } else { b.save_product_with_custom(&cx, product, custom).map(|r| r.0) },
         |ui, r| {
             let g = ui.global::<ProductsState>();
             g.set_e_saving(false);
@@ -823,6 +997,10 @@ fn group_submit(ui: &AppWindow, arg: &str, name: String) {
 pub fn init(ui: &AppWindow) {
     kit::init_pickers(ui);
     shell::on_show("products", load);
+    super::products_bulk::init(ui);
+    super::bulk_edit::init(ui);
+    super::bulk_history::init(ui);
+    super::product_import::init(ui);
     let g = ui.global::<ProductsState>();
 
     macro_rules! on {
@@ -879,7 +1057,10 @@ pub fn init(ui: &AppWindow) {
     });
     on!(on_open, |ui, i| open_detail(ui, i.max(0) as usize));
     on!(on_new_product, |ui| open_editor(ui, None));
-    on!(on_import, |ui, _kind| crate::forms::start_import(ui));
+    on!(on_import, |ui, kind| match kind.as_str() {
+        "export-all" | "template" => ui.global::<ProductsState>().invoke_bulk_action(kind),
+        _ => crate::forms::start_import(ui),
+    });
 
     on!(on_d_edit, |ui| {
         if let Some(p) = st(|s| s.detail.clone()) {
@@ -989,6 +1170,37 @@ pub fn init(ui: &AppWindow) {
         g.set_e_dirty(true);
     });
     on!(on_e_save, |ui| save(ui));
+    on!(on_e_custom_edited, |ui, i, text| {
+        let view = st(|s| {
+            let c = s.cf.get_mut(i.max(0) as usize)?;
+            c.text = if c.def.field_type == CustomFieldType::YesNo { if text == "1" { "1".into() } else { "0".into() } } else { text.to_string() };
+            c.check();
+            Some(c.view())
+        });
+        let g = ui.global::<ProductsState>();
+        if let Some(v) = view {
+            // Only the message changes: a new row would make the text field again.
+            let rows = g.get_e_custom();
+            if let Some(old) = slint::Model::row_data(&rows, i.max(0) as usize) {
+                if old.error != v.error || (v.kind != "text" && v.kind != "number" && old.value != v.value) {
+                    slint::Model::set_row_data(&rows, i.max(0) as usize, CfInput { value: if v.kind == "text" || v.kind == "number" { old.value } else { v.value.clone() }, ..v });
+                }
+            }
+        }
+        g.set_e_dirty(true);
+    });
+    on!(on_e_custom_manage, |ui| {
+        let go = |ui: &AppWindow| {
+            ui.global::<ProductsState>().set_e_dirty(false);
+            ui.global::<ProductsState>().set_view("list".into());
+            shell::navigate_with(ui, "settings", "custom_fields");
+        };
+        if ui.global::<ProductsState>().get_e_dirty() {
+            crate::shell_menu::confirm(ui, "Discard the changes?", "The changes to this product are not saved. Custom fields opens in Settings.", "Discard", go);
+        } else {
+            go(ui);
+        }
+    });
     on!(on_e_cancel, |ui| {
         let back = |ui: &AppWindow| {
             let g = ui.global::<ProductsState>();
@@ -1036,6 +1248,14 @@ pub fn dev_step(ui: &AppWindow, name: &str) -> bool {
             g.set_stock("out".into());
             g.invoke_search();
         }
+        "prod-select" => {
+            g.invoke_row_checked(0, false);
+            g.invoke_row_checked(3, true);
+        }
+        "prod-select-page" => g.invoke_header_checked(),
+        "prod-bulk" => g.invoke_bulk_action("edit".into()),
+        "prod-history" => g.invoke_bulk_action("history".into()),
+        "prod-brand" => g.invoke_bulk_action("brand".into()),
         _ => return false,
     }
     true

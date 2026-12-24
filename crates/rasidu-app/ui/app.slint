@@ -117,10 +117,10 @@ export component AppFrame inherits Rectangle {
 
         HorizontalLayout {
             visible: Shell.view == "main";
-            Sidebar { }
+            if !(Shell.full-screen && Shell.page == "products"): Sidebar { }
             VerticalLayout {
                 horizontal-stretch: 1;
-                TopBar { }
+                if !(Shell.full-screen && Shell.page == "products"): TopBar { }
                 Rectangle {
                     vertical-stretch: 1;
                     checkout := CheckoutView { visible: Shell.page == "sell"; }

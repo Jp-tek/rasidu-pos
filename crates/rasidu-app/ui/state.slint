@@ -42,6 +42,9 @@ export global Shell {
     in-out property <bool> rail;
     // The window is narrower than 1100 px. `main.slint` sets it.
     in-out property <bool> narrow;
+    // The current screen uses the full window: no sidebar and no top bar (the bulk edit table).
+    // The frame applies it only on the Products screen, so a different screen never stays without the sidebar.
+    in-out property <bool> full-screen;
     // Top bar menus
     in property <[MenuItem]> stores;
     in property <[MenuItem]> user-menu;

@@ -3,14 +3,19 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "../icons.slint";
-import { Btn, IconBtn, Muted, Surface, Tag } from "../components/base.slint";
-import { TextField, Switch } from "../components/inputs.slint";
+import { Btn, IconBtn, Muted, Surface, Tag, FocusRing } from "../components/base.slint";
+import { TextField, Switch, Check } from "../components/inputs.slint";
 import { KeyValueList, KeyValueItem } from "../components/card.slint";
-import { Tabs, TabItem, FilterChip, SplitButton, Drawer, Pagination, MenuItem } from "../components/nav.slint";
+import { Tabs, TabItem, FilterChip, SplitButton, Drawer, Pagination, MenuItem, MenuList } from "../components/nav.slint";
 import { Banner, EmptyState, Skeleton } from "../components/feedback.slint";
 import { LocationBadge } from "../components/cabinet.slint";
 import { PageHeader, Field, Dropdown } from "../components/page.slint";
 import { ProductPicker } from "../components/product_picker.slint";
+import { DateField } from "../components/form.slint";
+import { Modal } from "../components/overlays.slint";
+import { BulkEditView } from "bulk_edit.slint";
+import { BulkHistoryView } from "bulk_history.slint";
+import { ProductImportView } from "product_import.slint";
 
 export struct ProductTag { text: string, tone: int }
 export struct ProductRow {
@@ -30,15 +35,22 @@ export struct ProductRow {
     margin: string,
     inactive: bool,
     tags: [ProductTag],
+    // The row is in the bulk selection.
+    checked: bool,
+    // Values of the custom fields that are list columns (`ProductsState.custom-cols`).
+    custom: [string],
 }
 export struct ProductLot { batch: string, expiry: string, note: string, tone: int, qty: string, cost: string }
 export struct ProductMove { at: string, reason: string, qty: string, tone: int, ref-no: string }
 export struct ConvRow { unit: string, qty: string }
 // depth: 0 = top category. A brand row has depth 0.
 export struct NameRow { id: string, name: string, depth: int, count: string }
+// One input of the Custom fields card. kind: "text" | "number" | "date" | "yes_no". value: typed text,
+// ISO date, or "1" / "" for a tick box.
+export struct CfInput { id: string, label: string, kind: string, unit: string, value: string, error: string }
 
 export global ProductsState {
-    // "list" | "edit"
+    // "list" | "edit" | "bulk" (bulk edit table) | "history" (bulk edit history) | "import" (product CSV import)
     in-out property <string> view: "list";
     // "products" | "groups"
     in-out property <string> tab: "products";
@@ -77,6 +89,36 @@ export global ProductsState {
     callback new-product();
     callback import(string);
     callback clear-filters();
+
+    // Bulk selection. header-check: 0 = no row of the page, 1 = some rows, 2 = all rows of the page.
+    in property <bool> can-bulk;
+    in property <int> sel-count;
+    in property <string> sel-text;
+    in property <string> match-text;
+    in property <int> header-check;
+    in property <[MenuItem]> bar-category-menu;
+    // (row index, Shift is down)
+    callback row-checked(int, bool);
+    callback header-checked();
+    callback select-matching();
+    callback clear-selection();
+    // "edit" | "active" | "inactive" | "category:<id>" | "brand" | "tax" | "export" | "history" | "export-all" | "template"
+    callback bulk-action(string);
+    // The pick dialog of "Set brand" and "Set tax rate".
+    in-out property <bool> pick-open;
+    in property <string> pick-title;
+    in property <string> pick-note;
+    in property <[MenuItem]> pick-items;
+    callback pick-chosen(string);
+
+    // Custom fields: list columns and the filter.
+    in property <[string]> custom-cols;
+    in property <[MenuItem]> custom-filter-menu;
+    in property <string> custom-filter-text;
+    in property <bool> custom-filter-input;
+    in-out property <string> custom-filter-value;
+    callback custom-filter-picked(string);
+    callback custom-filter-edited();
 
     // Detail drawer
     in-out property <bool> d-open;
@@ -145,6 +187,12 @@ export global ProductsState {
     callback e-changed();
     callback e-save();
     callback e-cancel();
+    // Custom fields card.
+    in property <[CfInput]> e-custom;
+    in property <string> e-custom-note;
+    in property <bool> e-custom-loading;
+    callback e-custom-edited(int, string);
+    callback e-custom-manage();
 
     // Categories and brands
     in property <[NameRow]> categories;
@@ -158,7 +206,13 @@ export global ProductsState {
 component ProductColumns {
     in property <length> w;
     in property <bool> cost;
+    // Check box column of the bulk selection.
+    in property <bool> lead-on;
+    // Number of custom field columns.
+    in property <int> n-custom;
     out property <length> side: Theme.card-padding;
+    out property <length> lead: lead-on ? 30px : 0px;
+    out property <length> w-custom: Theme.compact ? 88px : 100px;
     out property <length> w-tags: Theme.compact ? 150px : 170px;
     out property <length> w-margin: cost ? 64px : 0px;
     out property <length> w-money: 84px;
@@ -171,7 +225,43 @@ component ProductColumns {
     out property <length> x-mrp: x-price - gap - w-money;
     out property <length> x-stock: x-mrp - gap - w-stock;
     out property <length> x-loc: x-stock - gap - w-loc;
-    out property <length> w-name: x-loc - gap - side;
+    out property <length> x-custom: x-loc - n-custom * (w-custom + gap);
+    out property <length> w-name: x-custom - gap - side - lead;
+    out property <length> x-name: side + lead;
+}
+
+// The check box of the bulk selection in a row or in the header. state: 0 off, 1 some (header), 2 on.
+component RowTick inherits Rectangle {
+    in property <int> state;
+    in property <string> label;
+    // (Shift is down)
+    callback toggled(bool);
+    width: 18px;
+    height: 18px;
+    border-radius: Theme.radius-inner;
+    border-width: root.state == 0 ? Theme.border-width : 0px;
+    border-color: Theme.border-emphasized;
+    background: root.state == 0 ? Theme.surface : Theme.accent;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.state == 2;
+    accessible-action-default => { root.toggled(false); }
+    if root.state == 2: Icon { name: "check"; size: 13px; colour: Theme.on-accent; }
+    if root.state == 1: Rectangle { width: 8px; height: 2px; background: Theme.on-accent; }
+    TouchArea {
+        x: -6px;
+        y: -10px;
+        width: parent.width + 12px;
+        height: parent.height + 20px;
+        mouse-cursor: pointer;
+        // `pointer-event` gives the Shift key for a range select.
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.toggled(e.modifiers.shift);
+            }
+        }
+    }
 }
 
 component HeadText inherits Text {
@@ -199,9 +289,17 @@ component ProductList inherits Rectangle {
     min-height: 160px;
     accessible-role: table;
     accessible-label: "Products, " + ProductsState.rows.length + " rows";
-    cols := ProductColumns { w: root.width - 14px; cost: ProductsState.can-cost; }
+    cols := ProductColumns { w: root.width - 14px; cost: ProductsState.can-cost; lead-on: ProductsState.can-bulk; n-custom: ProductsState.custom-cols.length; }
     fs := FocusScope {
         key-pressed(e) => {
+            if (e.text == " " && ProductsState.can-bulk && ProductsState.selected >= 0) {
+                ProductsState.row-checked(ProductsState.selected, e.modifiers.shift);
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "a" || e.text == "A") && ProductsState.can-bulk) {
+                ProductsState.header-checked();
+                return accept;
+            }
             if (e.text == Key.DownArrow) {
                 ProductsState.selected = min(ProductsState.selected + 1, ProductsState.rows.length - 1);
                 return accept;
@@ -221,7 +319,14 @@ component ProductList inherits Rectangle {
         y: 0;
         height: Theme.size-lg;
         background: Theme.muted;
-        HeadText { x: cols.side; width: cols.w-name; text: "Product"; }
+        if ProductsState.can-bulk: RowTick {
+            x: cols.side;
+            state: ProductsState.header-check;
+            label: ProductsState.header-check == 2 ? "Clear the selection of this page" : "Select all products of this page";
+            toggled => { ProductsState.header-checked(); }
+        }
+        HeadText { x: cols.x-name; width: cols.w-name; text: "Product"; }
+        for t[k] in ProductsState.custom-cols: HeadText { x: cols.x-custom + k * (cols.w-custom + cols.gap); width: cols.w-custom; text: t; }
         HeadText { x: cols.x-loc; width: cols.w-loc; text: "Location"; }
         HeadText { x: cols.x-stock; width: cols.w-stock; text: "Stock"; horizontal-alignment: right; }
         HeadText { x: cols.x-mrp; width: cols.w-money; text: "MRP"; horizontal-alignment: right; }
@@ -235,7 +340,7 @@ component ProductList inherits Rectangle {
         if !ProductsState.loading && ProductsState.rows.length > 0: ListView {
             for r[i] in ProductsState.rows: Rectangle {
                 height: root.row-h;
-                background: i == ProductsState.selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
+                background: i == ProductsState.selected ? Theme.accent-muted : r.checked ? Theme.info-muted : rta.has-hover ? Theme.overlay-hover : transparent;
                 animate background { duration: Theme.duration-fast; }
                 accessible-role: AccessibleRole.list-item;
                 accessible-label: r.name + ", stock " + r.stock + ", price " + r.price;
@@ -249,8 +354,18 @@ component ProductList inherits Rectangle {
                         ProductsState.open(i);
                     }
                 }
-                VerticalLayout {
+                if ProductsState.can-bulk: RowTick {
                     x: cols.side;
+                    state: r.checked ? 2 : 0;
+                    label: "Select " + r.name;
+                    toggled(shift) => {
+                        ProductsState.selected = i;
+                        fs.focus();
+                        ProductsState.row-checked(i, shift);
+                    }
+                }
+                VerticalLayout {
+                    x: cols.x-name;
                     width: cols.w-name;
                     alignment: center;
                     spacing: 1px;
@@ -261,6 +376,14 @@ component ProductList inherits Rectangle {
                         overflow: elide;
                     }
                     Muted { text: r.sub; }
+                }
+                for v[k] in r.custom: Text {
+                    x: cols.x-custom + k * (cols.w-custom + cols.gap);
+                    width: cols.w-custom;
+                    text: v == "" ? "—" : v;
+                    color: v == "" ? Theme.text-disabled : Theme.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
                 HorizontalLayout {
                     x: cols.x-loc;
@@ -310,7 +433,7 @@ component ProductList inherits Rectangle {
             alignment: start;
             for n in 6: Rectangle {
                 height: root.row-h;
-                Skeleton { x: cols.side; width: parent.width * (n == 1 || n == 4 ? 40% : 58%); }
+                Skeleton { x: cols.x-name; width: parent.width * (n == 1 || n == 4 ? 40% : 58%); }
                 Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
             }
         }
@@ -341,6 +464,128 @@ component ProductList inherits Rectangle {
     }
 }
 
+// A button that opens a menu below it. A long menu scrolls.
+component MenuBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> kind: "outline";
+    in property <[MenuItem]> items;
+    in property <string> heading;
+    in property <length> menu-width: 220px;
+    callback picked(string);
+    height: Theme.size-md;
+    width: btn.min-width;
+    horizontal-stretch: 0;
+    btn := Btn {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        icon: root.icon;
+        kind: root.kind;
+        small: true;
+        clicked => { menu.show(); }
+    }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.menu-width;
+        height: min(list.wanted-height, 320px);
+        Flickable {
+            content-height: list.wanted-height;
+            list := MenuList {
+                height: self.wanted-height;
+                heading: root.heading;
+                items: root.items;
+                init => { self.focus-menu(); }
+                picked(id) => {
+                    menu.close();
+                    root.picked(id);
+                }
+            }
+        }
+    }
+}
+
+// The bar of the bulk selection: count, "Select all N matching", and the actions.
+component SelectionBar inherits Rectangle {
+    height: Theme.size-lg + 10px;
+    border-radius: Theme.radius-element;
+    border-width: Theme.border-width;
+    border-color: Theme.accent;
+    background: Theme.accent-muted;
+    accessible-role: groupbox;
+    accessible-label: ProductsState.sel-text;
+    HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s2;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            RowTick {
+                state: ProductsState.header-check == 2 ? 2 : 1;
+                label: "Clear the selection";
+                toggled => { ProductsState.clear-selection(); }
+            }
+        }
+        Text {
+            text: ProductsState.sel-text;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+        if ProductsState.match-text != "": VerticalLayout {
+            alignment: center;
+            Btn { text: ProductsState.match-text; kind: "ghost"; small: true; clicked => { ProductsState.select-matching(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Clear"; kind: "ghost"; small: true; clicked => { ProductsState.clear-selection(); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Bulk edit"; icon: "table"; kind: "primary"; small: true; clicked => { ProductsState.bulk-action("edit"); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            MenuBtn {
+                text: "Set category";
+                heading: "Set the category of the selected products";
+                menu-width: 260px;
+                items: ProductsState.bar-category-menu;
+                picked(id) => { ProductsState.bulk-action("category:" + id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            MenuBtn {
+                text: "Active / Inactive";
+                items: [
+                    { id: "active", label: "Mark as active", icon: "circle-check" },
+                    { id: "inactive", label: "Mark as inactive", icon: "circle-x" },
+                ];
+                picked(id) => { ProductsState.bulk-action(id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            MenuBtn {
+                text: "More";
+                icon: "ellipsis";
+                menu-width: 240px;
+                items: [
+                    { id: "brand", label: "Set brand", icon: "tag" },
+                    { id: "tax", label: "Set tax rate", icon: "badge-percent" },
+                    { id: "export", label: "Export selected to CSV", icon: "download" },
+                    { separator: true },
+                    { id: "history", label: "Bulk edit history", icon: "history" },
+                ];
+                picked(id) => { ProductsState.bulk-action(id); }
+            }
+        }
+    }
+}
+
 component ListPane inherits VerticalLayout {
     spacing: Theme.gap;
     HorizontalLayout {
@@ -348,7 +593,7 @@ component ListPane inherits VerticalLayout {
         spacing: Theme.s2;
         TextField {
             icon: "search";
-            placeholder: "Name, SKU, barcode or generic name";
+            placeholder: "Name, SKU, barcode or custom field";
             label: "Search products";
             text <=> ProductsState.query;
             init => { self.focus-input(); }
@@ -372,6 +617,25 @@ component ListPane inherits VerticalLayout {
             items: ProductsState.brand-menu;
             picked(id) => { ProductsState.brand-picked(id); }
         }
+        if ProductsState.custom-filter-menu.length > 1: Dropdown {
+            horizontal-stretch: 0;
+            width: Theme.compact ? 150px : 180px;
+            label: "Custom field filter";
+            placeholder: "Custom field: any";
+            text: ProductsState.custom-filter-text;
+            items: ProductsState.custom-filter-menu;
+            menu-width: 260px;
+            picked(id) => { ProductsState.custom-filter-picked(id); }
+        }
+        if ProductsState.custom-filter-input: TextField {
+            horizontal-stretch: 0;
+            width: Theme.compact ? 120px : 150px;
+            placeholder: "Contains";
+            label: ProductsState.custom-filter-text + ", the text to find";
+            text <=> ProductsState.custom-filter-value;
+            init => { self.focus-input(); }
+            edited => { ProductsState.custom-filter-edited(); }
+        }
     }
     HorizontalLayout {
         spacing: Theme.s1-5;
@@ -385,6 +649,7 @@ component ListPane inherits VerticalLayout {
         Rectangle { width: Theme.s2; }
         FilterChip { text: "Show inactive"; checked: ProductsState.inactive; toggled(v) => { ProductsState.inactive = v; ProductsState.search(); } }
     }
+    if ProductsState.sel-count > 0: SelectionBar { }
     ProductList { vertical-stretch: 1; }
 }
 
@@ -621,6 +886,52 @@ component EditorView inherits VerticalLayout {
                                 toggled(v) => { ProductsState.e-active = v; ProductsState.e-changed(); }
                             }
                         }
+                    }
+                }
+                if ProductsState.e-custom.length > 0 || ProductsState.e-custom-note != "": SectionCard {
+                    title: "Custom fields";
+                    note: ProductsState.e-custom-note;
+                    for f[i] in ProductsState.e-custom: HorizontalLayout {
+                        alignment: start;
+                        Field {
+                            label: f.unit != "" ? f.label + " (" + f.unit + ")" : f.label;
+                            error: f.error;
+                            width: min(460px, parent.width);
+                            if f.kind == "text": TextField {
+                                label: f.label;
+                                placeholder: "Empty = no value";
+                                has-error: f.error != "";
+                                init => { self.text = f.value; }
+                                edited(t) => { ProductsState.e-custom-edited(i, t); }
+                            }
+                            if f.kind == "number": TextField {
+                                label: f.label;
+                                placeholder: f.unit != "" ? "Number of " + f.unit : "Number";
+                                align-end: true;
+                                has-error: f.error != "";
+                                init => { self.text = f.value; }
+                                edited(t) => { ProductsState.e-custom-edited(i, t); }
+                            }
+                            if f.kind == "date": DateField {
+                                label: f.label;
+                                value: f.value;
+                                changed(v) => { ProductsState.e-custom-edited(i, v); }
+                            }
+                            if f.kind == "yes_no": HorizontalLayout {
+                                height: Theme.size-lg;
+                                alignment: start;
+                                Check {
+                                    text: "Yes";
+                                    checked: f.value == "1";
+                                    toggled(v) => { ProductsState.e-custom-edited(i, v ? "1" : ""); }
+                                }
+                            }
+                        }
+                    }
+                    if ProductsState.e-custom-loading: Skeleton { width: 50%; }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn { text: "Manage custom fields"; icon: "settings"; kind: "ghost"; small: true; clicked => { ProductsState.e-custom-manage(); } }
                     }
                 }
                 SectionCard {
@@ -868,6 +1179,39 @@ component DetailBody inherits VerticalLayout {
     }
 }
 
+// The dialog of "Set brand" and "Set tax rate" for the selected products.
+component PickDialog inherits Modal {
+    title: ProductsState.pick-title;
+    note: ProductsState.pick-note;
+    card-width: 420px;
+    FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
+        height: 0px;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { ProductsState.pick-open = false; return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        height: min(plist.wanted-height, 340px);
+        Flickable {
+            content-height: plist.wanted-height;
+            plist := MenuList {
+                height: self.wanted-height;
+                heading: ProductsState.pick-title;
+                items: ProductsState.pick-items;
+                init => { self.focus-menu(); }
+                picked(id) => { ProductsState.pick-chosen(id); }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        Btn { text: "Cancel"; kind: "ghost"; key-hint: "Esc"; clicked => { ProductsState.pick-open = false; } }
+    }
+}
+
 export component ProductsScreen inherits Rectangle {
     if ProductsState.view == "list": VerticalLayout {
         padding: Theme.page-padding;
@@ -885,10 +1229,17 @@ export component ProductsScreen inherits Rectangle {
                     items: [
                         { id: "products", label: "Import products from CSV", icon: "file-up" },
                         { id: "opening_stock", label: "Import opening stock from CSV", icon: "file-up" },
+                        { separator: true },
+                        { id: "export-all", label: "Export all products to CSV", icon: "download" },
+                        { id: "template", label: "Download the import template", icon: "download" },
                     ];
                     clicked => { ProductsState.new-product(); }
                     picked(id) => { ProductsState.import(id); }
                 }
+            }
+            if ProductsState.can-bulk: VerticalLayout {
+                alignment: center;
+                Btn { text: "Bulk edit history"; icon: "history"; kind: "ghost"; clicked => { ProductsState.bulk-action("history"); } }
             }
             if ProductsState.can-edit && !ProductsState.can-import: VerticalLayout {
                 alignment: center;
@@ -904,6 +1255,9 @@ export component ProductsScreen inherits Rectangle {
         if ProductsState.tab == "groups": GroupsPane { vertical-stretch: 1; }
     }
     if ProductsState.view == "edit": EditorView { }
+    if ProductsState.view == "bulk": BulkEditView { }
+    if ProductsState.view == "history": BulkHistoryView { }
+    if ProductsState.view == "import": ProductImportView { }
     Drawer {
         open: ProductsState.d-open && ProductsState.view == "list";
         title: ProductsState.d-title;
@@ -911,4 +1265,5 @@ export component ProductsScreen inherits Rectangle {
         close => { ProductsState.d-open = false; }
         DetailBody { }
     }
+    if ProductsState.pick-open: PickDialog { }
 }

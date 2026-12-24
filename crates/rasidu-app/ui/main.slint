@@ -20,7 +20,10 @@ import { InventoryScreen, InventoryState, LotRow } from "screens/inventory.slint
 import { LabelsScreen, LabelsState } from "screens/labels.slint"; export { LabelsState }
 import { LocationsScreen, LocationsState, LocUnitRow, LocProduct, LocLog, LocNote, CabUnit, CabBin } from "screens/locations.slint"; export { LocationsState, LocUnitRow, LocProduct, LocLog, LocNote, CabUnit, CabBin }
 import { OffersScreen, OffersState } from "screens/offers.slint"; export { OffersState }
-import { ProductsScreen, ProductsState, ProductTag, ProductRow, ProductLot, ProductMove, ConvRow, NameRow } from "screens/products.slint"; export { ProductsState, ProductTag, ProductRow, ProductLot, ProductMove, ConvRow, NameRow }
+import { ProductsScreen, ProductsState, ProductTag, ProductRow, ProductLot, ProductMove, ConvRow, NameRow, CfInput } from "screens/products.slint"; export { ProductsState, ProductTag, ProductRow, ProductLot, ProductMove, ConvRow, NameRow, CfInput }
+import { BulkEditState, BulkCol, BulkCell, BulkRowView } from "screens/bulk_edit.slint"; export { BulkEditState, BulkCol, BulkCell, BulkRowView }
+import { BulkHistoryState, HistoryRow, HistoryProduct } from "screens/bulk_history.slint"; export { BulkHistoryState, HistoryRow, HistoryProduct }
+import { ProductImportState, ImportColRow } from "screens/product_import.slint"; export { ProductImportState, ImportColRow }
 import { PurchaseOrdersScreen, PurchaseOrdersState } from "screens/purchase_orders.slint"; export { PurchaseOrdersState }
 import { PurchasesScreen, PurchasesState, GridSpec, GridRow, GridCol, ProductPick, SupplierPick } from "screens/purchases.slint"; export { PurchasesState, GridSpec, GridRow, GridCol, ProductPick, SupplierPick }
 import { ReorderScreen, ReorderState } from "screens/reorder.slint"; export { ReorderState }
@@ -29,6 +32,7 @@ import { StockTakeScreen, StockTakeState, TakeChoice } from "screens/stock_take.
 import { SuppliersScreen, SuppliersState } from "screens/suppliers.slint"; export { SuppliersState }
 import { Sell, SellLine, SellResult, QuickItem, PickRow, CustomerDisplay, DisplayLine } from "checkout.slint"; export { Sell, SellLine, SellResult, QuickItem, PickRow, CustomerDisplay, DisplayLine }
 import { SettingsScreen, SettingsState, SettingsNav } from "screens/settings.slint"; export { SettingsState, SettingsNav }
+import { CustomFieldsState, CfRow } from "screens/custom_fields.slint"; export { CustomFieldsState, CfRow }
 import { ReceiptFormatState, RfField, RfGroup, RfOp } from "screens/receipt_format.slint"; export { ReceiptFormatState, RfField, RfGroup, RfOp }
 import { ShiftScreen, ShiftState, ShiftTile, ShiftCount, ShiftDenom, ShiftVar } from "screens/shift.slint"; export { ShiftState, ShiftTile, ShiftCount, ShiftDenom, ShiftVar }
 // --- end of screen imports ---

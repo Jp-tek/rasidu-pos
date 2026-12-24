@@ -82,3 +82,37 @@ fn owner_keeps_each_action() {
         assert!(can(p), "owner lacks {p}");
     }
 }
+
+#[test]
+fn cashier_cannot_bulk_edit_or_change_custom_fields() {
+    sign_in_as(RoleKind::Cashier);
+    assert!(!can(perm::CATALOG_BULK_EDIT));
+    // The selection column, the bar and the history stay hidden; the settings list has no custom fields.
+    let ids: Vec<&str> = crate::screens::settings::find_sections_for(
+        "",
+        can(perm::ADMIN_MANAGE),
+        can(perm::CATALOG_EDIT),
+    )
+    .iter()
+    .map(|s| s.id)
+    .collect();
+    assert_eq!(ids, vec!["printers", "appearance"]);
+}
+
+#[test]
+fn manager_bulk_edits_and_sees_custom_fields() {
+    sign_in_as(RoleKind::Manager);
+    assert!(can(perm::CATALOG_BULK_EDIT));
+    assert!(can(perm::CATALOG_EDIT));
+    assert!(!can(perm::ADMIN_MANAGE));
+    let ids: Vec<&str> = crate::screens::settings::find_sections_for(
+        "",
+        can(perm::ADMIN_MANAGE),
+        can(perm::CATALOG_EDIT),
+    )
+    .iter()
+    .map(|s| s.id)
+    .collect();
+    assert!(ids.contains(&"custom_fields"), "{ids:?}");
+    assert!(!ids.contains(&"users"));
+}

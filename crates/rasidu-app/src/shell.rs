@@ -181,12 +181,32 @@ pub fn can_open(id: &str) -> bool {
 
 type ShowFn = Rc<dyn Fn(&AppWindow)>;
 type FormFn = Rc<dyn Fn(&AppWindow, &str, &str, &crate::app::Values) -> bool>;
+type LeaveFn = Rc<dyn Fn(&AppWindow, &str) -> bool>;
 
 thread_local! {
     static SHOW: RefCell<HashMap<&'static str, ShowFn>> = RefCell::new(HashMap::new());
     static BADGES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static PARAM: RefCell<Option<String>> = const { RefCell::new(None) };
     static FORMS: RefCell<Vec<FormFn>> = const { RefCell::new(Vec::new()) };
+    static LEAVE: RefCell<Option<LeaveFn>> = const { RefCell::new(None) };
+}
+
+/// Sets the leave guard of the current view. `navigate` calls the guard with the id of the target screen.
+/// The guard returns `true` to stop the navigation (for example, to ask about unsaved changes first).
+/// Only one guard is active. A new guard replaces the old guard.
+pub fn set_leave_guard(f: impl Fn(&AppWindow, &str) -> bool + 'static) {
+    LEAVE.with(|l| *l.borrow_mut() = Some(Rc::new(f)));
+}
+
+/// Removes the leave guard.
+pub fn clear_leave_guard() {
+    LEAVE.with(|l| *l.borrow_mut() = None);
+}
+
+/// Runs the leave guard. `true` = the guard stopped the navigation.
+fn leave_blocked(ui: &AppWindow, target: &str) -> bool {
+    let guard = LEAVE.with(|l| l.borrow().clone());
+    guard.map(|g| g(ui, target)).unwrap_or(false)
 }
 
 /// Registers a handler for the form dialog (`app::open_form`). The handler gets (form id, argument, values).
@@ -221,7 +241,11 @@ pub fn navigate(ui: &AppWindow, id: &str) {
         toast(ui, "You do not have the permission for this screen.", 2);
         return;
     }
+    if leave_blocked(ui, id) {
+        return;
+    }
     let sh = ui.global::<Shell>();
+    sh.set_full_screen(false);
     let kind = kind(id);
     sh.set_command_open(false);
     sh.set_help_open(false);

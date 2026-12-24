@@ -17,6 +17,10 @@ export struct SellResult {
     loc-locked: bool,
     loc-muted: bool,
     loc-more: string,
+    // The custom field value that the search text matched: "Colour: Ruby Red". Empty = no match.
+    chip: string,
+    // The values of the custom fields that show in billing: "Warranty: 24 months".
+    info: string,
 }
 
 // One cart line. It is parallel to `Checkout.lines`.

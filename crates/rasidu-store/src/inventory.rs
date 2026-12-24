@@ -70,24 +70,67 @@ pub(crate) fn adjust_stock(
                 "The lot is in a different store.".into(),
             ));
         }
-        if before.qty + qty_delta < 0 && !db::org_settings(tx)?.allow_negative_stock {
-            return Err(ApiError::OutOfStock(
-                "The adjustment makes the stock negative.".into(),
-            ));
-        }
-        db::move_stock(tx, ctx, lot_id, qty_delta, "ADJUST", "", "", reason.trim())?;
-        let after = lot_by_id(tx, lot_id)?;
-        audit(
+        adjust_stock_tx(
             tx,
             ctx,
-            "lot",
             lot_id,
-            "adjust",
-            &format!("{{\"qty\":{}}}", before.qty),
-            &serde_json::json!({"qty": after.qty, "reason": reason.trim()}).to_string(),
-        )?;
-        Ok(after)
+            qty_delta,
+            &AdjustRef {
+                note: reason.trim(),
+                ..AdjustRef::default()
+            },
+        )
     })
+}
+
+/// The source of a stock adjustment: the note, and the document that caused it.
+#[derive(Default)]
+pub(crate) struct AdjustRef<'a> {
+    /// The reason that the user sees ("Bulk edit", "Damaged").
+    pub note: &'a str,
+    /// Id of the source document. Empty = none.
+    pub ref_id: &'a str,
+    /// Number of the source document, for display. Empty = none.
+    pub ref_no: &'a str,
+}
+
+/// Adjusts one lot in the caller's transaction: one "ADJUST" movement and one audit row.
+/// The caller checks the permission and the store. `OutOfStock` when the lot goes below zero and
+/// `OrgSettings.allow_negative_stock` is off. `adjust_stock` and the bulk edit use this path.
+pub(crate) fn adjust_stock_tx(
+    tx: &Connection,
+    ctx: &Ctx,
+    lot_id: &str,
+    qty_delta: Milli,
+    source: &AdjustRef,
+) -> ApiResult<Lot> {
+    let before = lot_by_id(tx, lot_id)?;
+    if before.qty + qty_delta < 0 && !db::org_settings(tx)?.allow_negative_stock {
+        return Err(ApiError::OutOfStock(
+            "The adjustment makes the stock negative.".into(),
+        ));
+    }
+    db::move_stock(
+        tx,
+        ctx,
+        lot_id,
+        qty_delta,
+        "ADJUST",
+        source.ref_id,
+        source.ref_no,
+        source.note,
+    )?;
+    let after = lot_by_id(tx, lot_id)?;
+    audit(
+        tx,
+        ctx,
+        "lot",
+        lot_id,
+        "adjust",
+        &format!("{{\"qty\":{}}}", before.qty),
+        &serde_json::json!({"qty": after.qty, "reason": source.note}).to_string(),
+    )?;
+    Ok(after)
 }
 
 pub(crate) fn stock_movements(

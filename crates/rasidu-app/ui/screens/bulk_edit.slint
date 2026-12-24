@@ -1,0 +1,631 @@
+// Bulk edit: a full-screen table of the selected products (a view of the Products screen).
+// Controller: src/screens/bulk_edit.rs. The keyboard model is in src/screens/bulk_grid.rs.
+//
+// Speed: the cells are plain text. Only the cell that the user edits is an input. The ListView makes
+// only the visible rows, so 1,000 rows scroll well with the software renderer.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn, Muted, FocusRing } from "../components/base.slint";
+import { MenuList, MenuItem } from "../components/nav.slint";
+import { Banner, EmptyState, Skeleton } from "../components/feedback.slint";
+import { Modal } from "../components/overlays.slint";
+
+// One column. x = left edge in the scrolled part of the row. menu = the header opens the store menu.
+export struct BulkCol { title: string, sub: string, x: length, w: length, right: bool, menu: bool }
+// One cell. tone: 0 normal, 1 changed (not saved), 2 error. tick: -1 = text cell, 0 / 1 = tick box.
+export struct BulkCell { text: string, tone: int, tick: int, muted: bool }
+export struct BulkRowView { id: string, name: string, sku: string, cells: [BulkCell] }
+
+export global BulkEditState {
+    in property <string> title;
+    in property <[BulkCol]> cols;
+    // Sum of the column widths.
+    in property <length> content-w;
+    in property <[BulkRowView]> rows;
+    in property <bool> loading;
+    in property <string> load-error;
+    in property <int> cur-row;
+    in property <int> cur-col;
+    in property <bool> editing;
+    in-out property <string> edit-text;
+    in property <bool> edit-select-all;
+    in property <[string]> suggestions;
+    in property <int> suggest-index;
+    // The problem of the current cell. The grid shows it in a bubble under the cell.
+    in property <string> cur-error;
+    in property <int> changes;
+    in property <string> changes-text;
+    in property <int> errors;
+    in property <string> status;
+    in property <string> banner;
+    in property <int> banner-tone;
+    in property <string> banner-action;
+    in property <bool> saving;
+    // Rust adds 1 to give the focus back to the table, or to scroll the current cell into view.
+    in property <int> focus-seq;
+    in property <int> scroll-seq;
+    in property <[MenuItem]> column-items;
+    in property <[MenuItem]> store-items;
+    // Leave dialog.
+    in property <bool> guard-open;
+    in property <string> guard-text;
+    // Returns true when the table used the key: (text, shift, control).
+    callback key(string, bool, bool) -> bool;
+    // A key while the input is open: (text, shift, control, input text).
+    callback edit-key(string, bool, bool, string) -> bool;
+    callback edit-changed(string);
+    // (row, x in the scrolled part, double click, on the product column)
+    callback cell-clicked(int, length, bool, bool);
+    callback suggestion-picked(int);
+    callback column-toggled(string);
+    callback store-picked(string);
+    callback save();
+    callback discard();
+    callback back();
+    // "save" | "discard" | "stay"
+    callback guard(string);
+    callback banner-clicked();
+}
+
+// A button on the dark unsaved bar.
+component BarBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: Theme.size-md;
+    width: t.preferred-width + 2 * Theme.s4;
+    border-radius: Theme.radius-element;
+    background: root.filled ? Theme.surface : transparent;
+    border-width: root.filled ? 0px : Theme.border-width;
+    border-color: Theme.border-emphasized;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    FocusRing { shown: fs.has-focus; radius: root.border-radius; }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: ta.has-hover ? (root.filled ? Theme.overlay-hover : Theme.on-accent-muted) : transparent;
+    }
+    t := Text {
+        text: root.text;
+        color: root.filled ? Theme.text-primary : Theme.text-on-inverted;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A small square for the legend under the table.
+component LegendBox inherits Rectangle {
+    in property <string> text;
+    // 1 changed, 2 error, 3 editing.
+    in property <int> kind;
+    height: 18px;
+    HorizontalLayout {
+        spacing: Theme.s1-5;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                background: root.kind == 1 ? Theme.warning-muted : root.kind == 2 ? Theme.error-muted : transparent;
+                border-width: root.kind == 1 ? 0px : Theme.focus-width;
+                border-color: root.kind == 2 ? Theme.error : Theme.accent;
+            }
+        }
+        Muted { text: root.text; }
+    }
+}
+
+component LeaveDialog inherits Modal {
+    title: "Save the changes?";
+    note: BulkEditState.guard-text;
+    card-width: 460px;
+    FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
+        height: 0px;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { BulkEditState.guard("stay"); return accept; }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.s2;
+        alignment: end;
+        Btn { text: "Stay"; kind: "ghost"; key-hint: "Esc"; clicked => { BulkEditState.guard("stay"); } }
+        Btn { text: "Discard"; kind: "outline"; clicked => { BulkEditState.guard("discard"); } }
+        Btn { text: "Save"; kind: "primary"; icon: "save"; enabled: BulkEditState.errors == 0; clicked => { BulkEditState.guard("save"); } }
+    }
+}
+
+component Grid inherits Rectangle {
+    in property <length> prod-w;
+    in property <length> row-h;
+    in property <length> head-h;
+    // The current cell in the coordinates of the grid.
+    private property <length> cell-x: root.prod-w + (BulkEditState.cur-col < BulkEditState.cols.length ? BulkEditState.cols[BulkEditState.cur-col].x : 0px) + lv.content-x;
+    private property <length> cell-w: BulkEditState.cur-col < BulkEditState.cols.length ? BulkEditState.cols[BulkEditState.cur-col].w : 0px;
+    private property <length> cell-y: root.head-h + BulkEditState.cur-row * root.row-h + lv.content-y;
+    private property <int> focus-seq: BulkEditState.focus-seq;
+    private property <int> scroll-seq: BulkEditState.scroll-seq;
+    public function focus-grid() { fs.focus(); }
+    changed focus-seq => { if (!BulkEditState.editing) { fs.focus(); } }
+    // Scrolls so that the current cell is in view. The product column stays on the left.
+    changed scroll-seq => {
+        if (BulkEditState.cur-row * root.row-h < -lv.content-y) {
+            lv.content-y = -BulkEditState.cur-row * root.row-h;
+        } else if ((BulkEditState.cur-row + 1) * root.row-h > -lv.content-y + lv.visible-height) {
+            lv.content-y = min(0px, lv.visible-height - (BulkEditState.cur-row + 1) * root.row-h);
+        }
+        if (BulkEditState.cur-col < BulkEditState.cols.length) {
+            if (BulkEditState.cols[BulkEditState.cur-col].x < -lv.content-x) {
+                lv.content-x = -BulkEditState.cols[BulkEditState.cur-col].x;
+            } else if (root.prod-w + BulkEditState.cols[BulkEditState.cur-col].x + BulkEditState.cols[BulkEditState.cur-col].w > -lv.content-x + lv.visible-width - 14px) {
+                lv.content-x = min(0px, lv.visible-width - 14px - root.prod-w - BulkEditState.cols[BulkEditState.cur-col].x - BulkEditState.cols[BulkEditState.cur-col].w);
+            }
+        }
+    }
+    background: Theme.card;
+    border-radius: Theme.radius-container;
+    border-width: Theme.border-width;
+    border-color: Theme.border;
+    clip: true;
+    accessible-role: table;
+    accessible-label: "Bulk edit table, " + BulkEditState.rows.length + " products. " + BulkEditState.changes-text;
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (BulkEditState.key(e.text, e.modifiers.shift, e.modifiers.control)) {
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Header.
+    Rectangle {
+        y: 0;
+        height: root.head-h;
+        background: Theme.muted;
+        clip: true;
+        Rectangle {
+            x: root.prod-w + lv.content-x;
+            width: BulkEditState.content-w;
+            for c[j] in BulkEditState.cols: Rectangle {
+                x: c.x;
+                width: c.w;
+                HorizontalLayout {
+                    padding-left: Theme.s2;
+                    padding-right: Theme.s2;
+                    spacing: Theme.s1;
+                    alignment: c.right ? end : start;
+                    Text {
+                        text: c.sub != "" ? c.title + " · " + c.sub : c.title;
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        horizontal-alignment: c.right ? right : left;
+                        overflow: elide;
+                    }
+                    if c.menu: VerticalLayout {
+                        alignment: center;
+                        Icon { name: "chevron-down"; size: 14px; colour: Theme.icon-secondary; }
+                    }
+                }
+                if c.menu: Rectangle {
+                    accessible-role: button;
+                    accessible-label: "Store of the On hand column: " + c.sub;
+                    accessible-action-default => { stores.show(); }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { stores.show(); }
+                    }
+                }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+                stores := PopupWindow {
+                    x: 0;
+                    y: root.head-h;
+                    width: max(c.w, 220px);
+                    height: slist.wanted-height;
+                    slist := MenuList {
+                        heading: "Stock of the store";
+                        items: BulkEditState.store-items;
+                        picked(id) => {
+                            stores.close();
+                            BulkEditState.store-picked(id);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            x: 0;
+            width: root.prod-w;
+            background: Theme.muted;
+            Text {
+                x: Theme.s3;
+                width: parent.width - 2 * Theme.s3;
+                text: "Product";
+                color: Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            Rectangle { x: parent.width - 2px; width: 2px; background: Theme.border-emphasized; }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    }
+
+    lv := ListView {
+        y: root.head-h;
+        height: root.height - root.head-h;
+        for r[i] in BulkEditState.rows: Rectangle {
+            height: root.row-h;
+            // A row is as wide as all columns, so the table scrolls sideways.
+            min-width: root.prod-w + BulkEditState.content-w;
+            accessible-role: list-item;
+            accessible-label: r.name + ", " + r.sku;
+            accessible-item-selected: i == BulkEditState.cur-row;
+            accessible-action-default => { BulkEditState.cell-clicked(i, 0px, false, true); }
+            TouchArea {
+                x: 0;
+                width: root.prod-w + BulkEditState.content-w;
+                clicked => {
+                    fs.focus();
+                    BulkEditState.cell-clicked(i, self.mouse-x - root.prod-w, false, self.mouse-x < root.prod-w - lv.content-x);
+                }
+                double-clicked => {
+                    BulkEditState.cell-clicked(i, self.mouse-x - root.prod-w, true, self.mouse-x < root.prod-w - lv.content-x);
+                }
+            }
+            for cell[j] in r.cells: Rectangle {
+                x: root.prod-w + BulkEditState.cols[j].x;
+                width: BulkEditState.cols[j].w;
+                background: cell.tone == 2 ? Theme.error-muted : cell.tone == 1 ? Theme.warning-muted : transparent;
+                if cell.tick < 0: Text {
+                    x: Theme.s2;
+                    width: parent.width - 2 * Theme.s2;
+                    text: cell.text;
+                    color: cell.muted ? Theme.text-disabled : Theme.text-primary;
+                    horizontal-alignment: BulkEditState.cols[j].right ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if cell.tick >= 0: Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: Theme.radius-inner;
+                    border-width: cell.tick == 1 ? 0px : Theme.border-width;
+                    border-color: Theme.border-emphasized;
+                    background: cell.tick == 1 ? Theme.accent : Theme.surface;
+                    if cell.tick == 1: Icon { name: "check"; size: 13px; colour: Theme.on-accent; }
+                }
+                if cell.tone == 1: Rectangle {
+                    x: parent.width - 7px;
+                    y: 1px;
+                    width: 6px;
+                    height: 6px;
+                    background: Theme.text-warning;
+                }
+                if cell.tone == 2: Rectangle {
+                    border-width: Theme.focus-width;
+                    border-color: Theme.error;
+                }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+            }
+            // The current cell.
+            if i == BulkEditState.cur-row && !BulkEditState.editing && BulkEditState.cur-col < BulkEditState.cols.length: Rectangle {
+                x: root.prod-w + BulkEditState.cols[BulkEditState.cur-col].x;
+                width: BulkEditState.cols[BulkEditState.cur-col].w;
+                border-width: Theme.focus-width;
+                border-color: fs.has-focus ? Theme.accent : Theme.border-emphasized;
+            }
+            // The only input of the table: the cell that the user edits.
+            if i == BulkEditState.cur-row && BulkEditState.editing && BulkEditState.cur-col < BulkEditState.cols.length: Rectangle {
+                x: root.prod-w + BulkEditState.cols[BulkEditState.cur-col].x;
+                width: BulkEditState.cols[BulkEditState.cur-col].w;
+                background: Theme.surface;
+                border-width: Theme.focus-width;
+                border-color: Theme.accent;
+                accessible-role: text-input;
+                accessible-label: r.name + ", " + BulkEditState.cols[BulkEditState.cur-col].title;
+                accessible-value: BulkEditState.edit-text;
+                FocusScope {
+                    focus-on-click: false;
+                    capture-key-pressed(e) => {
+                        if (BulkEditState.edit-key(e.text, e.modifiers.shift, e.modifiers.control, ti.text)) {
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    ti := TextInput {
+                        // The cell above gives the role, the name and the value.
+                        accessible-role: none;
+                        x: Theme.s2;
+                        width: parent.width - 2 * Theme.s2;
+                        text <=> BulkEditState.edit-text;
+                        single-line: true;
+                        vertical-alignment: center;
+                        horizontal-alignment: BulkEditState.cols[BulkEditState.cur-col].right ? right : left;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-base;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        init => {
+                            self.focus();
+                            if (BulkEditState.edit-select-all) {
+                                self.select-all();
+                            } else {
+                                self.set-selection-offsets(self.text.character-count, self.text.character-count);
+                            }
+                        }
+                        edited => { BulkEditState.edit-changed(self.text); }
+                    }
+                }
+            }
+            // The product column stays on the left when the table scrolls sideways.
+            Rectangle {
+                x: -lv.content-x;
+                width: root.prod-w;
+                background: Theme.card;
+                Rectangle {
+                    visible: i == BulkEditState.cur-row;
+                    x: 0;
+                    width: 3px;
+                    background: Theme.accent;
+                }
+                VerticalLayout {
+                    padding-left: Theme.s3;
+                    padding-right: Theme.s2;
+                    alignment: center;
+                    spacing: 1px;
+                    Text { text: r.name; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
+                    Text { text: r.sku; color: Theme.text-secondary; font-size: Theme.font-xs; overflow: elide; }
+                }
+                Rectangle { x: parent.width - 2px; width: 2px; background: Theme.border-emphasized; }
+            }
+            Rectangle { x: 0; y: parent.height - 1px; width: root.prod-w + BulkEditState.content-w; height: 1px; background: Theme.border; }
+        }
+    }
+
+    // The problem of the current cell, under the cell.
+    if !BulkEditState.editing && BulkEditState.cur-error != "" && root.cell-y >= root.head-h - 1px && root.cell-y + root.row-h < root.height: Rectangle {
+        x: max(root.prod-w, min(root.cell-x, root.width - self.width - Theme.s2));
+        y: root.cell-y + root.row-h + 2px > root.height - self.height ? root.cell-y - self.height - 2px : root.cell-y + root.row-h + 2px;
+        width: min(et.preferred-width + 2 * Theme.s3, root.width - root.prod-w - Theme.s2);
+        height: 30px;
+        z: 20;
+        background: Theme.popover;
+        border-radius: Theme.radius-element;
+        border-width: Theme.border-width;
+        border-color: Theme.error;
+        drop-shadow-blur: Theme.shadow-low-blur;
+        drop-shadow-offset-y: Theme.shadow-low-y;
+        drop-shadow-color: Theme.shadow-color;
+        accessible-role: AccessibleRole.text;
+        accessible-label: BulkEditState.cur-error;
+        et := Text {
+            x: Theme.s3;
+            width: parent.width - 2 * Theme.s3;
+            text: BulkEditState.cur-error;
+            color: Theme.text-error;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // The pick list of a Category, Brand or Tax rate cell.
+    if BulkEditState.editing && BulkEditState.suggestions.length > 0: Rectangle {
+        x: max(root.prod-w, min(root.cell-x, root.width - self.width - Theme.s2));
+        y: root.cell-y + root.row-h + self.height > root.height ? root.cell-y - self.height : root.cell-y + root.row-h;
+        width: max(root.cell-w, 220px);
+        height: BulkEditState.suggestions.length * 32px + 8px;
+        z: 30;
+        background: Theme.popover;
+        border-radius: Theme.radius-element;
+        border-width: Theme.border-width;
+        border-color: Theme.border-emphasized;
+        drop-shadow-blur: Theme.shadow-med-blur;
+        drop-shadow-offset-y: Theme.shadow-med-y;
+        drop-shadow-color: Theme.shadow-color;
+        accessible-role: list;
+        accessible-label: "Choices";
+        VerticalLayout {
+            padding: 4px;
+            for s[k] in BulkEditState.suggestions: Rectangle {
+                height: 32px;
+                border-radius: Theme.radius-inner;
+                background: k == BulkEditState.suggest-index ? Theme.accent-muted : sta.has-hover ? Theme.overlay-hover : transparent;
+                accessible-role: list-item;
+                accessible-label: s;
+                accessible-item-selected: k == BulkEditState.suggest-index;
+                accessible-action-default => { BulkEditState.suggestion-picked(k); }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    // `pointer-event` runs before the input loses the focus.
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) { BulkEditState.suggestion-picked(k); }
+                    }
+                }
+                Text {
+                    x: Theme.s2;
+                    width: parent.width - 2 * Theme.s2;
+                    text: s;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component BulkEditView inherits Rectangle {
+    private property <length> prod-w: Theme.compact ? 200px : 230px;
+    private property <length> row-h: Theme.compact ? 40px : 46px;
+    background: Theme.body;
+    VerticalLayout {
+        // Top bar: back, title, Columns menu, and the unsaved bar.
+        Rectangle {
+            height: Theme.topbar-height + 8px;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: Theme.page-padding;
+                padding-right: Theme.page-padding;
+                spacing: Theme.s3;
+                VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Products"; icon: "arrow-left"; kind: "ghost"; clicked => { BulkEditState.back(); } }
+                }
+                Text {
+                    text: BulkEditState.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    accessible-role: AccessibleRole.text;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    cols-btn := Btn {
+                        text: "Columns";
+                        icon: "columns-3";
+                        kind: "outline";
+                        clicked => { cols-menu.show(); }
+                    }
+                }
+                if BulkEditState.changes == 0: Muted {
+                    text: BulkEditState.loading ? "Loading…" : "No changes yet";
+                    vertical-alignment: center;
+                }
+                if BulkEditState.changes > 0: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: Theme.size-lg + 4px;
+                        width: bar.preferred-width;
+                        border-radius: Theme.radius-element;
+                        background: Theme.inverted;
+                        accessible-role: groupbox;
+                        accessible-label: BulkEditState.changes-text;
+                        bar := HorizontalLayout {
+                            padding-left: Theme.s3;
+                            padding-right: Theme.s1;
+                            spacing: Theme.s2;
+                            Text {
+                                text: BulkEditState.changes-text;
+                                color: Theme.text-on-inverted;
+                                font-weight: Theme.weight-semibold;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout { alignment: center; BarBtn { text: "Discard"; clicked => { BulkEditState.discard(); } } }
+                            VerticalLayout {
+                                alignment: center;
+                                BarBtn {
+                                    text: BulkEditState.saving ? "Saving…" : "Save";
+                                    filled: true;
+                                    enabled: !BulkEditState.saving;
+                                    clicked => { BulkEditState.save(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            cols-menu := PopupWindow {
+                x: cols-btn.absolute-position.x - root.absolute-position.x;
+                y: parent.height - 4px;
+                width: 240px;
+                height: min(clist.wanted-height, 420px);
+                close-policy: PopupClosePolicy.close-on-click-outside;
+                Flickable {
+                    content-height: clist.wanted-height;
+                    clist := MenuList {
+                        heading: "Show columns";
+                        height: self.wanted-height;
+                        items: BulkEditState.column-items;
+                        init => { self.focus-menu(); }
+                        picked(id) => { BulkEditState.column-toggled(id); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding: Theme.page-padding;
+            spacing: Theme.gap;
+            if BulkEditState.banner != "": Banner {
+                tone: BulkEditState.banner-tone;
+                text: BulkEditState.banner;
+                action: BulkEditState.banner-action;
+                action-clicked => { BulkEditState.banner-clicked(); }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if !BulkEditState.loading && BulkEditState.load-error == "" && BulkEditState.rows.length > 0: Grid {
+                    prod-w: root.prod-w;
+                    row-h: root.row-h;
+                    head-h: Theme.size-lg + 6px;
+                }
+                if BulkEditState.loading: Rectangle {
+                    background: Theme.card;
+                    border-radius: Theme.radius-container;
+                    border-width: Theme.border-width;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: Theme.card-padding;
+                        spacing: Theme.s3;
+                        alignment: start;
+                        for n in 8: Skeleton { width: parent.width * (n == 2 || n == 5 ? 45% : 70%); }
+                    }
+                }
+                if !BulkEditState.loading && (BulkEditState.load-error != "" || BulkEditState.rows.length == 0): EmptyState {
+                    icon: BulkEditState.load-error != "" ? "circle-alert" : "table";
+                    title: BulkEditState.load-error != "" ? "The table did not load" : "No product to edit";
+                    text: BulkEditState.load-error != "" ? BulkEditState.load-error : "Go back and select products in the list.";
+                    action: "Back to Products";
+                    action-clicked => { BulkEditState.back(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s5;
+                height: 20px;
+                Muted {
+                    text: BulkEditState.status;
+                    horizontal-stretch: 1;
+                    color: BulkEditState.errors > 0 ? Theme.text-error : Theme.text-secondary;
+                }
+                LegendBox { kind: 1; text: "Changed, not saved"; }
+                LegendBox { kind: 2; text: "Error: Save waits until you fix it"; }
+                LegendBox { kind: 3; text: "Current cell"; }
+            }
+        }
+    }
+    if BulkEditState.guard-open: LeaveDialog { }
+}

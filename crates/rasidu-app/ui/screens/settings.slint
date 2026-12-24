@@ -11,6 +11,7 @@ import { FormRow, DateField } from "../components/form.slint";
 import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec, RowAction } from "../components/data_table.slint";
 import { ReceiptFormatPage } from "receipt_format.slint";
+import { CustomFieldsPage, FieldDialog, CustomFieldsState } from "custom_fields.slint";
 
 export struct SettingsNav { id: string, label: string, icon: string, text: string }
 // One store in the user form.
@@ -320,6 +321,10 @@ export component SettingsScreen inherits Rectangle {
                     alignment: center;
                     Btn { text: "Import a CSV file"; icon: "file-up"; kind: "primary"; clicked => { SettingsState.action("import-start", ""); } }
                 }
+                if SettingsState.section == "custom_fields" && CustomFieldsState.can-edit: VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Add field"; icon: "plus"; kind: "primary"; clicked => { CustomFieldsState.add(); } }
+                }
                 if SettingsState.section == "backup" && SettingsState.can-edit: VerticalLayout {
                     alignment: center;
                     Btn { text: "Back up now"; icon: "save"; kind: "primary"; clicked => { SettingsState.action("backup-now", ""); } }
@@ -579,6 +584,7 @@ export component SettingsScreen inherits Rectangle {
                 }
 
                 if SettingsState.section == "receipt": ReceiptFormatPage { vertical-stretch: 1; }
+                if SettingsState.section == "custom_fields": CustomFieldsPage { vertical-stretch: 1; }
 
                 if SettingsState.section == "backup": FormPage {
                     FormCard {
@@ -726,6 +732,8 @@ export component SettingsScreen inherits Rectangle {
             }
         }
     }
+
+    if CustomFieldsState.d-open && SettingsState.section == "custom_fields": FieldDialog { }
 
     Drawer {
         open: SettingsState.x-kind != "";

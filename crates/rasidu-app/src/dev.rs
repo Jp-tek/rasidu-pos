@@ -194,6 +194,8 @@ fn run(ui: &AppWindow, step: &str) {
         "sell" => crate::checkout::dev_step(ui, arg),
         n if n.starts_with("customers_") => crate::screens::customers::dev_step(ui, n, arg),
         n if n.starts_with("offers_") => crate::screens::offers::dev_step(ui, n, arg),
+        // `bulk_key:Tab+4+Enter` and `bulk_back` drive the bulk edit table.
+        n if n.starts_with("bulk_") => crate::screens::bulk_edit::dev_step(ui, n, arg),
         _ => {}
     }
 }

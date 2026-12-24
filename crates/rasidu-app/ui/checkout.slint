@@ -649,7 +649,7 @@ export component CheckoutView inherits Rectangle {
                     background: i == Checkout.result-selected ? Theme.accent-muted : rta.has-hover ? Theme.overlay-hover : transparent;
                     animate background { duration: Theme.duration-fast; }
                     accessible-role: AccessibleRole.list-item;
-                    accessible-label: r.name + ", " + r.sub + ", stock " + r.stock + ", price " + r.price + (r.loc != "" ? ", " + r.loc : "") + (r.expiry != "" ? ", " + r.expiry : "");
+                    accessible-label: r.name + ", " + r.sub + (r.chip != "" ? ", matched " + r.chip : "") + (r.info != "" ? ", " + r.info : "") + ", stock " + r.stock + ", price " + r.price + (r.loc != "" ? ", " + r.loc : "") + (r.expiry != "" ? ", " + r.expiry : "");
                     accessible-item-selected: i == Checkout.result-selected;
                     accessible-action-default => { Checkout.result-clicked(i); }
                     rta := TouchArea {
@@ -666,7 +666,30 @@ export component CheckoutView inherits Rectangle {
                             alignment: center;
                             horizontal-stretch: 1;
                             Text { text: r.name; color: Theme.text-primary; font-weight: Theme.weight-medium; overflow: elide; }
-                            Text { text: r.sub; color: Theme.text-secondary; font-size: Theme.font-sm; overflow: elide; }
+                            HorizontalLayout {
+                                spacing: Theme.s1-5;
+                                // The custom field value that matched the search text.
+                                if r.chip != "": Rectangle {
+                                    height: 17px;
+                                    width: chip-row.preferred-width;
+                                    border-radius: Theme.radius-inner;
+                                    background: Theme.warning-muted;
+                                    chip-row := HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 6px;
+                                        spacing: 3px;
+                                        VerticalLayout { alignment: center; Icon { name: "star"; size: 11px; colour: Theme.text-warning; } }
+                                        Text { text: r.chip; color: Theme.text-warning; font-size: Theme.font-xs; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                                    }
+                                }
+                                Text {
+                                    text: r.info != "" ? (r.sub != "" ? r.sub + " · " + r.info : r.info) : r.sub;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
                         }
                         if r.expiry != "": VerticalLayout { alignment: center; Tag { text: r.expiry; tone: r.expiry-tone; icon: "triangle-alert"; } }
                         VerticalLayout { alignment: center; LocationBadge { text: r.loc; locked: r.loc-locked; muted: r.loc-muted; more: r.loc-more; } }
