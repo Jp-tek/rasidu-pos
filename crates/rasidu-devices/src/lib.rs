@@ -41,7 +41,7 @@ pub use gdi::{print_pages, print_pages_on, PrintedPaper};
 pub use html::{escape_html, render_invoice_html, render_invoice_html_page, PageSize};
 pub use label::{
     clean_barcode, is_ean13, label_size_mm, render_label_tspl, render_label_zpl, LabelDoc,
-    LABEL_MAX_H_MM, LABEL_MAX_W_MM, LABEL_MIN_MM,
+    LABEL_MAX_H_MM, LABEL_MAX_W_MM, LABEL_MIN_H_MM, LABEL_MIN_W_MM,
 };
 pub use label_sheet::{
     cells as sheet_cells, grid as sheet_grid, layout_label_sheets, render_sheets_html, sheet_count,

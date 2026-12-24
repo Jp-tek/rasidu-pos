@@ -236,6 +236,47 @@ fn exact_matches_come_in_order_code_barcode_sku() {
     assert_eq!(r.products[0].id, by_barcode.id);
 }
 
+/// Review finding search-1 and search-2. In the real data, AMLIP 2.5MG has the SKU 266 and no barcode,
+/// so its label prints "266". Atorvastatin 10mg has the drug code 266. A scan of "266" must not give
+/// the Atorvastatin as a scanner add: the result is ambiguous, and `scanned()` gives the AMLIP.
+#[test]
+fn sku_label_that_is_another_drug_code_is_ambiguous() {
+    let f = fx("sku266");
+    let code = f.field("Drug code", "", CustomFieldType::Text);
+    let amlip = f.product("AMLIP 2.5MG TABLET", "266", &[], "");
+    let atorva = f.product("Atorvastatin Tablets IP 10mg", "14100", &[], "");
+    f.set(&atorva.id, &code, "266");
+    let r = f.be.scan(&f.ctx, "266").unwrap();
+    let ids: Vec<&str> = r.products.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(&ids[..2], &[atorva.id.as_str(), amlip.id.as_str()]);
+    assert!(!r.is_exact);
+    assert!(r.is_ambiguous(), "a code hit and a SKU hit of two products");
+    assert_eq!(r.scanned().map(|p| p.id.as_str()), Some(amlip.id.as_str()));
+    // The same with a barcode that is equal to a drug code.
+    let gauze = f.product("Gauze swab", "G-1", &["267"], "");
+    let zinc = f.product("Zinc tablets", "Z-1", &[], "");
+    f.set(&zinc.id, &code, "267");
+    let r = f.be.scan(&f.ctx, "267").unwrap();
+    assert!(r.is_ambiguous());
+    assert_eq!(r.scanned().map(|p| p.id.as_str()), Some(gauze.id.as_str()));
+    // A code hit alone is not ambiguous and is not a scan.
+    let r = f.be.scan(&f.ctx, "14100").unwrap();
+    assert!(r.is_exact, "SKU 14100 is not a drug code: scanner add");
+    assert_eq!(r.scanned().map(|p| p.id.as_str()), Some(atorva.id.as_str()));
+    let solo = f.product("Pantoprazole 40mg", "P-40", &[], "");
+    f.set(&solo.id, &code, "300");
+    let r = f.be.scan(&f.ctx, "300").unwrap();
+    assert!(!r.is_ambiguous());
+    assert_eq!(r.scanned(), None);
+    assert_eq!(r.products[0].id, solo.id);
+    // A product whose SKU is equal to its own drug code has one hit only: not ambiguous.
+    let same = f.product("Cetirizine 10mg", "400", &[], "");
+    f.set(&same.id, &code, "400");
+    let r = f.be.scan(&f.ctx, "400").unwrap();
+    assert!(!r.is_ambiguous());
+    assert_eq!(r.products[0].id, same.id);
+}
+
 #[test]
 fn scanner_flow_is_unchanged_without_a_code_match() {
     let (f, _code, _) = pharmacy("scanner");
@@ -617,4 +658,14 @@ fn seed_copy_145_gives_drug_code_145_first() {
     assert_eq!(r.products[0].sku, "14043");
     assert!(r.products[0].name.starts_with("Metformin"));
     assert_eq!(r.exact[0].chip, "Drug code 145");
+    // Review finding search-1: the SKU 266 (AMLIP 2.5MG) is the drug code of Atorvastatin 10mg.
+    let r = be.scan(&ctx, "266").unwrap();
+    println!(
+        "All '266': ambiguous {}, scanned {:?}, exact {:?}",
+        r.is_ambiguous(),
+        r.scanned().map(|p| p.name.as_str()),
+        r.exact.iter().map(|h| h.chip.as_str()).collect::<Vec<_>>()
+    );
+    assert!(r.is_ambiguous());
+    assert_eq!(r.scanned().map(|p| p.sku.as_str()), Some("266"));
 }

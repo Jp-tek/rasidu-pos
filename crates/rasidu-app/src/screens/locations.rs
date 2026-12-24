@@ -343,10 +343,11 @@ pub fn scan_assign(
         Ok(r) => r,
         Err(e) => return ScanEvent::Problem(err_text(&e)),
     };
-    let product = match found.products.as_slice() {
-        [] => return ScanEvent::Problem(format!("No product found for \"{input}\".")),
-        [one] => one.clone(),
-        [first, ..] if found.is_exact => first.clone(),
+    // A barcode or SKU match is the product, also when the text is a code field value of another product.
+    let product = match (found.scanned(), found.products.as_slice()) {
+        (Some(p), _) => p.clone(),
+        (None, []) => return ScanEvent::Problem(format!("No product found for \"{input}\".")),
+        (None, [one]) => one.clone(),
         _ => {
             return ScanEvent::Problem(format!(
                 "Several products match \"{input}\". Scan the barcode or type the full SKU."
@@ -1008,15 +1009,21 @@ fn save_bin(ui: &AppWindow) {
     );
 }
 
+/// The bin labels to print: one label for each bin in use (of the selection, or of the unit).
+/// The list goes to `print_wiring::print_labels` in one call, so the "SHEET" output puts all
+/// the bins on the same sheets.
+fn bin_label_list(unit: &LocationUnit, scope: &str, ids: &[Id]) -> Vec<(Product, u32)> {
+    unit.bins
+        .iter()
+        .filter(|b| !b.is_disabled && (scope != "selection" || ids.contains(&b.id)))
+        .map(|b| (bin_label(unit, b), 1))
+        .collect()
+}
+
 fn print_labels(ui: &AppWindow, scope: &str) {
     let Some(unit) = current_unit() else { return };
     let ids = st(|s| s.selected.clone());
-    let docs: Vec<Product> = unit
-        .bins
-        .iter()
-        .filter(|b| !b.is_disabled && (scope != "selection" || ids.contains(&b.id)))
-        .map(|b| bin_label(&unit, b))
-        .collect();
+    let docs = bin_label_list(&unit, scope, &ids);
     if docs.is_empty() {
         toast(ui, "No bin to print. Select a bin that is in use.", 0);
         return;
@@ -1026,13 +1033,7 @@ fn print_labels(ui: &AppWindow, scope: &str) {
     let count = docs.len() as u32;
     toast(ui, &format!("Printing {}…", plural(count, "bin label", "bin labels")), 0);
     bg_slow(
-        move || {
-            let mut last = String::new();
-            for d in &docs {
-                last = crate::print_wiring::print_label(&dir, &prefs, d, 1)?;
-            }
-            Ok::<_, String>(last)
-        },
+        move || crate::print_wiring::print_labels(&dir, &prefs, &docs, 1),
         move |ui, r| match r {
             Ok(msg) => toast(ui, &format!("{}: {msg}", plural(count, "bin label", "bin labels")), 3),
             Err(e) => toast(ui, &format!("The label print failed: {e}"), 2),
@@ -1951,5 +1952,65 @@ mod tests {
         assert_eq!(label.barcodes, vec![core::bin_scan_code(&u.short_code, &u.bins[0].code)]);
         assert!(label.name.starts_with(&place(&u.short_code, &u.bins[0].code)));
         assert_eq!(label.price, 0);
+    }
+
+    /// Review finding search-2: a SKU that is the drug code of another product still assigns the product
+    /// of the SKU. Before the fix, the scan gave "Several products match".
+    #[test]
+    fn scan_assign_takes_the_sku_when_it_is_another_drug_code() {
+        let (b, ctx) = shop(BusinessProfile::Pharmacy);
+        let field = b
+            .create_custom_field(
+                &ctx,
+                CustomFieldDef { label: "Drug code".into(), field_type: CustomFieldType::Text, searchable: true, ..CustomFieldDef::default() },
+            )
+            .expect("field");
+        let product = |name: &str, sku: &str| {
+            b.save_product(
+                &ctx,
+                Product { name: name.into(), sku: sku.into(), base_unit: "pcs".into(), is_active: true, ..Product::default() },
+            )
+            .expect("product")
+        };
+        let amlip = product("AMLIP 2.5MG TABLET", "266");
+        let atorva = product("Atorvastatin Tablets IP 10mg", "A-10");
+        b.set_product_custom_values(&ctx, &atorva.id, vec![CustomValueInput { field_id: field.id.clone(), value: "266".into() }])
+            .expect("value");
+        let made = b
+            .save_location_unit(
+                &ctx,
+                LocationUnit { name: "Cabinet 8".into(), kind: "CABINET".into(), pick_pattern: "SERPENTINE".into(), rows: 2, columns: 2, ..LocationUnit::default() },
+            )
+            .expect("create unit");
+        let ScanEvent::Bin(bin) = scan_assign(&b, &ctx, None, &made.bins[0].scan_code, true) else {
+            panic!("the scan code of a bin must set the current bin");
+        };
+        let event = scan_assign(&b, &ctx, Some(&bin), "266", true);
+        let ScanEvent::Assigned(text, ..) = event else {
+            panic!("the SKU must assign its product: {event:?}");
+        };
+        assert!(text.contains("AMLIP"), "{text}");
+        let refs = b.product_locations(&ctx, vec![amlip.id.clone(), atorva.id.clone()]).expect("locations");
+        let count = |id: &str| refs.iter().find(|r| r.0 == id).map(|r| r.1.len()).unwrap_or(0);
+        assert_eq!((count(&amlip.id), count(&atorva.id)), (1, 0));
+    }
+
+    /// Review finding labels-1: with the "SHEET" output, the bin labels go on the same sheets.
+    /// 20 bins on A4 with 50 x 25 mm labels (30 for each sheet) give one sheet, not 20.
+    #[test]
+    fn bin_labels_print_as_one_list_on_one_sheet() {
+        let mut u = unit(4, 5);
+        u.bins[3].is_disabled = true;
+        let all = bin_label_list(&u, "all", &[]);
+        assert_eq!(all.len(), 19);
+        assert!(all.iter().all(|(_, copies)| *copies == 1));
+        let picked = bin_label_list(&u, "selection", &[u.bins[0].id.clone(), u.bins[3].id.clone(), u.bins[7].id.clone()]);
+        assert_eq!(picked.len(), 2, "a disabled bin is not printed");
+        let prefs = crate::prefs::Prefs { label_lang: "SHEET".into(), ..crate::prefs::Prefs::default() };
+        let pages = crate::print_wiring::label_sheet_pages(&prefs, &all, 1).expect("pages");
+        assert_eq!(pages.len(), 1);
+        let big = unit(4, 8);
+        let pages = crate::print_wiring::label_sheet_pages(&prefs, &bin_label_list(&big, "all", &[]), 1).expect("pages");
+        assert_eq!(pages.len(), 2, "32 labels: 30 on the first sheet and 2 on the second");
     }
 }

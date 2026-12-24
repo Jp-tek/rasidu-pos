@@ -603,14 +603,27 @@ fn input_accepted(ui: &AppWindow, text: &str) {
                 clear_results(ui);
                 toast(ui, &view::bin_label_text(bin.as_deref()), 0);
             }
-            Ok((text, view::ScanOutcome::Products(r))) => match r.products.first() {
-                Some(p) => {
-                    add_product(ui, p.clone(), r.qty, r.is_exact);
+            Ok((text, view::ScanOutcome::Products(r))) => match view::direct_add(&r) {
+                view::DirectAdd::Add(p) => {
+                    add_product(ui, *p, r.qty, r.is_exact);
                     if with(|s| s.scan_seq) == seq {
                         clear_results(ui);
                     }
                 }
-                None => toast(ui, &format!("No product found for \"{text}\""), 2),
+                // A code field value of one product and the barcode or SKU of another (a scanned SKU
+                // label): show the list and let the cashier select. Do not add a product that the
+                // cashier did not see.
+                view::DirectAdd::Choose => {
+                    if with(|s| s.scan_seq) != seq {
+                        return;
+                    }
+                    ui.global::<Checkout>().set_input(text.as_str().into());
+                    show_results(ui, text.clone(), mode, text.clone(), r);
+                    toast(ui, &view::ambiguous_scan_text(&text), 1);
+                }
+                view::DirectAdd::NotFound => {
+                    toast(ui, &format!("No product found for \"{text}\""), 2)
+                }
             },
             Err(e) => toast_err(ui, &e),
         },
@@ -2338,6 +2351,79 @@ mod tests {
         assert_eq!(mode.pill, SearchMode::Name);
         mode.reset();
         assert_eq!(mode.parse("145").0, SearchMode::All);
+    }
+
+    /// Review finding search-1: a scanned SKU label "266" when another product has the drug code 266.
+    /// Enter with no list on the screen must not add the drug code product. The checkout shows the list.
+    #[test]
+    fn scanned_sku_that_is_another_drug_code_shows_the_list() {
+        let (b, ctx) = shop();
+        let field = b
+            .create_custom_field(
+                &ctx,
+                CustomFieldDef {
+                    label: "Drug code".into(),
+                    field_type: CustomFieldType::Text,
+                    searchable: true,
+                    ..CustomFieldDef::default()
+                },
+            )
+            .expect("field");
+        let product = |name: &str, sku: &str| {
+            b.save_product(
+                &ctx,
+                Product {
+                    name: name.into(),
+                    sku: sku.into(),
+                    base_unit: "pcs".into(),
+                    is_active: true,
+                    ..Product::default()
+                },
+            )
+            .expect("product")
+        };
+        let amlip = product("AMLIP 2.5MG TABLET", "266");
+        let atorva = product("Atorvastatin Tablets IP 10mg", "A-10");
+        let solo = product("Pantoprazole 40mg", "P-40");
+        for (p, code) in [(&atorva, "266"), (&solo, "9301")] {
+            b.set_product_custom_values(
+                &ctx,
+                &p.id,
+                vec![CustomValueInput {
+                    field_id: field.id.clone(),
+                    value: code.into(),
+                }],
+            )
+            .expect("value");
+        }
+        let scan =
+            |q: &str| match view::resolve_scan_mode(&b, &ctx, q, SearchMode::All).expect("scan") {
+                view::ScanOutcome::Products(r) => r,
+                view::ScanOutcome::BinLabel(_) => panic!("not a bin label"),
+            };
+        let r = scan("266");
+        assert_eq!(view::direct_add(&r), view::DirectAdd::Choose);
+        assert_eq!(r.products[0].id, atorva.id, "the list shows the code first");
+        assert!(r.products.iter().any(|p| p.id == amlip.id));
+        assert!(view::ambiguous_scan_text("266").contains("Select the product"));
+        // The SKU scan of the product (no code collision) still adds it at once.
+        match view::direct_add(&scan("A-10")) {
+            view::DirectAdd::Add(p) => assert_eq!(p.id, atorva.id),
+            other => panic!("{other:?}"),
+        }
+        // A code field value of one product only: Enter adds that product.
+        match view::direct_add(&scan("9301")) {
+            view::DirectAdd::Add(p) => assert_eq!(p.id, solo.id),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            view::direct_add(&scan("zzzz-none")),
+            view::DirectAdd::NotFound
+        );
+        // The product lookup of the other screens takes the SKU product.
+        let found =
+            crate::screens::purchases::kit::lookup_product(&b, &ctx, "266").expect("lookup");
+        assert_eq!(found.id, amlip.id);
     }
 
     /// Checkout search: the rows of the panel show the location badge of a mapped product.

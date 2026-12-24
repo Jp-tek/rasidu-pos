@@ -35,8 +35,11 @@ pub struct LabelDoc {
     pub landscape: bool,
 }
 
-/// The smallest label side in millimetres.
-pub const LABEL_MIN_MM: u32 = 10;
+/// The smallest label width in millimetres. A narrower label has no space for
+/// the price or for an EAN-13 barcode.
+pub const LABEL_MIN_W_MM: u32 = 20;
+/// The smallest label height in millimetres (one name line and the price row).
+pub const LABEL_MIN_H_MM: u32 = 10;
 /// The largest label width in millimetres.
 pub const LABEL_MAX_W_MM: u32 = 200;
 /// The largest label height in millimetres.
@@ -63,12 +66,12 @@ pub fn label_size_mm(width_mm: u32, height_mm: u32) -> (u32, u32) {
     let w = if width_mm == 0 {
         50
     } else {
-        width_mm.clamp(LABEL_MIN_MM, LABEL_MAX_W_MM)
+        width_mm.clamp(LABEL_MIN_W_MM, LABEL_MAX_W_MM)
     };
     let h = if height_mm == 0 {
         25
     } else {
-        height_mm.clamp(LABEL_MIN_MM, LABEL_MAX_H_MM)
+        height_mm.clamp(LABEL_MIN_H_MM, LABEL_MAX_H_MM)
     };
     (w, h)
 }
@@ -169,16 +172,25 @@ fn code128_modules(len: u32) -> u32 {
     11 * (len + 3) + 2
 }
 
-fn narrow_bar(barcode: &str, available: u32) -> u32 {
-    let modules = if is_ean13(barcode) {
+/// The width of the bars in modules (narrow bars).
+fn bar_modules(barcode: &str) -> u32 {
+    if is_ean13(barcode) {
         95
     } else {
         code128_modules(u32::try_from(barcode.len()).unwrap_or(u32::MAX / 16))
-    };
+    }
+}
+
+/// The narrow bar width in dots: 2 when the bars fit at 2, else 1. `None` when
+/// the bars do not fit at 1 dot.
+fn narrow_bar(barcode: &str, available: u32) -> Option<u32> {
+    let modules = bar_modules(barcode);
     if modules.saturating_mul(2) <= available {
-        2
+        Some(2)
+    } else if modules <= available {
+        Some(1)
     } else {
-        1
+        None
     }
 }
 
@@ -188,6 +200,260 @@ fn name_lines(name: &str, w: u32, char_dots: u32) -> Vec<String> {
     let mut lines = wrap(&sanitize(name), per_line);
     lines.truncate(2);
     lines
+}
+
+/// One font of a language: the font name (TSPL) or the height and width (ZPL),
+/// and the size of one character in dots.
+#[derive(Clone, Copy)]
+struct Font {
+    /// TSPL font name, for example "2". Empty for ZPL.
+    tspl: &'static str,
+    /// ZPL font height and width in dots.
+    zpl: (u32, u32),
+    /// The width of one character in dots (an estimate for ZPL).
+    char_w: u32,
+    /// The height of the text in dots.
+    h: u32,
+}
+
+/// The fonts and the steps of one language.
+struct Metrics {
+    name: Font,
+    /// The distance from one name line to the next.
+    name_step: u32,
+    /// The fonts for the price, the first one that fits is used.
+    price: [Font; 3],
+    mrp: Font,
+    /// The height of the price row.
+    price_row: u32,
+}
+
+const TSPL_METRICS: Metrics = Metrics {
+    // Font "1" is 8 x 12 dots, font "2" is 12 x 20 dots, font "3" is 16 x 24 dots.
+    name: Font {
+        tspl: "2",
+        zpl: (0, 0),
+        char_w: 12,
+        h: 20,
+    },
+    name_step: 22,
+    price: [
+        Font {
+            tspl: "3",
+            zpl: (0, 0),
+            char_w: 16,
+            h: 24,
+        },
+        Font {
+            tspl: "2",
+            zpl: (0, 0),
+            char_w: 12,
+            h: 20,
+        },
+        Font {
+            tspl: "1",
+            zpl: (0, 0),
+            char_w: 8,
+            h: 12,
+        },
+    ],
+    mrp: Font {
+        tspl: "2",
+        zpl: (0, 0),
+        char_w: 12,
+        h: 20,
+    },
+    price_row: 24,
+};
+
+const ZPL_METRICS: Metrics = Metrics {
+    name: Font {
+        tspl: "",
+        zpl: (24, 22),
+        char_w: 13,
+        h: 24,
+    },
+    name_step: 26,
+    price: [
+        Font {
+            tspl: "",
+            zpl: (28, 26),
+            char_w: 16,
+            h: 28,
+        },
+        Font {
+            tspl: "",
+            zpl: (22, 20),
+            char_w: 12,
+            h: 22,
+        },
+        Font {
+            tspl: "",
+            zpl: (16, 14),
+            char_w: 9,
+            h: 16,
+        },
+    ],
+    mrp: Font {
+        tspl: "",
+        zpl: (22, 20),
+        char_w: 12,
+        h: 22,
+    },
+    price_row: 28,
+};
+
+/// The height in dots of the human readable line under the bars (an estimate),
+/// and the space from the bars to the price row (the line and a gap).
+const HUMAN_LINE: u32 = 22;
+const BAR_TO_PRICE: u32 = 30;
+/// The smallest bar height in dots (3 mm).
+const MIN_BAR_H: u32 = 24;
+
+/// One text of the plan. The position is in label dots, as the user reads it.
+struct TextItem {
+    x: u32,
+    y: u32,
+    font: Font,
+    text: String,
+}
+
+/// The bars of the plan. The position is in label dots, as the user reads it.
+struct BarItem {
+    x: u32,
+    y: u32,
+    h: u32,
+    narrow: u32,
+    value: String,
+}
+
+/// The parts of one label and their positions, before the language commands.
+/// The plan keeps each part in the label and stops parts from overlapping:
+/// on a small label it drops the second name line, then the bars (the code
+/// prints as text when there is space), then the "Rs." of the price and of the
+/// MRP, then the MRP.
+struct Plan {
+    texts: Vec<TextItem>,
+    bars: Option<BarItem>,
+    /// The MRP text, right-aligned at the right margin.
+    mrp: Option<TextItem>,
+}
+
+fn plan(doc: &LabelDoc, g: &Geometry, m: &Metrics) -> Plan {
+    let inner = g.w.saturating_sub(2 * MARGIN);
+    let top = MARGIN / 2;
+    let price_y = g.h.saturating_sub(MARGIN / 2 + m.price_row);
+    // The bottom of the space for the name and the bars.
+    let limit = price_y.saturating_sub(2);
+    let lines = name_lines(&doc.name, g.w, m.name.char_w);
+    let lines_that_fit =
+        |n: usize| -> bool { n == 0 || top + (n as u32 - 1) * m.name_step + m.name.h <= limit };
+    let mut n = lines.len();
+    while n > 1 && !lines_that_fit(n) {
+        n -= 1;
+    }
+    let barcode = clean_barcode(&doc.barcode);
+    let mut bars = None;
+    let mut code_text = None;
+    if !barcode.is_empty() {
+        let narrow = narrow_bar(&barcode, inner);
+        // Drop the second name line before the bars.
+        let mut tried = n;
+        loop {
+            let bar_y = top + tried as u32 * m.name_step + 4;
+            let room = price_y.saturating_sub(bar_y + BAR_TO_PRICE);
+            if let (Some(narrow), true) = (narrow, room >= MIN_BAR_H) {
+                n = tried;
+                bars = Some(BarItem {
+                    x: MARGIN,
+                    y: bar_y,
+                    h: room,
+                    narrow,
+                    value: barcode.clone(),
+                });
+                break;
+            }
+            if tried <= 1 || narrow.is_none() {
+                break;
+            }
+            tried -= 1;
+        }
+        let len = u32::try_from(barcode.chars().count()).unwrap_or(u32::MAX);
+        if bars.is_none() && len.saturating_mul(m.name.char_w) <= inner {
+            // No space for the bars: the code prints as text. The code goes before the second name line.
+            let mut tried = n;
+            loop {
+                let y = top + tried as u32 * m.name_step;
+                if y + m.name.h <= limit {
+                    n = tried;
+                    code_text = Some(TextItem {
+                        x: MARGIN,
+                        y,
+                        font: m.name,
+                        text: barcode.clone(),
+                    });
+                    break;
+                }
+                if tried <= 1 {
+                    break;
+                }
+                tried -= 1;
+            }
+        }
+    }
+    let mut texts: Vec<TextItem> = lines
+        .into_iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, text)| TextItem {
+            x: MARGIN,
+            y: top + i as u32 * m.name_step,
+            font: m.name,
+            text,
+        })
+        .collect();
+    texts.extend(code_text);
+    let width = |t: &str, f: &Font| {
+        u32::try_from(t.chars().count())
+            .unwrap_or(u32::MAX)
+            .saturating_mul(f.char_w)
+    };
+    let mut used = 0;
+    if doc.price > 0 {
+        let money = format_money(doc.price);
+        let choices = [
+            (format!("Rs.{money}"), m.price[0]),
+            (money.clone(), m.price[0]),
+            (money.clone(), m.price[1]),
+            (money, m.price[2]),
+        ];
+        if let Some((text, font)) = choices.into_iter().find(|(t, f)| width(t, f) <= inner) {
+            used = width(&text, &font) + 8;
+            texts.push(TextItem {
+                x: MARGIN,
+                y: price_y,
+                font,
+                text,
+            });
+        }
+    }
+    let mut mrp = None;
+    if doc.mrp > 0 {
+        let money = format_money(doc.mrp);
+        let room = inner.saturating_sub(used);
+        mrp = [format!("MRP Rs.{money}"), format!("MRP {money}")]
+            .into_iter()
+            .find(|t| width(t, &m.mrp) <= room)
+            .map(|text| TextItem {
+                x: g.w
+                    .saturating_sub(MARGIN + width(&text, &m.mrp))
+                    .max(MARGIN),
+                y: price_y + 4,
+                font: m.mrp,
+                text,
+            });
+    }
+    Plan { texts, bars, mrp }
 }
 
 /// Escapes a TSPL string literal. TSPL writes a double quote as `\["]`.
@@ -213,52 +479,37 @@ pub fn render_label_tspl(doc: &LabelDoc) -> Vec<u8> {
     let mut s = String::new();
     let _ = write!(s, "SIZE {media_w} mm,{media_h} mm\r\n");
     s.push_str("GAP 2 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\n");
-
-    // Font "2" is 12 x 20 dots. Font "3" is 16 x 24 dots.
-    let mut y = MARGIN / 2;
-    for line in name_lines(&doc.name, g.w, 12) {
-        let (px, py) = g.tspl_at(MARGIN, y);
+    let plan = plan(doc, &g, &TSPL_METRICS);
+    let text = |s: &mut String, t: &TextItem| {
+        let (px, py) = g.tspl_at(t.x, t.y);
         let _ = write!(
             s,
-            "TEXT {px},{py},\"2\",{rot},1,1,{}\r\n",
-            tspl_quote(&line)
+            "TEXT {px},{py},\"{}\",{rot},1,1,{}\r\n",
+            t.font.tspl,
+            tspl_quote(&t.text)
         );
-        y += 22;
+    };
+    // The name lines (and the code as text) come before the bars, the price after.
+    let (before, after): (Vec<&TextItem>, Vec<&TextItem>) = plan
+        .texts
+        .iter()
+        .partition(|t| plan.bars.as_ref().is_none_or(|b| t.y < b.y));
+    for t in before {
+        text(&mut s, t);
     }
-    let price_y = g.h.saturating_sub(MARGIN / 2 + 24);
-    let barcode = clean_barcode(&doc.barcode);
-    if !barcode.is_empty() {
-        let bar_y = y + 4;
-        // Leave space for the human readable line (about 22 dots) and the price.
-        let bar_h = price_y.saturating_sub(bar_y + 30).max(24);
-        let narrow = narrow_bar(&barcode, g.w.saturating_sub(2 * MARGIN));
-        let kind = if is_ean13(&barcode) { "EAN13" } else { "128" };
-        let (px, py) = g.tspl_at(MARGIN, bar_y);
+    if let Some(b) = &plan.bars {
+        let kind = if is_ean13(&b.value) { "EAN13" } else { "128" };
+        let (px, py) = g.tspl_at(b.x, b.y);
         let _ = write!(
             s,
-            "BARCODE {px},{py},\"{kind}\",{bar_h},1,{rot},{narrow},{narrow},{}\r\n",
-            tspl_quote(&barcode)
-        );
-    }
-    if doc.price > 0 {
-        let text = format!("Rs.{}", format_money(doc.price));
-        let (px, py) = g.tspl_at(MARGIN, price_y);
-        let _ = write!(
-            s,
-            "TEXT {px},{py},\"3\",{rot},1,1,{}\r\n",
-            tspl_quote(&text)
+            "BARCODE {px},{py},\"{kind}\",{},1,{rot},{n},{n},{}\r\n",
+            b.h,
+            tspl_quote(&b.value),
+            n = b.narrow
         );
     }
-    if doc.mrp > 0 {
-        let text = format!("MRP Rs.{}", format_money(doc.mrp));
-        let len = u32::try_from(text.len()).unwrap_or(0);
-        let x = g.w.saturating_sub(MARGIN + len * 12).max(MARGIN);
-        let (px, py) = g.tspl_at(x, price_y + 4);
-        let _ = write!(
-            s,
-            "TEXT {px},{py},\"2\",{rot},1,1,{}\r\n",
-            tspl_quote(&text)
-        );
+    for t in after.into_iter().chain(plan.mrp.as_ref()) {
+        text(&mut s, t);
     }
     let _ = write!(s, "PRINT {},1\r\n", g.copies);
     s.into_bytes()
@@ -280,7 +531,7 @@ fn zpl_field(s: &str) -> String {
 }
 
 /// The height in dots of the human readable line under a ZPL barcode (an estimate).
-const ZPL_HUMAN_LINE: u32 = 22;
+const ZPL_HUMAN_LINE: u32 = HUMAN_LINE;
 
 /// Renders the label as ZPL II commands.
 pub fn render_label_zpl(doc: &LabelDoc) -> Vec<u8> {
@@ -290,46 +541,51 @@ pub fn render_label_zpl(doc: &LabelDoc) -> Vec<u8> {
     let o = g.zpl_rot();
     let mut s = String::new();
     let _ = write!(s, "^XA\n^CI0\n^PW{media_w}\n^LL{media_h}\n^LH0,0\n");
-
-    let mut y = MARGIN / 2;
-    for line in name_lines(&doc.name, g.w, 13) {
-        let (px, py) = g.zpl_at(MARGIN, y, 24);
-        let _ = writeln!(s, "^FO{px},{py}^A0{o},24,22^FH_^FD{}^FS", zpl_field(&line));
-        y += 26;
+    let plan = plan(doc, &g, &ZPL_METRICS);
+    let text = |s: &mut String, t: &TextItem| {
+        let (px, py) = g.zpl_at(t.x, t.y, t.font.h);
+        let (fh, fw) = t.font.zpl;
+        let _ = writeln!(
+            s,
+            "^FO{px},{py}^A0{o},{fh},{fw}^FH_^FD{}^FS",
+            zpl_field(&t.text)
+        );
+    };
+    let (before, after): (Vec<&TextItem>, Vec<&TextItem>) = plan
+        .texts
+        .iter()
+        .partition(|t| plan.bars.as_ref().is_none_or(|b| t.y < b.y));
+    for t in before {
+        text(&mut s, t);
     }
-    let price_y = g.h.saturating_sub(MARGIN / 2 + 28);
-    let barcode = clean_barcode(&doc.barcode);
-    if !barcode.is_empty() {
-        let bar_y = y + 4;
-        let bar_h = price_y.saturating_sub(bar_y + 30).max(24);
-        let narrow = narrow_bar(&barcode, inner);
-        let (px, py) = g.zpl_at(MARGIN, bar_y, bar_h + ZPL_HUMAN_LINE);
-        if is_ean13(&barcode) {
+    if let Some(b) = &plan.bars {
+        let (px, py) = g.zpl_at(b.x, b.y, b.h + ZPL_HUMAN_LINE);
+        let (n, bar_h) = (b.narrow, b.h);
+        if is_ean13(&b.value) {
             let _ = writeln!(
                 s,
-                "^FO{px},{py}^BY{narrow}^BE{o},{bar_h},Y,N^FD{}^FS",
-                &barcode[..12]
+                "^FO{px},{py}^BY{n}^BE{o},{bar_h},Y,N^FD{}^FS",
+                &b.value[..12]
             );
         } else {
             let _ = writeln!(
                 s,
-                "^FO{px},{py}^BY{narrow}^BC{o},{bar_h},Y,N,N^FH_^FD{}^FS",
-                zpl_field(&barcode)
+                "^FO{px},{py}^BY{n}^BC{o},{bar_h},Y,N,N^FH_^FD{}^FS",
+                zpl_field(&b.value)
             );
         }
     }
-    if doc.price > 0 {
-        let text = format!("Rs.{}", format_money(doc.price));
-        let (px, py) = g.zpl_at(MARGIN, price_y, 28);
-        let _ = writeln!(s, "^FO{px},{py}^A0{o},28,26^FH_^FD{}^FS", zpl_field(&text));
+    for t in after {
+        text(&mut s, t);
     }
-    if doc.mrp > 0 {
-        let text = format!("MRP Rs.{}", format_money(doc.mrp));
-        let (px, py) = g.zpl_at(MARGIN, price_y + 4, 22);
+    if let Some(t) = &plan.mrp {
+        // A field block of the inner width puts the MRP at the right margin.
+        let (px, py) = g.zpl_at(MARGIN, t.y, t.font.h);
+        let (fh, fw) = t.font.zpl;
         let _ = writeln!(
             s,
-            "^FO{px},{py}^A0{o},22,20^FB{inner},1,0,R,0^FH_^FD{}^FS",
-            zpl_field(&text)
+            "^FO{px},{py}^A0{o},{fh},{fw}^FB{inner},1,0,R,0^FH_^FD{}^FS",
+            zpl_field(&t.text)
         );
     }
     let _ = write!(s, "^PQ{}\n^XZ\n", g.copies);
@@ -505,7 +761,7 @@ mod tests {
     #[test]
     fn size_limits() {
         assert_eq!(label_size_mm(0, 0), (50, 25));
-        assert_eq!(label_size_mm(5, 400), (10, 300));
+        assert_eq!(label_size_mm(5, 400), (20, 300));
         assert_eq!(label_size_mm(250, 9), (200, 10));
         let d = LabelDoc {
             width_mm: 75,
@@ -515,6 +771,285 @@ mod tests {
         };
         let t = String::from_utf8(render_label_tspl(&d)).unwrap_or_default();
         assert!(t.starts_with("SIZE 50 mm,75 mm\r\n"));
+    }
+
+    /// A box in media dots: (x0, y0, x1, y1).
+    type Area = (i64, i64, i64, i64);
+
+    /// The visible length of a TSPL string or a ZPL field (an escape is one character).
+    fn visible_len(text: &str) -> i64 {
+        let t = text.replace("\\[\"]", "\"");
+        let mut n = 0i64;
+        let mut chars = t.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '_' {
+                // A ZPL hex code "_5E" is one character.
+                chars.next();
+                chars.next();
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// The area of a text or bars in the media. `along` is the size along the
+    /// reading direction, `across` the size across it.
+    fn turned(x: i64, y: i64, along: i64, across: i64, rot: bool, zpl: bool) -> Area {
+        match (rot, zpl) {
+            (false, _) => (x, y, x + along, y + across),
+            // TSPL turns around the reference point: the text grows to the left.
+            (true, false) => (x - across, y, x, y + along),
+            // ZPL puts the origin at the top-left corner of the turned box.
+            (true, true) => (x, y, x + across, y + along),
+        }
+    }
+
+    /// The areas of the TSPL elements, read from the commands.
+    fn tspl_areas(out: &str) -> Vec<(String, Area)> {
+        let mut v = Vec::new();
+        for line in out.lines() {
+            let parts: Vec<&str> = line.splitn(2, ' ').collect();
+            let (cmd, rest) = (parts[0], parts.get(1).copied().unwrap_or(""));
+            let f: Vec<&str> = rest.split(',').collect();
+            let num = |i: usize| f[i].trim().parse::<i64>().unwrap_or(-1);
+            let quoted = rest
+                .find(",\"")
+                .map(|_| &rest[rest.rfind(",\"").unwrap_or(0) + 2..rest.len() - 1]);
+            match cmd {
+                "TEXT" => {
+                    let (cw, ch) = match f[2] {
+                        "\"1\"" => (8, 12),
+                        "\"2\"" => (12, 20),
+                        _ => (16, 24),
+                    };
+                    let len = visible_len(quoted.unwrap_or(""));
+                    v.push((
+                        line.to_string(),
+                        turned(num(0), num(1), len * cw, ch, num(3) == 90, false),
+                    ));
+                }
+                "BARCODE" => {
+                    let value = quoted.unwrap_or("");
+                    let modules = i64::from(bar_modules(value));
+                    let along = modules * num(6);
+                    let across = num(3) + i64::from(HUMAN_LINE);
+                    v.push((
+                        line.to_string(),
+                        turned(num(0), num(1), along, across, num(5) == 90, false),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        v
+    }
+
+    /// The areas of the ZPL elements, read from the commands.
+    fn zpl_areas(out: &str) -> Vec<(String, Area)> {
+        let mut v = Vec::new();
+        for line in out.lines().filter(|l| l.starts_with("^FO")) {
+            let cmds: Vec<&str> = line.split('^').filter(|c| !c.is_empty()).collect();
+            let xy: Vec<i64> = cmds[0][2..]
+                .split(',')
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let data = line
+                .split("^FD")
+                .nth(1)
+                .unwrap_or("")
+                .trim_end_matches("^FS");
+            let rot = line.contains("^A0R") || line.contains("^BCR") || line.contains("^BER");
+            let font = cmds.iter().find(|c| c.starts_with("A0"));
+            let area = if let Some(font) = font {
+                let size: Vec<i64> = font[3..]
+                    .split(',')
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                let cw = match size[0] {
+                    24 => 13,
+                    28 => 16,
+                    22 => 12,
+                    _ => 9,
+                };
+                let along = visible_len(data) * cw;
+                match cmds.iter().find(|c| c.starts_with("FB")) {
+                    // A right-aligned field block: the text ends at the end of the block.
+                    Some(fb) => {
+                        let block: i64 = fb[2..]
+                            .split(',')
+                            .next()
+                            .and_then(|n| n.parse().ok())
+                            .unwrap_or(0);
+                        let a = turned(xy[0], xy[1], block, size[0], rot, true);
+                        if rot {
+                            (a.0, a.3 - along, a.2, a.3)
+                        } else {
+                            (a.2 - along, a.1, a.2, a.3)
+                        }
+                    }
+                    None => turned(xy[0], xy[1], along, size[0], rot, true),
+                }
+            } else {
+                let narrow: i64 = cmds
+                    .iter()
+                    .find(|c| c.starts_with("BY"))
+                    .map_or(1, |c| c[2..].parse().unwrap_or(1));
+                let bar = cmds
+                    .iter()
+                    .find(|c| c.starts_with("BE") || c.starts_with("BC"))
+                    .copied()
+                    .unwrap_or("");
+                let h: i64 = bar[3..]
+                    .split(',')
+                    .nth(1)
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                let modules = if bar.starts_with("BE") {
+                    95
+                } else {
+                    i64::from(code128_modules(visible_len(data) as u32))
+                };
+                turned(
+                    xy[0],
+                    xy[1],
+                    modules * narrow,
+                    h + i64::from(ZPL_HUMAN_LINE),
+                    rot,
+                    true,
+                )
+            };
+            v.push((line.to_string(), area));
+        }
+        v
+    }
+
+    /// Each element is inside the media, and no two elements overlap.
+    fn check_areas(out: &str, areas: &[(String, Area)], media: (i64, i64)) {
+        for (line, a) in areas {
+            assert!(
+                a.0 >= 0 && a.1 >= 0 && a.2 <= media.0 && a.3 <= media.1,
+                "outside the media {media:?}: {line} {a:?}\n{out}"
+            );
+        }
+        for (i, (l1, a)) in areas.iter().enumerate() {
+            for (l2, b) in &areas[i + 1..] {
+                let apart = a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1;
+                assert!(apart, "overlap: {l1} {a:?} and {l2} {b:?}\n{out}");
+            }
+        }
+    }
+
+    /// Review finding labels-2: on the smallest labels the elements stay in the
+    /// media and do not overlap. The layout drops parts that do not fit.
+    #[test]
+    fn small_labels_keep_every_element_inside_the_media() {
+        let sizes = [
+            (LABEL_MIN_W_MM, LABEL_MIN_H_MM),
+            (20, 12),
+            (25, 15),
+            (30, 18),
+            (50, 12),
+            (50, 18),
+            (38, 25),
+            (50, 25),
+            (100, 50),
+            (LABEL_MAX_W_MM, LABEL_MIN_H_MM),
+            (LABEL_MIN_W_MM, LABEL_MAX_H_MM),
+        ];
+        let names = ["Paracetamol 650 mg tablet strip of fifteen", "Tea", ""];
+        let codes = [
+            "8901234567890",
+            "SKU-12",
+            "14043",
+            "LONG-CODE-1234567890",
+            "",
+        ];
+        let prices = [
+            (50_000_000, 60_000_000),
+            (123_456_000_000, 150_000_000_000),
+            (0, 25_000_000),
+            (12_500_000, 0),
+        ];
+        for (w, h) in sizes {
+            for landscape in [false, true] {
+                let media = if landscape {
+                    (h * 8, w * 8)
+                } else {
+                    (w * 8, h * 8)
+                };
+                let media = (i64::from(media.0), i64::from(media.1));
+                for name in names {
+                    for code in codes {
+                        for (price, mrp) in prices {
+                            let d = LabelDoc {
+                                name: name.to_string(),
+                                price,
+                                mrp,
+                                barcode: code.to_string(),
+                                copies: 1,
+                                width_mm: w,
+                                height_mm: h,
+                                landscape,
+                            };
+                            let t = String::from_utf8(render_label_tspl(&d)).unwrap_or_default();
+                            check_areas(&t, &tspl_areas(&t), media);
+                            let z = String::from_utf8(render_label_zpl(&d)).unwrap_or_default();
+                            check_areas(&z, &zpl_areas(&z), media);
+                            // The price always prints.
+                            if price > 0 {
+                                assert!(t.contains(&format_money(price)), "{t}");
+                                assert!(z.contains(&format_money(price)), "{z}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_labels_drop_parts_in_order() {
+        let base = LabelDoc {
+            name: "Paracetamol 650 mg tablet strip of fifteen".to_string(),
+            price: 50_000_000,
+            mrp: 60_000_000,
+            barcode: "8901234567890".to_string(),
+            width_mm: 50,
+            height_mm: 25,
+            ..LabelDoc::default()
+        };
+        let tspl = |d: &LabelDoc| String::from_utf8(render_label_tspl(d)).unwrap_or_default();
+        let count = |t: &str, p: &str| t.lines().filter(|l| l.starts_with(p)).count();
+        // 50 x 25: two name lines, the bars, the price and the MRP.
+        let t = tspl(&base);
+        assert_eq!((count(&t, "TEXT"), count(&t, "BARCODE")), (4, 1), "{t}");
+        // 50 x 15: one name line and the bars.
+        let t = tspl(&LabelDoc {
+            height_mm: 15,
+            ..base.clone()
+        });
+        assert_eq!((count(&t, "TEXT"), count(&t, "BARCODE")), (3, 1), "{t}");
+        // 50 x 12 (the review case): no space for the bars. The code prints as text.
+        let t = tspl(&LabelDoc {
+            height_mm: 12,
+            landscape: true,
+            ..base.clone()
+        });
+        assert_eq!(count(&t, "BARCODE"), 0, "{t}");
+        assert!(t.contains("\"8901234567890\""), "{t}");
+        // 20 mm wide: the MRP has no space beside the price.
+        let t = tspl(&LabelDoc {
+            width_mm: 20,
+            ..base.clone()
+        });
+        assert!(t.contains("Rs.50.00") && !t.contains("MRP"), "{t}");
+        // A long code that is wider than the label prints as text, or not at all.
+        let t = tspl(&LabelDoc {
+            width_mm: 20,
+            barcode: "LONG-CODE-1234567890".into(),
+            ..base
+        });
+        assert_eq!(count(&t, "BARCODE"), 0, "{t}");
     }
 
     // The output of the code before landscape support (commit de01bcf).

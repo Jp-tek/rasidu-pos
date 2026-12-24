@@ -555,6 +555,32 @@ pub struct ScanResult {
     pub exact: Vec<ExactHit>,
 }
 
+impl ScanResult {
+    /// The product that a scanner label gives: the first product when `is_exact`, else the product of the
+    /// first barcode or SKU exact hit. A code field hit alone is not a scan. `None` = no such product.
+    pub fn scanned(&self) -> Option<&Product> {
+        if self.is_exact {
+            return self.products.first();
+        }
+        let hit = self
+            .exact
+            .iter()
+            .find(|h| matches!(h.kind, ExactKind::Barcode | ExactKind::Sku))?;
+        self.products.iter().find(|p| p.id == hit.product_id)
+    }
+
+    /// True when the text is a code field value of one product and the barcode or SKU of a different
+    /// product. Then a scan must not add a product without a choice of the user.
+    pub fn is_ambiguous(&self) -> bool {
+        let code = self.exact.iter().any(|h| h.kind == ExactKind::CodeField);
+        let scan = self
+            .exact
+            .iter()
+            .any(|h| matches!(h.kind, ExactKind::Barcode | ExactKind::Sku));
+        code && scan
+    }
+}
+
 /// Search mode of the checkout input. `All` is the universal input (`Backend::scan`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 pub enum SearchMode {

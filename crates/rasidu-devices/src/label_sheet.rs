@@ -389,6 +389,8 @@ fn mm(v: f32) -> String {
 /// its position. The page has no external resources. All text is HTML-escaped.
 pub fn render_sheets_html(pages: &[Page], paper: SheetPaper, title: &str) -> String {
     let (pw, ph) = (mm(paper.width_mm), mm(paper.height_mm));
+    // The sheet box is 0.2 mm shorter than the page, so a rounding error cannot push it onto a second page.
+    let box_h = mm((paper.height_mm - 0.2).max(1.0));
     let mut h = String::with_capacity(4096 + pages.len() * 8192);
     let _ = write!(
         h,
@@ -397,8 +399,8 @@ pub fn render_sheets_html(pages: &[Page], paper: SheetPaper, title: &str) -> Str
 @page {{ size: {pw}mm {ph}mm; margin: 0; }}\n\
 * {{ box-sizing: border-box; }}\n\
 html, body {{ margin: 0; padding: 0; background: #fff; }}\n\
-.sheet {{ position: relative; width: {pw}mm; height: {ph}mm; overflow: hidden; break-after: page; page-break-after: always; }}\n\
-.sheet:last-child {{ break-after: auto; page-break-after: auto; }}\n\
+.sheet {{ position: relative; width: {pw}mm; height: {box_h}mm; overflow: hidden; }}\n\
+.sheet + .sheet {{ break-before: page; page-break-before: always; }}\n\
 .t {{ position: absolute; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Arial, Helvetica, sans-serif; color: #000; line-height: 1.25; }}\n\
 .m {{ font-family: 'Courier New', monospace; }}\n\
 .f {{ position: absolute; }}\n\
@@ -753,6 +755,14 @@ mod tests {
             "{html}"
         );
         assert_eq!(html.matches("class=\"sheet\"").count(), pages.len());
+        // Review finding labels-3: the print dialog adds a <script> after the last sheet. The page break
+        // comes before each sheet after the first, so no rule needs the last sheet to be the last child.
+        assert!(
+            html.contains(".sheet + .sheet { break-before: page;"),
+            "{html}"
+        );
+        assert!(!html.contains("break-after") && !html.contains(":last-child"));
+        assert!(html.contains("height: 149.8mm;"), "{html}");
         assert!(html.contains("Tea &lt;Gold&gt; &amp; co"));
         assert!(!html.contains("<Gold>"));
         assert!(html.contains("<svg") && html.contains("Rs.125.00"));

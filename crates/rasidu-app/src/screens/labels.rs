@@ -434,9 +434,9 @@ fn setting(ui: &AppWindow, key: &str, value: &str) {
         }
         "w" | "h" => {
             let r = if key == "w" {
-                parse_whole_mm(value, rasidu_devices::LABEL_MIN_MM, rasidu_devices::LABEL_MAX_W_MM, "a width", 50)
+                parse_whole_mm(value, rasidu_devices::LABEL_MIN_W_MM, rasidu_devices::LABEL_MAX_W_MM, "a width", 50)
             } else {
-                parse_whole_mm(value, rasidu_devices::LABEL_MIN_MM, rasidu_devices::LABEL_MAX_H_MM, "a height", 25)
+                parse_whole_mm(value, rasidu_devices::LABEL_MIN_H_MM, rasidu_devices::LABEL_MAX_H_MM, "a height", 25)
             };
             if let Ok(v) = r {
                 save_prefs(|p| if key == "w" { p.label_w_mm = v } else { p.label_h_mm = v });

@@ -171,6 +171,35 @@ pub fn bin_label_text(bin: Option<&BinDetail>) -> String {
     }
 }
 
+/// What Enter does with a result when no list for the text is on the screen (a scanner sends the code
+/// and Enter fast).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DirectAdd {
+    /// Add this product.
+    Add(Box<Product>),
+    /// The code is a code field value of one product and the barcode or SKU of another. Show the list.
+    Choose,
+    /// No product.
+    NotFound,
+}
+
+/// The action of Enter for a result that the cashier did not see.
+pub fn direct_add(r: &ScanResult) -> DirectAdd {
+    if r.is_ambiguous() {
+        return DirectAdd::Choose;
+    }
+    match r.products.first() {
+        Some(p) => DirectAdd::Add(Box::new(p.clone())),
+        None => DirectAdd::NotFound,
+    }
+}
+
+/// The message when a scanned or typed code is the code field value of one product and the barcode or SKU
+/// of a different product. The checkout shows the list and adds nothing.
+pub fn ambiguous_scan_text(code: &str) -> String {
+    format!("\"{code}\" matches more than one product. Select the product and press Enter.")
+}
+
 /// Frequent products for the empty bill: the top sellers of the last 30 days.
 /// If the report is not available, the function counts the lines of the recent bills.
 pub fn quick_products(b: &dyn Backend, ctx: &Ctx, today: NaiveDate, limit: usize) -> Vec<Product> {

@@ -397,7 +397,11 @@ pub fn lookup_product(b: &dyn Backend, cx: &Ctx, code: &str) -> Result<Product, 
         return Err("Scan a barcode or type a product name.".into());
     }
     if let Ok(scan) = b.scan(cx, code) {
-        if scan.products.len() == 1 || (scan.is_exact && !scan.products.is_empty()) {
+        // A barcode or SKU match is the product, also when the text is a code field value of another product.
+        if let Some(p) = scan.scanned() {
+            return Ok(p.clone());
+        }
+        if scan.products.len() == 1 {
             return Ok(scan.products[0].clone());
         }
     }

@@ -3,10 +3,60 @@
 ## State
 
 - Branch `main` at the merge of UI stage 2 and stage 3. The `wip/ui-stage-2` branch is merged.
-- Branch `feat/custom-fields-bulk-edit` (2026-12-24): 405 tests pass on Linux (`xvfb-run -a cargo test --workspace -j1`), 0 fail, 4 are ignored (1 app test and the 3 docker sync tests). fmt and clippy are clean. Before this branch: 293 tests on macOS and as Windows binaries under Wine.
+- Branch `feat/custom-fields-bulk-edit` (2026-12-24): 456 tests pass on Linux (`xvfb-run -a cargo test --workspace -j1`), 0 fail, 5 are ignored (1 app test, the 3 docker sync tests and the seed copy test). This includes task 2 (checkout search by code, label settings). fmt and clippy are clean. Before this branch: 293 tests on macOS and as Windows binaries under Wine.
 - Second UI audit: 16 of 20 (first audit: 11 of 20). Report: `docs/UI_AUDIT_2026-11-second.md`.
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
+
+## Checkout search by code and label settings (2026-12-24)
+
+Branch `feat/custom-fields-bulk-edit`, task 2 (`~/handoff/TASK2.md`). Screen captures: `docs/ui-screens/task2/`.
+
+### What is built
+
+- Exact match first. In the checkout, a text of digits only puts the exact matches at the top: the code field value, then the barcode, then the SKU. Then the normal results come, with no duplicates. An exact match shows a chip in the pick list, for example "Drug code 145".
+- Search modes: All (default), Drug code, Name, Salt, Barcode/SKU. A pill at the left of the search box shows the mode. The placeholder tells what the mode searches. Drug code mode starts at 1 character. The other modes start at 2.
+- Code field setting: Settings > Billing rules > "Checkout search" > "Code field". Automatic = the active field with the key `custom.drug_code`. None = no Drug code mode, and "#" is normal text. Or one active text or number field. The setting is `OrgSettings::search_code_field` (synced).
+- Salt field: the active field with the key `custom.salt_name`, else the field with the label "Salt name".
+- Scanner safety: when a code is the code field value of one product and the barcode or SKU of a different product (in the real data 14 products, for example SKU 266 of AMLIP 2.5MG and drug code 266 of Atorvastatin 10mg), a scan with Enter does not add a product. The checkout shows the list with both chips and a message, and the cashier selects. The Locations bin assign and the product lookup of Purchases, Purchase orders, Stock take and Labels take the barcode or SKU product (`ScanResult::scanned`).
+- Labels screen: Output "Label printer (TSPL)", "Label printer (ZPL)" or "Normal printer (sheet)". Label size presets 38x25, 50x25, 50x30, 75x50, 100x50, or Custom (20 to 200 mm wide, 10 to 300 mm high). Portrait or landscape. For the sheet: paper A4, A5 or custom, sheet orientation, margins, gap, the "N labels per sheet" text and "Start at label N" (for a part-used sheet). A preview of one label (TSPL and ZPL) or of one sheet.
+- TSPL and ZPL landscape: the media size swaps and each element turns 90 degrees. On a small label the layout drops parts so that no part goes off the label or on top of another part: first the second name line, then the bars (the code prints as text when there is space), then "Rs." and the MRP.
+- Sheet output: on Windows with a printer name in the label printer setting, the sheets print through the driver with the paper size and the orientation (GDI, `print_pages_on`). In other cases an HTML page opens in the system print dialog. A copy is in `<data dir>/receipts/labels-sheet.html`.
+- Bin labels (Locations) print as one list, so the sheet output puts all the bins on the same sheets.
+
+### Where the code is
+
+- API: `crates/rasidu-api/src/lib.rs`: `SearchMode`, `ExactHit`, `ExactKind`, `SearchFields`, `ScanResult::exact`, `ScanResult::scanned`, `ScanResult::is_ambiguous`, `Backend::scan_mode`, `Backend::search_fields`, `OrgSettings::search_code_field`.
+- Store: `crates/rasidu-store/src/search_modes.rs` (modes, exact hits, field choice), `checkout.rs` (`scan_mode`).
+- App: `crates/rasidu-app/src/checkout/search_mode.rs` (pill state, "#" parse, F3 cycle, placeholders, chips), `checkout/view.rs` (`direct_add`), `checkout.rs`, `screens/settings.rs` (Code field), `screens/labels.rs`, `prefs.rs` (label and sheet settings), `print_wiring.rs` (`print_labels`, `label_sheet_pages`, `print_label_sheets`).
+- Devices: `crates/rasidu-devices/src/label.rs` (TSPL, ZPL, landscape, the fit plan), `label_sheet.rs` (sheet grid, layout, HTML), `gdi.rs` (custom paper and orientation).
+
+### Tests
+
+- Count: 456 tests pass in the workspace, 0 fail, 5 are ignored (1 app test, the 3 docker sync tests and the seed copy test). App 224 and a11y 2, core 39, devices 66, store lib 16, s1_flow 6, s1_gaps 15, s1_locations 6, s2_operate 9, s2_operations 8, s3_custom_bulk 18, search_modes 12, sync 35.
+- `crates/rasidu-store/tests/search_modes.rs`: the "145" case, the order code/barcode/SKU, the scanner flow, each mode, the setting, SKU 266 against drug code 266, and a 50k speed test with a code field. The ignored test `seed_copy_145_gives_drug_code_145_first` runs on a copy of the real data (`RASIDU_SEED_COPY=<path to a copy>`).
+- App: `checkout.rs` (`hash_code_and_exact_code_through_the_back_end`, `scanned_sku_that_is_another_drug_code_shows_the_list`), `checkout/search_mode.rs`, `screens/locations.rs` (bin assign by SKU 266, bin labels on one sheet), `screens/labels.rs`, `prefs.rs`, `print_wiring.rs`.
+- Devices: `label.rs` (landscape, portrait output not changed, every element inside the media and no overlap for the smallest sizes), `label_sheet.rs` (labels per sheet, start at, HTML page breaks).
+
+### How to use
+
+1. Checkout: type "#145" for the Drug code mode, or press F3 (or click the pill) to change the mode. After an item goes into the bill, the mode goes back to All.
+2. Settings > Billing rules > Code field: choose the field for "#" and the Drug code mode.
+3. Labels: add products, choose the output and the size in "Label settings", then Print. For the Canon LBP6030, use "Normal printer (sheet)" and put the printer name in Settings > Printers > Label printer.
+
+### Limits and open items
+
+- The landscape label preview cannot turn the text (the Slint software renderer does not rotate text). It shows a feed-direction marker.
+- `app::today()` and `dates::today_local()` use the time zone of the computer, not of the shop.
+- The "Ready for the next bill" hint in the empty checkout is cut at 1280x800 (this was so before this task).
+- The 50k speed test uses the debug time limit of the other 50k tests. It can fail on a slow machine.
+
+### Not verified
+
+- No real printer was used (not the Canon LBP6030, not a TSC or a Zebra printer). The TSPL and ZPL rotation, the text widths of ZPL font 0 and the custom paper on Windows follow the documentation only.
+- The HTML sheet page was not looked at in a browser or on paper.
+- The Windows build was only checked with `cargo xwin check`. It did not run.
+- No person used the pill, F3, the Code field choice or the labels panel with a mouse, a keyboard or a screen reader.
 
 ## Custom fields and bulk edit (2026-12-24)
 

@@ -645,8 +645,9 @@ pub fn label_doc(
     }
 }
 
-/// Prints product labels in TSPL or ZPL. The "SHEET" output prints the
-/// labels on a sheet through a normal printer.
+/// Prints the labels of one product in TSPL or ZPL. The "SHEET" output prints the
+/// labels on a sheet through a normal printer. For a list of products (for example
+/// bin labels), use `print_labels`: it puts all the labels on the same sheets.
 pub fn print_label(
     data_dir: &Path,
     prefs: &Prefs,
@@ -753,18 +754,14 @@ fn sheet_route(prefs: &Prefs, windows: bool) -> SheetRoute {
     }
 }
 
-/// Prints labels in a grid on sheets through a normal printer (the "SHEET" output).
-///
-/// On Windows, with a printer name of this computer in the label printer
-/// setting, the sheets go through the printer driver with the sheet size and
-/// the orientation. In other cases the sheets go to an HTML file in
-/// `<data dir>/receipts` and the file opens in the system print dialog.
-pub fn print_label_sheets(
-    data_dir: &Path,
+/// The sheets of a list of labels with the sheet settings. All labels go on the same sheets, one
+/// label after the other. Gives an error when the label does not fit, `start_at` is not on the sheet,
+/// or the list is empty.
+pub fn label_sheet_pages(
     prefs: &Prefs,
     list: &[(rasidu_api::Product, u32)],
     start_at: u32,
-) -> Result<String, String> {
+) -> Result<Vec<rasidu_devices::Page>, String> {
     let spec = prefs.sheet_spec();
     if let Some(e) = sheet_fit_error(&spec) {
         return Err(e);
@@ -783,6 +780,23 @@ pub fn print_label_sheets(
     if docs.is_empty() || pages.is_empty() {
         return Err("Add one product or more.".to_string());
     }
+    Ok(pages)
+}
+
+/// Prints labels in a grid on sheets through a normal printer (the "SHEET" output).
+///
+/// On Windows, with a printer name of this computer in the label printer
+/// setting, the sheets go through the printer driver with the sheet size and
+/// the orientation. In other cases the sheets go to an HTML file in
+/// `<data dir>/receipts` and the file opens in the system print dialog.
+pub fn print_label_sheets(
+    data_dir: &Path,
+    prefs: &Prefs,
+    list: &[(rasidu_api::Product, u32)],
+    start_at: u32,
+) -> Result<String, String> {
+    let spec = prefs.sheet_spec();
+    let pages = label_sheet_pages(prefs, list, start_at)?;
     let name = sheet_name(spec.paper);
     let dialog = |note: String| {
         let html = rasidu_devices::render_sheets_html(&pages, spec.paper, "Labels");
