@@ -52,8 +52,8 @@ Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bul
 
 ### Windows build on Linux
 
-- `CARGO_TARGET_DIR=target-win cargo xwin build --release --target x86_64-pc-windows-msvc -p rasidu-app -j2` passed with no warnings (17 min 37 s, cargo-xwin 0.25.0, system clang and lld-link).
-- Result: `target-win/x86_64-pc-windows-msvc/release/rasidu.exe`, 56,894,976 bytes, PE32+ x86-64 GUI. This build is from before the review fixes.
+- `CARGO_TARGET_DIR=target-win cargo xwin build --release --target x86_64-pc-windows-msvc -p rasidu-app -j2` passes with no warnings (cargo-xwin 0.25.0, system clang and lld-link). The first build took 17 min 37 s. A build again after a change takes about 10 min.
+- Result: `target-win/x86_64-pc-windows-msvc/release/rasidu.exe`, 58,066,432 bytes, PE32+ x86-64 GUI. This build has the review fixes (commit a8a0ed1).
 - Not done: `scripts/build-windows.sh` (it needs Homebrew paths), the installer, and a run of the exe (no Wine on the Linux VM).
 
 ### Limits and open items
@@ -69,7 +69,7 @@ Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bul
 ### Not verified
 
 - No person used the new screens with a mouse or a screen reader. The captures came from debug steps under xvfb.
-- The Windows exe did not run, and it does not have the review fixes.
+- The Windows exe did not run (no Wine and no Windows computer).
 - The screen reader text of the table (the current cell and each cell) was not checked with NVDA.
 - No run on macOS after the review fixes.
 
