@@ -32,6 +32,8 @@ Branch `worktree-agent-a41f15996e76c15e8` (from `feat/custom-fields-bulk-edit` a
 
 ### Tests
 
+- Count on macOS (`cargo test --workspace`, native): 502 pass, 0 fail, 7 ignored. fmt and clippy (`-D warnings`) are clean.
+- A debug run on macOS (`RASIDU_DEV_STEPS`, `snap:`) showed the A5 sheet preview in Shift > Close shift > Z-report and the top of the new card in Settings > Printers. The lower rows of the card were not captured.
 - Devices: `zreport_page.rs` (all sections on one sheet for A4, A5, portrait and landscape; every element inside the margins and above the page footer; each switch removes only its section; long store name, long address and long register name with three text sizes; 60 payment modes continue on more sheets with each row one time; percent and total row; Short, Excess and Difference; text size; HTML sections, escape, landscape and copies). `zreport.rs` (thermal text follows the switches and the title, escpos copies, old JSON).
 - App: `prefs.rs` (old `ui_prefs.json` gives the defaults, round trip, limits), `print_wiring.rs` (store details, local times, paper choice, preview sheets, print with the title, switches and 2 copies to a file printer, the text file without a printer), `settings.rs` (choice texts and stored values).
 
