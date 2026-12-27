@@ -13,6 +13,7 @@ import { PageHeader, Field, Dropdown } from "../components/page.slint";
 import { ProductPicker } from "../components/product_picker.slint";
 import { DateField } from "../components/form.slint";
 import { Modal } from "../components/overlays.slint";
+import { ProductThumb } from "../components/photo.slint";
 import { BulkEditView } from "bulk_edit.slint";
 import { BulkHistoryView } from "bulk_history.slint";
 import { ProductImportView } from "product_import.slint";
@@ -39,6 +40,9 @@ export struct ProductRow {
     checked: bool,
     // Values of the custom fields that are list columns (`ProductsState.custom-cols`).
     custom: [string],
+    // The 96 px thumbnail of the main photo. has-thumb = false: the row shows a placeholder.
+    thumb: image,
+    has-thumb: bool,
 }
 export struct ProductLot { batch: string, expiry: string, note: string, tone: int, qty: string, cost: string }
 export struct ProductMove { at: string, reason: string, qty: string, tone: int, ref-no: string }
@@ -48,6 +52,8 @@ export struct NameRow { id: string, name: string, depth: int, count: string }
 // One input of the Custom fields card. kind: "text" | "number" | "date" | "yes_no". value: typed text,
 // ISO date, or "1" / "" for a tick box.
 export struct CfInput { id: string, label: string, kind: string, unit: string, value: string, error: string }
+// One photo of the Photos card. thumb = the 96 px thumbnail. main = the main photo of the product.
+export struct PhotoTile { id: string, thumb: image, has-thumb: bool, main: bool }
 
 export global ProductsState {
     // "list" | "edit" | "bulk" (bulk edit table) | "history" (bulk edit history) | "import" (product CSV import)
@@ -193,6 +199,23 @@ export global ProductsState {
     in property <bool> e-custom-loading;
     callback e-custom-edited(int, string);
     callback e-custom-manage();
+    // Photos card. A photo change saves at once, not with "Save product".
+    in property <[PhotoTile]> e-photos;
+    in property <string> e-photo-note;
+    in property <bool> e-photo-busy;
+    in property <bool> e-photo-can-add;
+    callback e-photo-add();
+    callback e-photo-remove(int);
+    callback e-photo-main(int);
+    callback e-photo-open(int);
+    // Photo dialog: one photo at full size. v-index is 0-based.
+    in-out property <bool> v-open;
+    in property <image> v-image;
+    in property <bool> v-loading;
+    in property <string> v-title;
+    in property <int> v-index;
+    in property <int> v-count;
+    callback v-step(int);
 
     // Categories and brands
     in property <[NameRow]> categories;
@@ -212,6 +235,8 @@ component ProductColumns {
     in property <int> n-custom;
     out property <length> side: Theme.card-padding;
     out property <length> lead: lead-on ? 30px : 0px;
+    // The square thumbnail of the main photo, at the left of the name.
+    out property <length> thumb-w: Theme.compact ? 30px : 36px;
     out property <length> w-custom: Theme.compact ? 88px : 100px;
     out property <length> w-tags: Theme.compact ? 150px : 170px;
     out property <length> w-margin: cost ? 64px : 0px;
@@ -227,12 +252,13 @@ component ProductColumns {
     // The name column keeps at least this width. Custom columns that do not fit stay hidden.
     out property <length> min-name: 200px;
     // On a narrow window the Location column gives its place to the custom field columns.
-    out property <bool> loc-on: n-custom == 0 || x-stock - gap - w-loc - side - lead - min-name >= w-custom + gap;
+    out property <length> x-thumb: side + lead;
+    out property <length> x-name: x-thumb + thumb-w + gap;
+    out property <bool> loc-on: n-custom == 0 || x-stock - gap - w-loc - x-name - min-name >= w-custom + gap;
     out property <length> x-loc: loc-on ? x-stock - gap - w-loc : x-stock;
-    out property <int> n-shown: max(0, min(n-custom, floor((x-loc - side - lead - min-name) / (w-custom + gap))));
+    out property <int> n-shown: max(0, min(n-custom, floor((x-loc - x-name - min-name) / (w-custom + gap))));
     out property <length> x-custom: x-loc - n-shown * (w-custom + gap);
-    out property <length> w-name: x-custom - gap - side - lead;
-    out property <length> x-name: side + lead;
+    out property <length> w-name: x-custom - gap - x-name;
 }
 
 // The check box of the bulk selection in a row or in the header. state: 0 off, 1 some (header), 2 on.
@@ -371,6 +397,7 @@ component ProductList inherits Rectangle {
                         ProductsState.row-checked(i, shift);
                     }
                 }
+                ProductThumb { x: cols.x-thumb; size: cols.thumb-w; source: r.thumb; has-image: r.has-thumb; }
                 VerticalLayout {
                     x: cols.x-name;
                     width: cols.w-name;
@@ -810,6 +837,96 @@ component SwitchField inherits HorizontalLayout {
     Text { text: root.label; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
 }
 
+// One photo of the Photos card: the thumbnail (click = full size), "Set as main" and "Remove".
+component PhotoTileView inherits VerticalLayout {
+    in property <PhotoTile> tile;
+    in property <int> index;
+    in property <bool> busy;
+    spacing: Theme.s1;
+    width: 104px;
+    Rectangle {
+        width: 104px;
+        height: 104px;
+        border-radius: Theme.radius-inner;
+        border-width: root.tile.main ? 2px : Theme.border-width;
+        border-color: root.tile.main ? Theme.accent : Theme.border;
+        background: Theme.muted;
+        clip: true;
+        accessible-role: button;
+        accessible-label: "Photo " + (root.index + 1) + (root.tile.main ? ", main photo" : "") + ". Open at full size";
+        accessible-action-default => { ProductsState.e-photo-open(root.index); }
+        if root.tile.has-thumb: Image { width: 96px; height: 96px; source: root.tile.thumb; image-fit: contain; }
+        if !root.tile.has-thumb: Icon { name: "package"; size: 24px; colour: Theme.text-disabled; }
+        if root.tile.main: Tag { x: 4px; y: 4px; height: 20px; text: "Main"; tone: 1; icon: "star"; }
+        TouchArea { mouse-cursor: pointer; clicked => { ProductsState.e-photo-open(root.index); } }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.s1;
+        IconBtn {
+            icon: "star";
+            label: root.tile.main ? "This is the main photo" : "Set as main";
+            enabled: !root.tile.main && !root.busy;
+            clicked => { ProductsState.e-photo-main(root.index); }
+        }
+        IconBtn {
+            icon: "eye";
+            label: "View at full size";
+            clicked => { ProductsState.e-photo-open(root.index); }
+        }
+        IconBtn {
+            icon: "trash";
+            label: "Remove the photo";
+            enabled: !root.busy;
+            clicked => { ProductsState.e-photo-remove(root.index); }
+        }
+    }
+}
+
+// The photo dialog: one photo at full size, with the previous and next photo.
+component PhotoDialog inherits Modal {
+    title: ProductsState.v-title;
+    card-width: 920px;
+    FocusScope {
+        // This scope only handles keys. Screen readers skip it.
+        accessible-role: none;
+        focus-on-click: false;
+        height: vlay.preferred-height;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { ProductsState.v-open = false; return accept; }
+            if (e.text == Key.LeftArrow) { ProductsState.v-step(-1); return accept; }
+            if (e.text == Key.RightArrow) { ProductsState.v-step(1); return accept; }
+            return reject;
+        }
+        vlay := VerticalLayout {
+            spacing: Theme.s3;
+            Rectangle {
+                height: 560px;
+                background: Theme.muted;
+                border-radius: Theme.radius-inner;
+                clip: true;
+                if !ProductsState.v-loading: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: ProductsState.v-image;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: ProductsState.v-title;
+                }
+                if ProductsState.v-loading: Skeleton { width: 60%; }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Btn { text: "Previous"; icon: "chevron-left"; enabled: ProductsState.v-index > 0; clicked => { ProductsState.v-step(-1); } }
+                Btn { text: "Next"; icon: "chevron-right"; enabled: ProductsState.v-index + 1 < ProductsState.v-count; clicked => { ProductsState.v-step(1); } }
+                Muted { text: (ProductsState.v-index + 1) + " of " + ProductsState.v-count; vertical-alignment: center; horizontal-stretch: 1; horizontal-alignment: center; }
+                Btn { text: "Close"; kind: "ghost"; key-hint: "Esc"; clicked => { ProductsState.v-open = false; } }
+            }
+        }
+    }
+}
+
 component EditorView inherits VerticalLayout {
     padding: Theme.page-padding;
     spacing: Theme.gap;
@@ -894,6 +1011,25 @@ component EditorView inherits VerticalLayout {
                                 checked: ProductsState.e-active;
                                 toggled(v) => { ProductsState.e-active = v; ProductsState.e-changed(); }
                             }
+                        }
+                    }
+                }
+                SectionCard {
+                    title: "Photos";
+                    note: ProductsState.e-photo-note;
+                    if ProductsState.e-photos.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.s3;
+                        for ph[i] in ProductsState.e-photos: PhotoTileView { tile: ph; index: i; busy: ProductsState.e-photo-busy; }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Btn {
+                            text: ProductsState.e-photo-busy ? "Please wait…" : "Add photo";
+                            icon: "upload";
+                            small: true;
+                            enabled: ProductsState.e-photo-can-add && !ProductsState.e-photo-busy;
+                            clicked => { ProductsState.e-photo-add(); }
                         }
                     }
                 }
@@ -1293,4 +1429,5 @@ export component ProductsScreen inherits Rectangle {
         DetailBody { }
     }
     if ProductsState.pick-open: PickDialog { }
+    if ProductsState.v-open && ProductsState.view == "edit": PhotoDialog { }
 }

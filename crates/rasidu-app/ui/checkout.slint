@@ -9,6 +9,7 @@ import { Btn, IconBtn, Surface, Muted, Label, KeyChip, Tag, FocusRing } from "co
 import { TextField, Select } from "components/inputs.slint";
 import { Banner } from "components/feedback.slint";
 import { LocationBadge } from "components/cabinet.slint";
+import { ProductThumb } from "components/photo.slint";
 import { Sell, SellLine, SellResult, QuickItem, PickRow } from "sell/state.slint";
 import { PickPanel } from "sell/pick_panel.slint";
 import { CustomerDisplay, DisplayLine } from "sell/customer_display.slint";
@@ -290,6 +291,7 @@ export component CheckoutView inherits Rectangle {
                                 padding-left: Theme.s3;
                                 padding-right: Theme.s3;
                                 spacing: Theme.s2;
+                                VerticalLayout { alignment: center; ProductThumb { size: Theme.compact ? 34px : 40px; source: l.thumb; has-image: l.has-thumb; } }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
@@ -675,6 +677,7 @@ export component CheckoutView inherits Rectangle {
                         padding-left: Theme.s3;
                         padding-right: Theme.s3;
                         spacing: Theme.s3;
+                        VerticalLayout { alignment: center; ProductThumb { size: Theme.compact ? 32px : 36px; source: r.thumb; has-image: r.has-thumb; } }
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;

@@ -20,6 +20,7 @@ mod forms;
 mod money;
 #[cfg(test)]
 mod perm_test;
+mod photos;
 mod prefs;
 mod print_wiring;
 mod receipt_format;
@@ -68,6 +69,11 @@ fn install_panic_hook(dir: PathBuf) {
 
 fn main() {
     let dir = data_dir();
+    // `rasidu --import-photos <stock-take data folder>`: import the photos, print the counts, and stop.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(stocktake) = photos::import_arg(&args) {
+        std::process::exit(photos::run_cli_import(&dir, &stocktake));
+    }
     let dir_error = std::fs::create_dir_all(&dir)
         .err()
         .map(|e| format!("Cannot make the data folder {}: {e}", dir.display()));

@@ -460,6 +460,9 @@ fn load_list(ui: &AppWindow) {
             } else {
                 b.custom_values_for_products(ids.clone(), custom_cols.iter().map(|d| d.id.clone()).collect()).unwrap_or_default()
             };
+            // The 96 px thumbnails of the main photos. The cache keeps the decoded pixels for the next page.
+            let mut thumbs: std::collections::HashMap<Id, crate::photos::Pixels> =
+                crate::photos::main_thumbs(b, ids.clone()).into_iter().filter_map(|(id, px)| px.map(|px| (id, px))).collect();
             let rows: Vec<ProductRowData> = list
                 .iter()
                 .map(|p| {
@@ -470,6 +473,7 @@ fn load_list(ui: &AppWindow) {
                         tags: row_tags(p, &lots, &today, near),
                         margin: if cost { margin_text(margin_bps(p.price, tax_bps(&taxes, &p.tax_rate_id), current_cost(&lots))) } else { String::new() },
                         custom: super::products_bulk::column_values(&custom_cols, values.iter().find(|v| v.0 == p.id).map(|v| v.1.as_slice()).unwrap_or(&[])),
+                        thumb: thumbs.remove(&p.id),
                     }
                 })
                 .collect();
@@ -521,6 +525,7 @@ struct ProductRowData {
     tags: Vec<(String, i32)>,
     margin: String,
     custom: Vec<String>,
+    thumb: Option<crate::photos::Pixels>,
 }
 
 fn product_row(p: &Product, d: ProductRowData) -> ProductRow {
@@ -545,6 +550,8 @@ fn product_row(p: &Product, d: ProductRowData) -> ProductRow {
         tags: tags(d.tags),
         checked: super::products_bulk::is_selected(&p.id),
         custom: model(d.custom.into_iter().map(SharedString::from).collect()),
+        has_thumb: d.thumb.is_some(),
+        thumb: crate::photos::image(d.thumb.as_ref()),
     }
 }
 
@@ -698,6 +705,7 @@ fn open_editor(ui: &AppWindow, p: Option<Product>) {
     g.set_d_open(false);
     g.set_view("edit".into());
     load_custom(ui, if is_new { None } else { Some(p.id.clone()) });
+    super::product_photos::load(ui, if is_new { None } else { Some(p.id.clone()) }, &p.name);
     if let Some(parent) = p.variant_of.clone() {
         let cx = ctx();
         bg(move |b| b.product(&cx, &parent), |ui, r| {
@@ -1001,6 +1009,7 @@ pub fn init(ui: &AppWindow) {
     super::bulk_edit::init(ui);
     super::bulk_history::init(ui);
     super::product_import::init(ui);
+    super::product_photos::init(ui);
     let g = ui.global::<ProductsState>();
 
     macro_rules! on {

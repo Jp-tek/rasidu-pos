@@ -53,6 +53,8 @@ struct Extra {
     results_mode: SearchMode,
     /// The exact matches of the results on the screen ("Drug code 145"), by product id.
     exact: HashMap<Id, ExactHit>,
+    /// Main photo thumbnails of products (search results and bill lines). `None` = no photo, or not read yet.
+    thumbs: HashMap<Id, Option<Image>>,
 }
 
 thread_local! {
@@ -387,6 +389,48 @@ fn show_results(ui: &AppWindow, key: String, mode: SearchMode, query: String, r:
     render_results(ui);
     load_chips(key, query, ids.clone());
     load_extras(ui, ids, true);
+    load_thumbs(with(|s| {
+        s.results.iter().take(50).map(|p| p.id.clone()).collect()
+    }));
+}
+
+/// Reads the main photo thumbnails of products that the session did not read before.
+/// The worker thread decodes the 96 px files. The rows show a placeholder until then.
+fn load_thumbs(ids: Vec<Id>) {
+    let need: Vec<Id> = ex(|e| {
+        let need: Vec<Id> = ids
+            .into_iter()
+            .filter(|id| !e.thumbs.contains_key(id))
+            .collect();
+        for id in &need {
+            e.thumbs.insert(id.clone(), None);
+        }
+        need
+    });
+    if need.is_empty() {
+        return;
+    }
+    bg(
+        move |b| crate::photos::main_thumbs(b, need),
+        |ui, list| {
+            if list.iter().all(|(_, px)| px.is_none()) {
+                return;
+            }
+            ex(|e| {
+                for (id, px) in list {
+                    e.thumbs
+                        .insert(id, px.map(|p| crate::photos::image(Some(&p))));
+                }
+            });
+            render_results(ui);
+            render(ui);
+        },
+    );
+}
+
+/// Forgets the thumbnails after a photo change. The next search or bill change reads them again.
+pub fn photos_changed() {
+    ex(|e| e.thumbs.clear());
 }
 
 /// The rows of the search panel: stock, MRP, price, expiry state and location badge.
@@ -437,6 +481,8 @@ pub fn result_rows(
                 loc_more: b.more.into(),
                 chip: "".into(),
                 info: "".into(),
+                thumb: Image::default(),
+                has_thumb: false,
             }
         })
         .collect()
@@ -512,6 +558,10 @@ fn render_results(ui: &AppWindow) {
             );
             row.chip = chip.into();
             row.info = info.into();
+            if let Some(Some(img)) = e.thumbs.get(&p.id) {
+                row.thumb = img.clone();
+                row.has_thumb = true;
+            }
         }
         rows
     });
@@ -671,12 +721,10 @@ pub fn cart_changed(ui: &AppWindow) {
     render(ui);
     // Keep the bill on disk. A crash or a restart does not lose it.
     with(|s| crate::cart::save_cart(&app::data_dir(), &s.ctx.store_id, &s.ctx.user_id, &s.cart));
-    // Location badges of the lines, and the pick route.
-    load_extras(
-        ui,
-        with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect()),
-        false,
-    );
+    // Location badges and photos of the lines, and the pick route.
+    let line_ids: Vec<Id> = with(|s| s.cart.lines.iter().map(|l| l.product_id.clone()).collect());
+    load_extras(ui, line_ids.clone(), false);
+    load_thumbs(line_ids);
     if empty {
         pick::reset(ui);
         return;
@@ -794,13 +842,16 @@ pub fn render(ui: &AppWindow) {
                 _ => String::new(),
             };
             let warning = pl.map(|p| p.warnings.join(" · ")).unwrap_or_default();
-            let badge = ex(|e| {
-                view::badge(
-                    e.locs
-                        .get(&l.product_id)
-                        .map(|v| v.as_slice())
-                        .unwrap_or(&[]),
-                    &l.rack,
+            let (badge, thumb) = ex(|e| {
+                (
+                    view::badge(
+                        e.locs
+                            .get(&l.product_id)
+                            .map(|v| v.as_slice())
+                            .unwrap_or(&[]),
+                        &l.rack,
+                    ),
+                    e.thumbs.get(&l.product_id).cloned().flatten(),
                 )
             });
             let name = if l.name.is_empty() {
@@ -845,6 +896,8 @@ pub fn render(ui: &AppWindow) {
                 loc_locked: badge.locked,
                 loc_muted: badge.muted,
                 loc_more: badge.more.into(),
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
             });
         }
         (rows, lines, preview.cloned().ok_or(s.cart.estimate()))

@@ -1,0 +1,18 @@
+// The small square main photo of a product in a list row (products list, checkout search, bill lines).
+// The image is a 96 px thumbnail. No photo: a grey box with a package icon. The photo is decorative:
+// the row label has the product name.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+
+export component ProductThumb inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+    in property <length> size: 36px;
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.radius-inner;
+    background: Theme.muted;
+    clip: true;
+    if root.has-image: Image { width: root.size; height: root.size; source: root.source; image-fit: cover; }
+    if !root.has-image: Icon { name: "package"; size: root.size * 0.45; colour: Theme.text-disabled; }
+}

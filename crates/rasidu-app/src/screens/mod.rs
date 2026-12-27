@@ -48,4 +48,5 @@ pub mod bulk_grid;
 pub mod bulk_history;
 pub mod custom_fields;
 pub mod product_import;
+pub mod product_photos;
 pub mod products_bulk;

@@ -71,6 +71,12 @@ export global SettingsState {
     in property <TableSpec> import-spec;
     in property <[TableRow]> import-errors;
     in property <string> import-summary;
+    // Stock-take photo import (Import section). photo-tone: 0 = no result yet, 3 = good, 4 = with problems, 2 = failed.
+    in-out property <string> photo-dir;
+    in property <bool> photo-busy;
+    in property <string> photo-summary;
+    in property <int> photo-tone;
+    in property <[string]> photo-problems;
     in property <TableSpec> log-spec;
     in property <[TableRow]> log;
     in property <int> log-page;
@@ -672,6 +678,41 @@ export component SettingsScreen inherits Rectangle {
 
                 if SettingsState.section == "import": VerticalLayout {
                     spacing: Theme.gap;
+                    FormCard {
+                        title: "Stock-take photos";
+                        FormRow {
+                            label: "Data folder";
+                            help: "The stock-take folder that has the folders items and photos. The photos go to the products with the same SKU. A second import skips the photos that it added before.";
+                            control-width: 440px;
+                            HorizontalLayout {
+                                spacing: Theme.s2;
+                                TextField {
+                                    label: "Stock-take data folder";
+                                    placeholder: "Example: D:\\stocktake\\data";
+                                    text <=> SettingsState.photo-dir;
+                                    enabled: !SettingsState.photo-busy;
+                                }
+                                Btn { text: "Choose"; icon: "file-up"; enabled: !SettingsState.photo-busy; clicked => { SettingsState.action("photo-pick", ""); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            padding-bottom: Theme.s3;
+                            Btn {
+                                text: SettingsState.photo-busy ? "Importing…" : "Import stock-take photos";
+                                icon: "upload";
+                                kind: "primary";
+                                enabled: SettingsState.can-edit && !SettingsState.photo-busy && SettingsState.photo-dir != "";
+                                clicked => { SettingsState.action("photo-import", ""); }
+                            }
+                        }
+                        if SettingsState.photo-tone != 0: VerticalLayout {
+                            padding-bottom: Theme.s3;
+                            spacing: Theme.s1;
+                            Banner { tone: SettingsState.photo-tone; text: SettingsState.photo-summary; }
+                            for p in SettingsState.photo-problems: Text { text: "• " + p; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                        }
+                    }
                     if SettingsState.import-summary != "": Banner { tone: SettingsState.import-errors.length > 0 ? 4 : 3; text: SettingsState.import-summary; }
                     Table {
                         label: "Import errors";
