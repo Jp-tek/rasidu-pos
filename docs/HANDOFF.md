@@ -8,6 +8,55 @@
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
+## Automatic updates (2026-12-27)
+
+Branch `worktree-agent-afc850435a67004ab` (from `main` at `3e10091`). The app finds a new GitHub release, downloads and checks the installer, and installs it when no bill is open. The release guide is `docs/RELEASING.md`.
+
+### Decisions of the owner
+
+- One public GitHub repository `Jp-tek/rasidu-pos` for the code and the releases. It does not exist yet. Nothing was pushed.
+- A release = a GitHub Release with a tag `vX.Y.Z`. The workflow builds the installer on Windows when the release is published.
+- The bar "Update vX.Y.Z is ready" with "Install now" and "Later". Without a click, the update installs when the app closes. Never during a bill or a payment.
+- The installer is signed with ed25519. The app has the public key and refuses a file with a wrong signature or SHA-256.
+
+### What is built
+
+- Version: `updater::APP_VERSION` = the compile-time `RASIDU_VERSION` (the workflow sets it from the tag without the "v"), else the Cargo version. The installer gets the same version (`VERSION` in `scripts/package-windows.sh`, `-DVERSION` in the workflow). Versions compare as semver. A pre-release tag is never an update.
+- Check: 60 s after the start and then every 6 hours, on the thread `updater`. URL `https://api.github.com/repos/Jp-tek/rasidu-pos/releases/latest`, User-Agent `rasidu-pos-updater`, no token. Offline, timeout, 403/429 (rate limit) and 404 go to `<data dir>/updates/update.log` and to the result text in the settings. No toast, except for "Check now".
+- Download: `Rasidu-Setup-x64.exe`, `.sha256` and `.sig` to `<data dir>/updates/`. The app checks the size (from the release), the SHA-256 and the ed25519 signature. A bad file is deleted. Only the newest download stays (`ready.json` has its data). At the next start the app checks the file again.
+- Install (`Install now`, or the window close): the app checks the installer again, copies `rasidu.db` with the SQLite online backup to `<data dir>/backups/rasidu-before-update-<version>-<yyyymmdd-hhmmss>.db`, checks the copy (`PRAGMA quick_check`), runs `wal_checkpoint(TRUNCATE)`, and keeps the newest 5 of these backups. The backup runs on the database worker thread, so no other database call runs at the same time. Then the app writes `updates/attempt.json`, starts `Rasidu-Setup-x64.exe /S /RELAUNCH` (detached) and stops. A failed backup stops the install.
+- Rule (`rasidu_update::install::install_block`): no install while the cart has lines, `cart.json` exists (a saved open bill), the payment dialog is open, or the product table (bulk edit) has unsaved changes.
+- A failed install: at the next start, `attempt.json` has a higher version than the app. The automatic check then skips that version (no install loop). "Check now" tries again.
+- Installer (`packaging/windows/rasidu.nsi`): `/RELAUNCH` (read with `GetParameters`/`GetOptions`) starts rasidu.exe after the install. Before the copy, the installer waits until rasidu.exe stops (an open for append fails while the exe runs; 240 x 0.5 s). After 2 minutes a silent install stops and starts the old exe again. The icons did not change.
+- Other OS: the check runs and reports a new version, but the app does not download or install it ("The app installs updates only on Windows").
+- UI: the bar `ui/shell/update_bar.slint` above the top bar (`UpdateState` global). "Install now" is disabled with the reason while a bill is open (the bar asks Rust for the reason each second). "Later" hides the bar until the next start. Settings > "About and updates" (all users): app version, last check and result, "Install now" when an update is ready, "Check now", the switch "Check for updates automatically" (`Prefs::auto_update`, on by default; an old `ui_prefs.json` gives on), and the releases page link (opens the browser). `Prefs` also keeps `update_checked_at` and `update_result`.
+- Signing tool `tools/rasidu-sign` (workspace member): `keygen`, `pubkey`, `sign`, `verify` (`verify embedded <file>` uses the public key of the app). A private key can come from a file or `env:NAME`.
+- Key pair: the private key is at `~/.config/rasidu-release/signing.key` on the Mac (mode 600, not in git). The public key `WRlcSytHqWMDmA5bGRuoAk0hTS0mfTXiIRXOnxpBYcQ=` is `RELEASE_PUBLIC_KEY` in `crates/rasidu-update/src/lib.rs`.
+- Workflows: `.github/workflows/release.yml` (on `release: published`, and by hand with a tag; Windows runner; build, NSIS, sign, verify with the embedded key, `gh release upload --clobber`). `.github/workflows/ci.yml` (push and pull request to main; macOS; fmt, clippy `-D warnings`, tests). Both replace the old workflow files.
+
+### Where the code is
+
+- `crates/rasidu-update`: `version.rs`, `release.rs` (asset choice), `verify.rs`, `keys.rs` (key, signature and checksum formats), `check.rs` (the flow, `Fetch` trait, `ready.json`, log), `install.rs` (rule, attempt file, installer start), `backup.rs`, `http.rs` (ureq 3 with rustls/ring).
+- App: `src/updater.rs`, `src/app.rs` (`bg_blocking`), `src/main.rs` (`updater::init`, `updater::on_exit` after the event loop), `src/prefs.rs`, `src/screens/settings.rs` (section `about`), `src/screens/bulk_edit.rs` (`has_unsaved_changes`), `src/dev.rs` (step `update_ready:VERSION`). Views: `ui/shell/update_bar.slint`, `ui/app.slint`, `ui/screens/settings.slint`.
+
+### Tests
+
+- `rasidu-update`: version compare and semver pre-release order, release JSON (the three assets, draft, pre-release, bad tag, missing asset, size), SHA-256 and signature (good, bad signature, wrong key, truncated file, changed file), the flow with a fake `Fetch` (download and ready, no second download, clean, up to date, bad signature, short and long download, network errors, skip and no-download modes, a changed file on disk), backup (WAL data in the copy, rotation keeps 5), the install rule, the attempt file, and the real ureq client against a local HTTP server (User-Agent, 403, 404, size limit, closed port).
+- `rasidu-sign`: keygen (mode 600, no overwrite), sign, verify, key from an environment variable.
+- App: `APP_VERSION` parses, failed-install detection, result texts, old `ui_prefs.json` gives `auto_update = true`.
+- Count on macOS (`cargo test --workspace`): 537 pass, 0 fail, 7 ignored. fmt and clippy (`-D warnings`) are clean.
+- Windows cross build (`scripts/package-windows.sh`): 0 warnings, installer 15 MB. `rasidu-sign sign` and `verify embedded` pass; a changed byte fails.
+- Wine (new prefix): `Rasidu-Setup-x64.exe /S` installs; rasidu.exe starts and makes the database (no panic). With rasidu.exe running, `/S /RELAUNCH` waits (the lock check works under Wine). After the app stopped, the installer copied the files and started rasidu.exe again.
+- macOS debug snapshots (step `update_ready:0.2.0`): the bar on Home and on Sell with a bill, light and dark, 1024 x 768 compact, and Settings > About and updates.
+
+### Not verified
+
+- No run on real Windows 10 or 11.
+- The full chain in the app (check, download, backup, installer start, app stop) did not run on Windows: there is no GitHub release, and the task did not allow a call to GitHub. Each part has unit tests.
+- No real GitHub release: the repository does not exist. The workflows did not run.
+- The download from GitHub (redirect to the asset host) did not run. The ureq client ran only against a local HTTP server.
+- "Install now" and the install on close were not clicked by a person. On macOS the button is disabled ("only on Windows").
+
 ## Z report on A4 and A5 sheets (2026-12-27)
 
 Branch `worktree-agent-a41f15996e76c15e8` (from `feat/custom-fields-bulk-edit` at `f67f13a`). The shop prints on a Canon LBP6030 with A5 paper. Before this change, the Z report on a sheet was the 80 mm text in Courier, in the top-left corner.
@@ -299,7 +348,7 @@ Branch `feat/custom-fields-bulk-edit`. Prototype: `docs/design/custom-fields-bul
 - No run on real Windows. Wine only.
 - No real printer, drawer, scanner, or scale.
 - The SQL Server, MySQL and MongoDB sync adapters did not run in this stage.
-- The GitHub workflows did not run.
+- The GitHub workflows did not run (also the new release.yml and ci.yml).
 - The app window under Wine: see the W2 report for the last result.
 
 ## Known open items
