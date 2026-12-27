@@ -56,7 +56,7 @@ VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${APP_NAME} installer (${ARCH_LABEL})"
-VIAddVersionKey "LegalCopyright" "AGPL-3.0-only"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Jp-tek. MIT License."
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"

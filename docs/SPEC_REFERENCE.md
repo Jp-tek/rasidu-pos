@@ -7,7 +7,7 @@
 | Status | Draft — spec agreed, not yet implemented |
 | Last updated | 2026-10-02 |
 | Architecture | See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
-| License | AGPL-3.0 (app) + MIT / CC BY-SA 4.0 (libraries, see §13) |
+| License | MIT (this repository). The original spec planned AGPL-3.0 for the app; see §13 for the libraries. |
 
 ---
 

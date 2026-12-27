@@ -51,6 +51,6 @@ A release is a GitHub Release with a tag `vX.Y.Z`. A GitHub Actions workflow bui
 
 ## Licence
 
-Copyright (c) Rasidu. All rights reserved.
+MIT License. Copyright (c) 2026 Jp-tek. See the `LICENSE` file.
 
 Third-party licences of the app dependencies are in `crates/rasidu-app/NOTICE`.
