@@ -30,7 +30,7 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "users", label: "Users and roles", icon: "users", description: "Who can sign in, and what each role can do.", words: "user role owner manager cashier accountant password pin permission staff", admin: true },
     Section { id: "taxes", label: "Tax rates", icon: "badge-percent", description: "GST and cess rates for products.", words: "tax gst cess rate hsn percent", admin: true },
     Section { id: "custom_fields", label: "Custom fields", icon: "sliders-horizontal", description: "Extra product details: colour, warranty, size and more.", words: "custom field extra attribute colour color size warranty column detail", admin: true },
-    Section { id: "printers", label: "Printers", icon: "printer", description: "Receipt printer, label printer and paper width.", words: "printer receipt label paper 58 80 a4 thermal tspl zpl test print drawer", admin: false },
+    Section { id: "printers", label: "Printers", icon: "printer", description: "Receipt printer, label printer, paper width and the Z report.", words: "printer receipt label paper 58 80 a4 a5 thermal tspl zpl test print drawer z report shift close", admin: false },
     Section { id: "receipt", label: "Receipt format", icon: "file-text", description: "What a bill shows and how it looks, with a live preview.", words: "receipt bill invoice format template layout logo columns font size bold footer header copies qr barcode a5 a4 58 80", admin: true },
     Section { id: "backup", label: "Backup and integrity", icon: "database", description: "Copy the data to a file, and check that the records agree.", words: "backup back up restore copy integrity check data folder database", admin: true },
     Section { id: "sync", label: "Sync", icon: "cloud", description: "Send a copy of the data to your own database.", words: "sync cloud postgres mysql mongodb sql server connection schedule consent", admin: true },
@@ -268,7 +268,50 @@ fn fill_printers(ui: &AppWindow) {
     st.set_print_dialog(p.print_dialog);
     st.set_label_printer(p.label_printer.as_str().into());
     st.set_label_lang(crate::screens::labels::output_ui(&p.label_lang).into());
+    st.set_z_paper(ui_text(&Z_PAPERS, &p.z_paper).into());
+    st.set_z_orientation(if p.z_landscape { "Landscape" } else { "Portrait" }.into());
+    st.set_z_font(ui_text(&Z_FONTS, &p.z_font).into());
+    st.set_z_title(p.z_title.as_str().into());
+    st.set_z_copies(if p.z_copies >= 2 { "2" } else { "1" }.into());
+    st.set_z_header(p.z_header);
+    st.set_z_details(p.z_details);
+    st.set_z_modes(p.z_modes);
+    st.set_z_summary(p.z_summary);
+    st.set_z_cash(p.z_cash);
+    st.set_z_signatures(p.z_signatures);
+    st.set_z_footer(p.z_footer);
     st.set_dirty(false);
+}
+
+/// The Z report paper choices: (text of the choice, stored value).
+const Z_PAPERS: [(&str, &str); 5] = [("Same as bills", ""), ("A4", "A4"), ("A5", "A5"), ("80 mm", "80"), ("58 mm", "58")];
+/// The Z report text sizes: (text of the choice, stored value).
+const Z_FONTS: [(&str, &str); 3] = [("Small", "small"), ("Normal", ""), ("Large", "large")];
+
+/// The text of the choice for a stored value. An unknown value gives the first choice with an empty value.
+fn ui_text(choices: &[(&'static str, &'static str)], value: &str) -> &'static str {
+    choices.iter().find(|(_, v)| *v == value).or_else(|| choices.iter().find(|(_, v)| v.is_empty())).map(|(t, _)| *t).unwrap_or("")
+}
+
+/// The stored value for the text of a choice. An unknown text gives an empty value.
+fn pref_value(choices: &[(&'static str, &'static str)], text: &str) -> &'static str {
+    choices.iter().find(|(t, _)| *t == text).map(|(_, v)| *v).unwrap_or("")
+}
+
+/// Reads the Z report settings of the Printers form into the preferences.
+fn read_z_form(st: &SettingsState, p: &mut crate::prefs::Prefs) {
+    p.z_paper = pref_value(&Z_PAPERS, &st.get_z_paper()).into();
+    p.z_landscape = st.get_z_orientation() == "Landscape";
+    p.z_font = pref_value(&Z_FONTS, &st.get_z_font()).into();
+    p.z_title = st.get_z_title().trim().to_string();
+    p.z_copies = if st.get_z_copies() == "2" { 2 } else { 1 };
+    p.z_header = st.get_z_header();
+    p.z_details = st.get_z_details();
+    p.z_modes = st.get_z_modes();
+    p.z_summary = st.get_z_summary();
+    p.z_cash = st.get_z_cash();
+    p.z_signatures = st.get_z_signatures();
+    p.z_footer = st.get_z_footer();
 }
 
 fn set_errors(ui: &AppWindow, e: &FormErrors) {
@@ -578,6 +621,7 @@ fn save(ui: &AppWindow) {
             p.print_dialog = print_dialog;
             p.label_printer = label_printer;
             p.label_lang = crate::screens::labels::output_pref(&label_lang).into();
+            read_z_form(&st, p);
         });
         st.set_dirty(false);
         toast(ui, "Printer settings saved.", 3);
@@ -1530,6 +1574,25 @@ pub fn init(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn z_report_choices_map_to_the_stored_values() {
+        for (text, value) in Z_PAPERS {
+            assert_eq!(ui_text(&Z_PAPERS, value), text);
+            assert_eq!(pref_value(&Z_PAPERS, text), value);
+        }
+        for (text, value) in Z_FONTS {
+            assert_eq!(ui_text(&Z_FONTS, value), text);
+            assert_eq!(pref_value(&Z_FONTS, text), value);
+        }
+        // An unknown stored value shows the default choice.
+        assert_eq!(ui_text(&Z_PAPERS, "A3"), "Same as bills");
+        assert_eq!(ui_text(&Z_FONTS, "huge"), "Normal");
+        assert_eq!(pref_value(&Z_PAPERS, "Letter"), "");
+        // The Printers section is found with "z report".
+        let ids: Vec<&str> = find_sections("z report", false).iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec!["printers"]);
+    }
 
     #[test]
     fn code_field_choice_round_trip() {

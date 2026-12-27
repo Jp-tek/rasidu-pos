@@ -287,9 +287,15 @@ fn shift_close_shows_variance() {
     assert!(no_shift.is_err());
     // The Z-report prints from the closed shift.
     let dir = std::env::temp_dir().join(format!("rasidu-z-test-{}", std::process::id()));
-    let msg =
-        crate::print_wiring::print_z(&dir, &crate::prefs::Prefs::default(), &closed, "Main", "")
-            .expect("z-report file");
+    let msg = crate::print_wiring::print_z(
+        &dir,
+        &crate::prefs::Prefs::default(),
+        &closed,
+        None,
+        "Main",
+        "",
+    )
+    .expect("z-report file");
     assert!(msg.contains("Saved"));
     let _ = std::fs::remove_dir_all(&dir);
 }

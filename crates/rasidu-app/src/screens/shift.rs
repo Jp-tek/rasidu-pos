@@ -602,19 +602,33 @@ fn next(ui: &AppWindow) {
     }
 }
 
-fn store_and_footer() -> (String, String) {
-    with(|s| (s.store.as_ref().map(|x| x.name.clone()).unwrap_or_default(), s.settings.receipt_footer.clone()))
+/// The store, the organisation name and the receipt footer for the Z report.
+fn store_and_footer() -> (Option<Store>, String, String) {
+    with(|s| (s.store.clone(), s.settings.org_name.clone(), s.settings.receipt_footer.clone()))
 }
 
+/// Fills the Z-report preview. A sheet paper (A4 or A5) shows the sheets as
+/// they print. A roll shows the text. Both follow the Z report settings.
 fn show_z(ui: &AppWindow, p: &Shift) {
     let st = ui.global::<ShiftState>();
-    let (store, footer) = store_and_footer();
+    let (store, org, footer) = store_and_footer();
     let prefs = with(|s| s.prefs.clone());
-    // The preview shows the times in the local form, not as raw instants.
-    let mut shown = p.clone();
-    shown.opened_at = dates::fmt_date_time(&p.opened_at);
-    shown.closed_at = p.closed_at.as_deref().map(dates::fmt_date_time);
-    st.set_z_text(print_wiring::z_text(&prefs, &shown, &store, &footer).trim_end().into());
+    // `z_doc` shows the times in the local form, not as raw instants.
+    let z = print_wiring::z_doc(p, store.as_ref(), &org, &footer);
+    st.set_z_text(print_wiring::z_text_of(&prefs, &z).trim_end().into());
+    match print_wiring::z_pages(&prefs, &z) {
+        Some((paper, pages)) => {
+            let (ops, height) = crate::receipt_format::sheet_ops(&pages, paper.width_mm, paper.height_mm);
+            st.set_z_ops(model(ops));
+            st.set_z_sheet_height(height);
+            st.set_z_sheet(true);
+            st.set_z_sheet_name(print_wiring::sheet_name(paper).into());
+        }
+        None => {
+            st.set_z_ops(model(Vec::new()));
+            st.set_z_sheet(false);
+        }
+    }
     st.set_step(2);
 }
 
@@ -668,10 +682,10 @@ fn close(ui: &AppWindow) {
 }
 
 fn print_z(shift: Shift) {
-    let (store, footer) = store_and_footer();
+    let (store, org, footer) = store_and_footer();
     let (dir, prefs) = (data_dir(), with(|s| s.prefs.clone()));
     bg_slow(
-        move || print_wiring::print_z(&dir, &prefs, &shift, &store, &footer),
+        move || print_wiring::print_z(&dir, &prefs, &shift, store.as_ref(), &org, &footer),
         |ui, r| match r {
             Ok(m) => toast(ui, &format!("Z-report: {m}"), 0),
             Err(e) => toast(ui, &format!("The Z-report did not print: {e}. Print it again from the History tab."), 2),
@@ -917,7 +931,7 @@ mod tests {
         assert!(s.b.current_shift(&cx).expect("current").is_none());
 
         // The Z-report text of the closed shift has the cashier and no raw panic.
-        let z = print_wiring::z_text(&crate::prefs::Prefs::default(), &closed, "Main", "");
+        let z = print_wiring::z_text(&crate::prefs::Prefs::default(), &closed, None, "Main", "");
         assert!(z.contains("Ravi"));
         // The history has the closed shift.
         let list = s.b.shifts(&s.owner, 50).expect("shifts");

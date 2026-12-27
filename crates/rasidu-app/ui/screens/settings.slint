@@ -92,6 +92,19 @@ export global SettingsState {
     in-out property <string> label-printer;
     in-out property <string> label-lang;
     in property <string> printers-found;
+    // The Z report (shift close). The values are the texts of the choices.
+    in-out property <string> z-paper;
+    in-out property <string> z-orientation;
+    in-out property <string> z-font;
+    in-out property <string> z-title;
+    in-out property <string> z-copies;
+    in-out property <bool> z-header;
+    in-out property <bool> z-details;
+    in-out property <bool> z-modes;
+    in-out property <bool> z-summary;
+    in-out property <bool> z-cash;
+    in-out property <bool> z-signatures;
+    in-out property <bool> z-footer;
 
     // Backup
     in property <[KeyValueItem]> backup-facts;
@@ -612,6 +625,54 @@ export component SettingsScreen inherits Rectangle {
                             help: "Prints one test label with the saved settings.";
                             control-width: 220px;
                             HorizontalLayout { alignment: end; Btn { text: "Print a test label"; icon: "tag"; enabled: !SettingsState.dirty; clicked => { SettingsState.action("test-label", ""); } } }
+                        }
+                    }
+                    zcard := FormCard {
+                        title: "Z report (shift close)";
+                        property <bool> on-sheet: SettingsState.z-paper == "A4" || SettingsState.z-paper == "A5" || (SettingsState.z-paper == "Same as bills" && (SettingsState.paper == "A4" || SettingsState.paper == "A5"));
+                        FormRow {
+                            label: "Paper";
+                            help: "Same as bills: a sheet when the bill paper is A4 or A5, else the bill roll. A4 and A5 print a full page with tables. 80 mm and 58 mm print on the receipt printer.";
+                            control-width: 420px;
+                            Select { label: "Z report paper"; options: ["Same as bills", "A4", "A5", "80 mm", "58 mm"]; value: SettingsState.z-paper; selected(v) => { SettingsState.z-paper = v; SettingsState.dirty = true; } }
+                        }
+                        if zcard.on-sheet: FormRow {
+                            label: "Orientation";
+                            help: "Portrait or landscape for A4 and A5 sheets. In landscape the three tables go side by side.";
+                            control-width: 220px;
+                            Select { label: "Z report orientation"; options: ["Portrait", "Landscape"]; value: SettingsState.z-orientation; selected(v) => { SettingsState.z-orientation = v; SettingsState.dirty = true; } }
+                        }
+                        if zcard.on-sheet: FormRow {
+                            label: "Text size";
+                            help: "The text size on A4 and A5 sheets. Large text can need a second sheet.";
+                            control-width: 220px;
+                            Select { label: "Z report text size"; options: ["Small", "Normal", "Large"]; value: SettingsState.z-font; selected(v) => { SettingsState.z-font = v; SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Title";
+                            help: "The title at the top of the report. Empty = Shift close report (Z report).";
+                            TextField { text <=> SettingsState.z-title; label: "Z report title"; placeholder: "Shift close report (Z report)"; edited => { SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Copies";
+                            help: "2 prints one copy for the cashier and one for the manager.";
+                            control-width: 220px;
+                            Select { label: "Z report copies"; options: ["1", "2"]; value: SettingsState.z-copies; selected(v) => { SettingsState.z-copies = v; SettingsState.dirty = true; } }
+                        }
+                        FormRow {
+                            label: "Sections";
+                            help: "The parts of the report. The sheet, the receipt roll and the preview on the Shift screen use these settings.";
+                            control-width: 260px;
+                            VerticalLayout {
+                                spacing: Theme.s1;
+                                Check { text: "Shop header"; checked: SettingsState.z-header; toggled(v) => { SettingsState.z-header = v; SettingsState.dirty = true; } }
+                                Check { text: "Shift details"; checked: SettingsState.z-details; toggled(v) => { SettingsState.z-details = v; SettingsState.dirty = true; } }
+                                Check { text: "Sales by payment mode"; checked: SettingsState.z-modes; toggled(v) => { SettingsState.z-modes = v; SettingsState.dirty = true; } }
+                                Check { text: "Summary"; checked: SettingsState.z-summary; toggled(v) => { SettingsState.z-summary = v; SettingsState.dirty = true; } }
+                                Check { text: "Cash drawer"; checked: SettingsState.z-cash; toggled(v) => { SettingsState.z-cash = v; SettingsState.dirty = true; } }
+                                Check { text: "Signature lines"; checked: SettingsState.z-signatures; toggled(v) => { SettingsState.z-signatures = v; SettingsState.dirty = true; } }
+                                Check { text: "Footer"; checked: SettingsState.z-footer; toggled(v) => { SettingsState.z-footer = v; SettingsState.dirty = true; } }
+                            }
                         }
                     }
                     if SettingsState.printers-found != "": Banner { tone: 1; text: "Printers of this computer: " + SettingsState.printers-found; }

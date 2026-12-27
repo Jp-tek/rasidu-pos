@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rasidu_api::{OrgSettings, PaymentMode, Sale, SaleReturn, Shift, Store};
 use rasidu_devices::{
     PageSize, PaperWidth, PrinterTarget, ReceiptDoc, ReceiptLine, ReceiptPayment, ReceiptTax,
-    ZModeRow, ZReport,
+    SheetPaper, ZModeRow, ZReport,
 };
 
 use crate::prefs::Prefs;
@@ -92,6 +92,24 @@ fn print_sheets(
     html: impl FnOnce() -> String,
     doc_name: &str,
 ) -> Result<String, String> {
+    print_sheets_on(
+        prefs,
+        SheetPaper::standard(size, false),
+        pages,
+        html,
+        doc_name,
+    )
+}
+
+/// Prints sheets of the given paper (A4 or A5, portrait or landscape). The
+/// route is the same as [`print_sheets`].
+fn print_sheets_on(
+    prefs: &Prefs,
+    paper: SheetPaper,
+    pages: &[rasidu_devices::Page],
+    html: impl FnOnce() -> String,
+    doc_name: &str,
+) -> Result<String, String> {
     let dialog = |note: String| {
         rasidu_devices::open_html_for_print(&html())
             .map(|_| format!("{note}Opened in the print dialog."))
@@ -102,8 +120,8 @@ fn print_sheets(
     }
     match target(prefs) {
         Some(PrinterTarget::System(name)) if cfg!(windows) => {
-            match rasidu_devices::print_pages(&name, size, pages, doc_name, None) {
-                Ok(paper) => Ok(sheet_message(size, pages.len(), paper)),
+            match rasidu_devices::print_pages_on(&name, paper, pages, doc_name, None) {
+                Ok(printed) => Ok(sheet_message(paper, pages.len(), printed)),
                 Err(e) => dialog(format!("The direct print failed ({e}). ")),
             }
         }
@@ -113,9 +131,14 @@ fn print_sheets(
 
 /// The message after a direct print. It tells the user when the driver used
 /// other paper than the setting (the driver has no A5 size, for example).
-fn sheet_message(size: PageSize, pages: usize, paper: rasidu_devices::PrintedPaper) -> String {
-    let (w, h) = rasidu_devices::page_mm(size);
-    paper_message(size_name(size), w, h, pages, paper)
+fn sheet_message(paper: SheetPaper, pages: usize, printed: rasidu_devices::PrintedPaper) -> String {
+    paper_message(
+        &sheet_name(paper),
+        paper.width_mm,
+        paper.height_mm,
+        pages,
+        printed,
+    )
 }
 
 /// The message after a direct print on paper of `w` x `h` mm with the name `name`.
@@ -544,10 +567,55 @@ pub fn print_credit_note(
 }
 
 /// Fills the Z-report document from a shift. The shift can be open (a preview) or closed.
-pub fn z_doc(shift: &Shift, store_name: &str, footer: &str) -> ZReport {
+/// The shop details come from the store, as on the bills. Without a store
+/// name, the report has the organisation name. The times show in the local
+/// form ("27 Dec 2026, 9:10 pm"), and the print time is now.
+pub fn z_doc(shift: &Shift, store: Option<&Store>, org_name: &str, footer: &str) -> ZReport {
     let find = |m: PaymentMode| shift.totals.iter().find(|t| t.mode == m);
+    let sales_by_mode: Vec<ZModeRow> = shift
+        .totals
+        .iter()
+        .map(|t| ZModeRow {
+            mode: mode_name(t.mode).to_string(),
+            count: shift
+                .mode_counts
+                .iter()
+                .find(|c| c.mode == t.mode)
+                .map(|c| c.count)
+                .unwrap_or(0),
+            // The expected cash holds the opening cash and the cash movements. The row shows the sales only.
+            amount: if t.mode == PaymentMode::Cash {
+                t.expected - shift.opening_cash - shift.cash_in + shift.cash_out
+            } else {
+                t.expected
+            },
+        })
+        .collect();
+    let cash_sales = sales_by_mode
+        .iter()
+        .find(|m| m.mode == mode_name(PaymentMode::Cash))
+        .map(|m| m.amount)
+        .unwrap_or(0);
     ZReport {
-        store_name: store_name.to_string(),
+        store_name: store
+            .map(|s| s.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| org_name.to_string()),
+        store_address: store.map(|s| s.address.clone()).unwrap_or_default(),
+        store_phone: store.map(|s| s.phone.clone()).unwrap_or_default(),
+        store_gstin: store.map(|s| s.gstin.clone()).unwrap_or_default(),
+        drug_licence_nos: store
+            .map(|s| {
+                s.drug_licence_nos
+                    .split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        printed_at: crate::dates::fmt_date_time(&chrono::Local::now().to_rfc3339()),
+        sales_by_mode,
+        cash_sales,
         register_name: shift.register_name.clone(),
         shift_no: shift
             .id
@@ -559,31 +627,16 @@ pub fn z_doc(shift: &Shift, store_name: &str, footer: &str) -> ZReport {
             .rev()
             .collect(),
         cashier: shift.cashier_name.clone(),
-        opened_at: shift.opened_at.clone(),
-        closed_at: shift.closed_at.clone().unwrap_or_default(),
+        opened_at: crate::dates::fmt_date_time(&shift.opened_at),
+        closed_at: shift
+            .closed_at
+            .as_deref()
+            .map(crate::dates::fmt_date_time)
+            .unwrap_or_default(),
         bill_count: shift.bill_count,
         return_count: shift.return_count,
         discount_total: shift.discount_total,
         tax_total: shift.tax_total,
-        sales_by_mode: shift
-            .totals
-            .iter()
-            .map(|t| ZModeRow {
-                mode: mode_name(t.mode).to_string(),
-                count: shift
-                    .mode_counts
-                    .iter()
-                    .find(|c| c.mode == t.mode)
-                    .map(|c| c.count)
-                    .unwrap_or(0),
-                // The expected cash holds the opening cash and the cash movements. The row shows the sales only.
-                amount: if t.mode == PaymentMode::Cash {
-                    t.expected - shift.opening_cash - shift.cash_in + shift.cash_out
-                } else {
-                    t.expected
-                },
-            })
-            .collect(),
         total_sales: shift.sales_total,
         refunds_total: shift.returns_total,
         opening_cash: shift.opening_cash,
@@ -597,32 +650,117 @@ pub fn z_doc(shift: &Shift, store_name: &str, footer: &str) -> ZReport {
     }
 }
 
-/// The Z-report as plain text lines, for the preview on the screen.
-pub fn z_text(prefs: &Prefs, shift: &Shift, store_name: &str, footer: &str) -> String {
-    rasidu_devices::render_zreport_text(&z_doc(shift, store_name, footer), paper(prefs))
+/// The paper of the Z report.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ZPaper {
+    /// An A4 or A5 sheet through the printer driver (or the print dialog).
+    Sheet { size: PageSize, landscape: bool },
+    /// A thermal roll (ESC/POS).
+    Roll(PaperWidth),
 }
 
-/// Prints the Z-report of a closed shift.
+impl ZPaper {
+    /// The sheet in the print orientation. `None` for a roll.
+    pub fn sheet(self) -> Option<SheetPaper> {
+        match self {
+            ZPaper::Sheet { size, landscape } => Some(SheetPaper::standard(size, landscape)),
+            ZPaper::Roll(_) => None,
+        }
+    }
+}
+
+/// The paper of the Z report from the settings. "Same as bills" (empty)
+/// gives a sheet when the bill paper is A4 or A5, and the bill roll in other cases.
+pub fn z_paper(prefs: &Prefs) -> ZPaper {
+    let sheet = |size| ZPaper::Sheet {
+        size,
+        landscape: prefs.z_landscape,
+    };
+    match prefs.z_paper.as_str() {
+        "A4" => sheet(PageSize::A4),
+        "A5" => sheet(PageSize::A5),
+        "80" => ZPaper::Roll(PaperWidth::Mm80),
+        "58" => ZPaper::Roll(PaperWidth::Mm58),
+        _ => match page_size(prefs) {
+            Some(size) => sheet(size),
+            None => ZPaper::Roll(paper(prefs)),
+        },
+    }
+}
+
+/// The Z-report as plain text, for the preview on the screen and for the
+/// file when no printer is set. It has the title and the sections of the settings.
+/// A sheet paper gives the 80 mm text.
+pub fn z_text_of(prefs: &Prefs, z: &ZReport) -> String {
+    let width = match z_paper(prefs) {
+        ZPaper::Roll(w) => w,
+        ZPaper::Sheet { .. } => PaperWidth::Mm80,
+    };
+    rasidu_devices::render_zreport_text_with(z, width, &prefs.z_options())
+}
+
+/// The Z-report of a shift as plain text (see [`z_text_of`]).
+#[cfg(test)]
+pub fn z_text(
+    prefs: &Prefs,
+    shift: &Shift,
+    store: Option<&Store>,
+    org_name: &str,
+    footer: &str,
+) -> String {
+    z_text_of(prefs, &z_doc(shift, store, org_name, footer))
+}
+
+/// One copy of the Z-report on sheets, with the paper of the settings.
+/// `None` when the Z report paper is a roll.
+pub fn z_pages(prefs: &Prefs, z: &ZReport) -> Option<(SheetPaper, Vec<rasidu_devices::Page>)> {
+    let paper = z_paper(prefs).sheet()?;
+    Some((
+        paper,
+        rasidu_devices::layout_zreport(z, &prefs.z_options(), paper),
+    ))
+}
+
+/// Prints the Z-report of a closed shift with the Z report settings.
+///
+/// A4 and A5: the sheet layout through the printer driver, or the HTML page in
+/// the print dialog (the same route as the bills). 58 mm and 80 mm: ESC/POS.
+/// Without a printer, the text goes to a file.
 pub fn print_z(
     data_dir: &Path,
     prefs: &Prefs,
     shift: &Shift,
-    store_name: &str,
+    store: Option<&Store>,
+    org_name: &str,
     footer: &str,
 ) -> Result<String, String> {
-    let z = z_doc(shift, store_name, footer);
-    if let (Some(size), Some(_)) = (page_size(prefs), target(prefs)) {
-        let text = rasidu_devices::render_zreport_text(&z, PaperWidth::Mm80);
-        let lines: Vec<String> = text.lines().map(str::to_string).collect();
-        return print_text_sheets(prefs, size, &format!("Z report {}", z.shift_no), &lines);
+    let z = z_doc(shift, store, org_name, footer);
+    let options = prefs.z_options();
+    let zp = z_paper(prefs);
+    if let (ZPaper::Sheet { size, landscape }, Some(_)) = (zp, target(prefs)) {
+        let paper = SheetPaper::standard(size, landscape);
+        let one = rasidu_devices::layout_zreport(&z, &options, paper);
+        let pages: Vec<rasidu_devices::Page> = (0..options.copies())
+            .flat_map(|_| one.iter().cloned())
+            .collect();
+        return print_sheets_on(
+            prefs,
+            paper,
+            &pages,
+            || rasidu_devices::render_zreport_html_page(&z, &options, size, landscape),
+            &format!("Z report {}", z.shift_no),
+        );
     }
-    let width = paper(prefs);
+    let width = match zp {
+        ZPaper::Roll(w) => w,
+        ZPaper::Sheet { .. } => PaperWidth::Mm80,
+    };
     output(
         data_dir,
         prefs,
         &format!("z-report-{}", shift.id),
-        &rasidu_devices::render_zreport_escpos(&z, width),
-        &rasidu_devices::render_zreport_text(&z, width),
+        &rasidu_devices::render_zreport_escpos_with(&z, width, &options),
+        &rasidu_devices::render_zreport_text_with(&z, width, &options),
     )
 }
 
@@ -924,13 +1062,13 @@ mod tests {
             width_mm: 148.2,
             height_mm: 209.9,
         };
-        let m = sheet_message(PageSize::A5, 1, ok);
+        let m = sheet_message(SheetPaper::standard(PageSize::A5, false), 1, ok);
         assert_eq!(m, "Sent to the printer queue (1 sheet, A5).");
         let a4 = rasidu_devices::PrintedPaper {
             width_mm: 210.0,
             height_mm: 297.0,
         };
-        let m = sheet_message(PageSize::A5, 2, a4);
+        let m = sheet_message(SheetPaper::standard(PageSize::A5, false), 2, a4);
         assert!(
             m.starts_with("Sent to the printer queue (2 sheets, A5). Note:"),
             "{m}"
@@ -1040,6 +1178,155 @@ mod tests {
         p.sheet_h_mm = 152.5;
         assert_eq!(sheet_name(p.sheet_paper()), "152.5 x 100 mm");
         assert_eq!(fmt_mm(8.0), "8");
+    }
+
+    fn closed_shift() -> Shift {
+        Shift {
+            id: "shift-0001-7f3a21".into(),
+            register_name: "Counter 1".into(),
+            cashier_name: "Anu".into(),
+            opened_at: "2026-12-27T03:30:00+00:00".into(),
+            closed_at: Some("2026-12-27T15:40:00+00:00".into()),
+            opening_cash: 2_000_000_000,
+            cash_in: 500_000_000,
+            cash_out: 1_200_000_000,
+            sales_total: 16_220_000_000,
+            bill_count: 50,
+            totals: vec![
+                rasidu_api::ModeTotal {
+                    mode: PaymentMode::Cash,
+                    // Opening 2,000 + sales 9,800 + in 500 - out 1,200.
+                    expected: 11_100_000_000,
+                    counted: 11_050_000_000,
+                },
+                rasidu_api::ModeTotal {
+                    mode: PaymentMode::Upi,
+                    expected: 6_420_000_000,
+                    counted: 6_420_000_000,
+                },
+            ],
+            mode_counts: vec![
+                rasidu_api::ModeCount {
+                    mode: PaymentMode::Cash,
+                    count: 31,
+                },
+                rasidu_api::ModeCount {
+                    mode: PaymentMode::Upi,
+                    count: 19,
+                },
+            ],
+            variance: -50_000_000,
+            ..Shift::default()
+        }
+    }
+
+    fn shop() -> Store {
+        Store {
+            name: "Sri Murugan Medicals".into(),
+            address: "12, Gandhi Road\nCoimbatore".into(),
+            phone: "9876543210".into(),
+            gstin: "33ABCDE1234F1Z5".into(),
+            drug_licence_nos: "TN-01-20B-1234, TN-01-21B-1234".into(),
+            ..Store::default()
+        }
+    }
+
+    #[test]
+    fn z_doc_takes_the_shop_details_from_the_store() {
+        let z = z_doc(&closed_shift(), Some(&shop()), "Org", "Bye");
+        assert_eq!(z.store_name, "Sri Murugan Medicals");
+        assert_eq!(z.store_gstin, "33ABCDE1234F1Z5");
+        assert_eq!(z.store_phone, "9876543210");
+        assert_eq!(z.drug_licence_nos, vec!["TN-01-20B-1234", "TN-01-21B-1234"]);
+        assert_eq!(z.shift_no, "7f3a21");
+        // The times show in the local form, not as raw instants.
+        assert!(z.opened_at.contains("Dec 2026") && !z.opened_at.contains('T'));
+        assert!(!z.printed_at.is_empty());
+        // The cash row and the cash sales have the sales only.
+        assert_eq!(z.cash_sales, 9_800_000_000);
+        assert_eq!(z.sales_by_mode[0].amount, 9_800_000_000);
+        // Without a store the report has the organisation name.
+        let z = z_doc(&closed_shift(), None, "Org", "");
+        assert_eq!(z.store_name, "Org");
+        assert!(z.store_address.is_empty());
+    }
+
+    #[test]
+    fn z_paper_follows_the_settings() {
+        let p = |z_paper: &str, paper: &str, landscape: bool| Prefs {
+            z_paper: z_paper.into(),
+            paper: paper.into(),
+            z_landscape: landscape,
+            ..Prefs::default()
+        };
+        let sheet = |size, landscape| ZPaper::Sheet { size, landscape };
+        // "Same as bills" keeps the old choice: a sheet for A4 and A5 bills, else the roll.
+        assert_eq!(z_paper(&p("", "A5", false)), sheet(PageSize::A5, false));
+        assert_eq!(z_paper(&p("", "A4", true)), sheet(PageSize::A4, true));
+        assert_eq!(z_paper(&p("", "80", false)), ZPaper::Roll(PaperWidth::Mm80));
+        assert_eq!(z_paper(&p("", "58", true)), ZPaper::Roll(PaperWidth::Mm58));
+        assert_eq!(z_paper(&p("", "", false)), ZPaper::Roll(PaperWidth::Mm80));
+        // An own paper for the Z report.
+        assert_eq!(z_paper(&p("A4", "58", false)), sheet(PageSize::A4, false));
+        assert_eq!(z_paper(&p("A5", "80", true)), sheet(PageSize::A5, true));
+        assert_eq!(
+            z_paper(&p("80", "A5", false)),
+            ZPaper::Roll(PaperWidth::Mm80)
+        );
+        assert_eq!(
+            z_paper(&p("58", "A4", false)),
+            ZPaper::Roll(PaperWidth::Mm58)
+        );
+        // The sheets of the preview.
+        let z = z_doc(&closed_shift(), Some(&shop()), "Org", "");
+        let (paper, pages) = z_pages(&p("", "A5", false), &z).expect("sheet");
+        assert_eq!((paper.width_mm, paper.height_mm), (148.0, 210.0));
+        assert_eq!(pages.len(), 1);
+        let (paper, _) = z_pages(&p("A5", "80", true), &z).expect("sheet");
+        assert_eq!((paper.width_mm, paper.height_mm), (210.0, 148.0));
+        assert_eq!(sheet_name(paper), "A5 landscape");
+        assert!(z_pages(&p("", "80", false), &z).is_none());
+    }
+
+    #[test]
+    fn z_text_and_print_follow_the_switches_title_and_copies() {
+        let dir = std::env::temp_dir().join(format!("rasidu-z-print-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let out = dir.join("printer.bin");
+        let mut p = Prefs {
+            printer: out.display().to_string(),
+            paper: "A5".into(),
+            z_paper: "80".into(),
+            z_title: "Day end".into(),
+            z_cash: false,
+            z_copies: 2,
+            ..Prefs::default()
+        };
+        let shift = closed_shift();
+        let text = z_text(&p, &shift, Some(&shop()), "Org", "");
+        assert!(text.contains("Day end") && text.contains("GSTIN: 33ABCDE1234F1Z5"));
+        assert!(!text.contains("Cash Drawer") && !text.contains(rasidu_devices::Z_DEFAULT_TITLE));
+        let msg = print_z(&dir, &p, &shift, Some(&shop()), "Org", "").expect("print");
+        assert_eq!(msg, "Sent to the printer queue.");
+        let bytes = std::fs::read(&out).unwrap_or_default();
+        let cut = [0x1D, 0x56, 0x42, 0x00];
+        assert_eq!(bytes.windows(4).filter(|w| *w == cut).count(), 2);
+        let printed = String::from_utf8_lossy(&bytes);
+        assert!(printed.contains("Day end") && !printed.contains("Cash Drawer"));
+        // A sheet paper without a printer saves the text with the same settings.
+        p.printer = String::new();
+        p.z_paper = String::new();
+        p.z_header = false;
+        let msg = print_z(&dir, &p, &shift, Some(&shop()), "Org", "").expect("file");
+        assert!(msg.starts_with("No printer is set. Saved to"), "{msg}");
+        let saved =
+            std::fs::read_to_string(dir.join("receipts").join("z-report-shift-0001-7f3a21.txt"))
+                .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            saved.contains("Day end") && !saved.contains("Sri Murugan"),
+            "{saved}"
+        );
     }
 
     #[test]

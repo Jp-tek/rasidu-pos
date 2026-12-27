@@ -33,6 +33,50 @@ export global ReceiptFormatState {
     callback set-preview(string);
 }
 
+// The sheet preview: the drawings of the sheets (A4 or A5), 380 px wide, one
+// sheet under the other. Rust fills `ops` with `receipt_format::sheet_ops`.
+// The bill preview and the Z report preview use it.
+export component SheetPreview inherits Flickable {
+    in property <[RfOp]> ops;
+    in property <float> sheet-height;
+    in property <string> label;
+    content-height: root.sheet-height * 1px + 16px;
+    content-width: self.width;
+    Rectangle {
+        x: (parent.width - 380px) / 2;
+        y: 8px;
+        width: 380px;
+        height: root.sheet-height * 1px;
+        accessible-role: image;
+        accessible-label: root.label;
+        for op in root.ops: Rectangle {
+            x: op.x * 1px;
+            y: op.y * 1px;
+            width: op.w * 1px;
+            height: op.h * 1px;
+            background: op.kind == 1 || op.kind == 2 ? op.shade : transparent;
+            if op.kind == 0: Text {
+                width: parent.width;
+                height: parent.height;
+                text: op.text;
+                font-size: max(4px, op.size * 1px);
+                font-weight: op.bold ? 700 : 400;
+                font-family: op.mono ? "Courier New" : "Arial";
+                color: #000000;
+                overflow: elide;
+                vertical-alignment: top;
+                horizontal-alignment: op.align == 1 ? center : op.align == 2 ? right : left;
+            }
+            if op.kind == 3: Image {
+                width: parent.width;
+                height: parent.height;
+                source: op.img;
+                image-fit: fill;
+            }
+        }
+    }
+}
+
 component Group inherits Surface {
     in property <RfGroup> group;
     in property <bool> read-only;
@@ -159,42 +203,10 @@ export component ReceiptFormatPage inherits HorizontalLayout {
                         }
                     }
                 }
-                if ReceiptFormatState.sheet: Flickable {
-                    content-height: ReceiptFormatState.sheet-height * 1px + 16px;
-                    content-width: self.width;
-                    Rectangle {
-                        x: (parent.width - 380px) / 2;
-                        y: 8px;
-                        width: 380px;
-                        height: ReceiptFormatState.sheet-height * 1px;
-                        accessible-role: image;
-                        accessible-label: "Bill preview";
-                        for op in ReceiptFormatState.preview-ops: Rectangle {
-                            x: op.x * 1px;
-                            y: op.y * 1px;
-                            width: op.w * 1px;
-                            height: op.h * 1px;
-                            background: op.kind == 1 || op.kind == 2 ? op.shade : transparent;
-                            if op.kind == 0: Text {
-                                width: parent.width;
-                                height: parent.height;
-                                text: op.text;
-                                font-size: max(4px, op.size * 1px);
-                                font-weight: op.bold ? 700 : 400;
-                                font-family: op.mono ? "Courier New" : "Arial";
-                                color: #000000;
-                                overflow: elide;
-                                vertical-alignment: top;
-                                horizontal-alignment: op.align == 1 ? center : op.align == 2 ? right : left;
-                            }
-                            if op.kind == 3: Image {
-                                width: parent.width;
-                                height: parent.height;
-                                source: op.img;
-                                image-fit: fill;
-                            }
-                        }
-                    }
+                if ReceiptFormatState.sheet: SheetPreview {
+                    ops: ReceiptFormatState.preview-ops;
+                    sheet-height: ReceiptFormatState.sheet-height;
+                    label: "Bill preview";
                 }
             }
         }

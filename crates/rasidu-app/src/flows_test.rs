@@ -830,8 +830,9 @@ fn printing_without_a_printer_writes_files() {
         s.b.current_shift(&s.ctx)
             .expect("shift")
             .expect("open shift");
-    let msg = crate::print_wiring::print_z(&s.dir, &prefs, &shift, &s.store.name, "Thank you")
-        .expect("print z");
+    let msg =
+        crate::print_wiring::print_z(&s.dir, &prefs, &shift, Some(&s.store), "Org", "Thank you")
+            .expect("print z");
     assert!(msg.contains("No printer is set"), "{msg}");
     let z = std::fs::read_dir(&receipts)
         .expect("dir")

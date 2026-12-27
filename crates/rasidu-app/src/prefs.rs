@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rasidu_devices::{PageSize, SheetPaper, SheetSpec};
+use rasidu_devices::{PageSize, SheetPaper, SheetSpec, ZFontSize, ZReportOptions};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +39,24 @@ pub struct Prefs {
     pub sheet_margin_mm: f32,
     /// The space between two labels on the sheet in millimetres.
     pub sheet_gap_mm: f32,
+    /// The paper of the Z report: "" = same as the bills, "A4", "A5", "80" or "58".
+    pub z_paper: String,
+    /// The Z report on A4 or A5 prints in landscape.
+    pub z_landscape: bool,
+    /// The text size of the Z report on a sheet: "small", "" (normal) or "large".
+    pub z_font: String,
+    /// The title of the Z report. Empty = the default title.
+    pub z_title: String,
+    /// The sections of the Z report. All are on by default.
+    pub z_header: bool,
+    pub z_details: bool,
+    pub z_modes: bool,
+    pub z_summary: bool,
+    pub z_cash: bool,
+    pub z_signatures: bool,
+    pub z_footer: bool,
+    /// Copies of the Z report: 1 or 2.
+    pub z_copies: u8,
     /// "light", "dark" or "system". Empty = use `dark` (old files).
     pub theme: String,
     /// Compact density. It fits 1024 x 768 screens.
@@ -74,6 +92,18 @@ impl Default for Prefs {
             sheet_landscape: false,
             sheet_margin_mm: DEFAULT_SHEET_MARGIN_MM,
             sheet_gap_mm: DEFAULT_SHEET_GAP_MM,
+            z_paper: String::new(),
+            z_landscape: false,
+            z_font: String::new(),
+            z_title: String::new(),
+            z_header: true,
+            z_details: true,
+            z_modes: true,
+            z_summary: true,
+            z_cash: true,
+            z_signatures: true,
+            z_footer: true,
+            z_copies: 1,
             theme: String::new(),
             compact: false,
             font_scale: 0.0,
@@ -163,6 +193,26 @@ impl Prefs {
     /// The gap between labels on the sheet in millimetres (0 to 30).
     pub fn sheet_gap(&self) -> f32 {
         mm_in(self.sheet_gap_mm, MAX_SHEET_GAP_MM, DEFAULT_SHEET_GAP_MM)
+    }
+
+    /// The title, the sections, the text size and the copies of the Z report.
+    pub fn z_options(&self) -> ZReportOptions {
+        ZReportOptions {
+            title: self.z_title.trim().to_string(),
+            show_header: self.z_header,
+            show_details: self.z_details,
+            show_modes: self.z_modes,
+            show_summary: self.z_summary,
+            show_cash: self.z_cash,
+            show_signatures: self.z_signatures,
+            show_footer: self.z_footer,
+            font: match self.z_font.as_str() {
+                "small" => ZFontSize::Small,
+                "large" => ZFontSize::Large,
+                _ => ZFontSize::Normal,
+            },
+            copies: self.z_copies.clamp(1, 2),
+        }
     }
 
     /// The label sheet settings. A landscape label has a turned cell.
@@ -277,5 +327,60 @@ mod tests {
         p.sheet_margin_mm = 80.0;
         p.sheet_gap_mm = -1.0;
         assert_eq!((p.sheet_margin(), p.sheet_gap()), (50.0, 0.0));
+    }
+
+    #[test]
+    fn old_file_gives_the_default_z_report_settings() {
+        // A file from before the Z report settings (A5 bills on a laser printer).
+        let old = r#"{"dark":false,"printer":"Canon LBP6030","paper":"A5","print_dialog":false,"label_lang":"SHEET","sheet_paper":"A4","theme":"light"}"#;
+        let p: Prefs = serde_json::from_str(old).expect("old prefs");
+        assert_eq!(p.z_paper, "");
+        assert!(!p.z_landscape);
+        assert_eq!(p.z_copies, 1);
+        assert_eq!(p.z_options(), ZReportOptions::default());
+        assert_eq!(p.z_options().title(), rasidu_devices::Z_DEFAULT_TITLE);
+        assert!(
+            p.z_header
+                && p.z_details
+                && p.z_modes
+                && p.z_summary
+                && p.z_cash
+                && p.z_signatures
+                && p.z_footer
+        );
+    }
+
+    #[test]
+    fn z_report_settings_round_trip_and_stay_in_limits() {
+        let p = Prefs {
+            z_paper: "A4".into(),
+            z_landscape: true,
+            z_font: "large".into(),
+            z_title: "  Day end  ".into(),
+            z_header: false,
+            z_signatures: false,
+            z_copies: 2,
+            ..Prefs::default()
+        };
+        let dir = std::env::temp_dir().join(format!("rasidu-prefs-z-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        save(&dir, &p);
+        let text = std::fs::read_to_string(dir.join("ui_prefs.json")).unwrap_or_default();
+        let back = load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("\"z_paper\": \"A4\"") && text.contains("\"z_copies\": 2"));
+        assert_eq!(back, p);
+        let o = back.z_options();
+        assert_eq!(o.title(), "Day end");
+        assert_eq!(o.font, ZFontSize::Large);
+        assert!(!o.show_header && !o.show_signatures && o.show_cash);
+        assert_eq!(o.copies(), 2);
+        let wild = Prefs {
+            z_copies: 9,
+            z_font: "huge".into(),
+            ..Prefs::default()
+        };
+        assert_eq!(wild.z_options().copies, 2);
+        assert_eq!(wild.z_options().font, ZFontSize::Normal);
     }
 }

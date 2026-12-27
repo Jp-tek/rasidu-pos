@@ -11,7 +11,7 @@
 //! - The cash drawer kick through the receipt printer (HW-03).
 //! - Barcode and shelf labels in TSPL and ZPL (HW-05), in portrait or
 //!   landscape, and labels in a grid on a sheet for a normal printer.
-//! - The shift close (Z) report.
+//! - The shift close (Z) report on thermal paper and on A4/A5 sheets.
 //! - Raw transport to system printers, network printers and device paths.
 //!
 //! Money is in micros (1 INR = 1_000_000). Quantity is in milli units
@@ -34,6 +34,7 @@ mod templated;
 pub mod text;
 mod transport;
 mod zreport;
+mod zreport_page;
 
 pub use error::DeviceError;
 pub use escpos::{drawer_kick_bytes, drawer_kick_bytes_for, qr_code as escpos_qr_code, DrawerPin};
@@ -59,7 +60,11 @@ pub use templated::{layout_invoice_with, render_receipt_escpos_with, render_rece
 pub use transport::{
     list_system_printers, open_html_for_print, send_raw, PrinterTarget, DEFAULT_RAW_PORT,
 };
-pub use zreport::{render_zreport_escpos, render_zreport_text, ZModeRow, ZReport};
+pub use zreport::{
+    render_zreport_escpos, render_zreport_escpos_with, render_zreport_text,
+    render_zreport_text_with, ZFontSize, ZModeRow, ZReport, ZReportOptions, Z_DEFAULT_TITLE,
+};
+pub use zreport_page::{layout_zreport, render_zreport_html_page};
 
 #[cfg(test)]
 mod tests;

@@ -8,6 +8,46 @@
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
+## Z report on A4 and A5 sheets (2026-12-27)
+
+Branch `worktree-agent-a41f15996e76c15e8` (from `feat/custom-fields-bulk-edit` at `f67f13a`). The shop prints on a Canon LBP6030 with A5 paper. Before this change, the Z report on a sheet was the 80 mm text in Courier, in the top-left corner.
+
+### What is built
+
+- Sheet layout (`crates/rasidu-devices/src/zreport_page.rs`, `layout_zreport`): shop header (name, address, phone, GSTIN, DL numbers), title box, shift details in two columns, bordered tables "Sales by payment mode" (mode, bills, amount, % of total, total row), "Summary" (gross sales, returns, discount, tax, net sales) and "Cash drawer" (opening cash, cash sales, cash refunds, cash in, cash out, expected, counted, and "Short", "Excess" or "Difference"), signature lines (Cashier, Manager), footer text, and "Printed <time>" and "Page n of m" on each sheet.
+- The layout uses the same `Page` and `PageOp` model as the invoice. A4 and A5, portrait and landscape. Portrait: the payment mode table has the full width, and the summary and the cash drawer are side by side. Landscape: the three tables are side by side. A table that is too long (many payment modes) continues on the next sheet with a short header and the column titles again.
+- HTML version for the print dialog fallback: `render_zreport_html_page` (A4 or A5, landscape, copies, page numbers with CSS `@page` boxes).
+- `ZReport` has new fields with serde defaults: `store_address`, `store_phone`, `store_gstin`, `drug_licence_nos`, `printed_at`. `ZReportOptions` has the title, the seven section switches, the text size and the copies. `render_zreport_text_with` and `render_zreport_escpos_with` use the options on 58 mm and 80 mm (the title and the switches; the escpos output repeats for 2 copies).
+- Settings > Printers > "Z report (shift close)": Paper (Same as bills, A4, A5, 80 mm, 58 mm), Orientation and Text size (for a sheet only), Title, Copies (1 or 2), and seven section check boxes. Same as bills = a sheet when the bill paper is A4 or A5, else the bill roll.
+- The settings are in `<data dir>/ui_prefs.json` (`Prefs`, local to the computer, no sync): `z_paper` ("" = same as bills, "A4", "A5", "80", "58"), `z_landscape`, `z_font` ("small", "" = normal, "large"), `z_title` ("" = "Shift close report (Z report)"), `z_header`, `z_details`, `z_modes`, `z_summary`, `z_cash`, `z_signatures`, `z_footer` (true by default), `z_copies` (1). An old file loads with the defaults.
+- Print route (`print_wiring::print_z`): a sheet with a printer setting goes through the driver (`print_pages_on`, with the orientation) or the print dialog (same rules as the bills). A roll sends ESC/POS. Without a printer, the text goes to `<data dir>/receipts/z-report-<shift id>.txt` (as before).
+- Shift > Close shift > step 3: the preview shows the sheets (the bill preview widget of Settings > Receipt format, now the shared `SheetPreview` component) when the Z report paper is a sheet, else the text. Both follow the settings. A note under the print check box tells the paper.
+- The header data comes from the store, as on the bills (`receipt_doc`). Without a store name the report has the organisation name. The times print in the local form ("27 Dec 2026, 9:10 pm"); before, the print had the raw instant.
+- "Cash sales" now has the cash sales of the cash row. Before, it was always 0.00.
+
+### Where the code is
+
+- Devices: `zreport.rs` (data, options, thermal), `zreport_page.rs` (sheets and HTML), `examples/zreport_sheet.rs` (writes the sheet HTML and the dialog HTML of a sample, for a look in a browser).
+- App: `prefs.rs` (`z_*` fields, `z_options`), `print_wiring.rs` (`z_doc`, `ZPaper`, `z_paper`, `z_text_of`, `z_pages`, `print_z`, `print_sheets_on`), `receipt_format.rs` (`sheet_ops`), `screens/shift.rs` (`show_z`), `screens/settings.rs` (`Z_PAPERS`, `Z_FONTS`, `read_z_form`). Views: `ui/screens/settings.slint`, `ui/screens/shift.slint`, `ui/screens/receipt_format.slint` (`SheetPreview`).
+
+### Tests
+
+- Devices: `zreport_page.rs` (all sections on one sheet for A4, A5, portrait and landscape; every element inside the margins and above the page footer; each switch removes only its section; long store name, long address and long register name with three text sizes; 60 payment modes continue on more sheets with each row one time; percent and total row; Short, Excess and Difference; text size; HTML sections, escape, landscape and copies). `zreport.rs` (thermal text follows the switches and the title, escpos copies, old JSON).
+- App: `prefs.rs` (old `ui_prefs.json` gives the defaults, round trip, limits), `print_wiring.rs` (store details, local times, paper choice, preview sheets, print with the title, switches and 2 copies to a file printer, the text file without a printer), `settings.rs` (choice texts and stored values).
+
+### Limits and open items
+
+- The `Shift` record has no separate cash refund amount. The cash row (and "Cash sales") is the cash payments of the shift. The "Cash refunds" row shows only when a caller gives a value (now never).
+- Net sales = gross sales - returns. Discount and tax are for information.
+- The text size has no effect on 58 mm and 80 mm.
+- Large text on A5 can need two sheets.
+
+### Not verified
+
+- No real printer (not the Canon LBP6030). The landscape print through GDI uses the same `print_pages_on` call as the label sheets; it did not run on Windows here.
+- The sheet PNGs come from the sheet HTML (`render_sheets_html`) in headless Chrome, not from the Slint preview and not from paper.
+- The Windows exe was not built. No person used the new settings or the preview with a mouse or a screen reader.
+
 ## Default sell unit (2026-12-27)
 
 Branch `worktree-agent-adcc5117f17e0db32` (from `feat/custom-fields-bulk-edit` at `717be5e`). The shop sells mostly by strip. Before this change, each new bill line started in the base unit, and the cashier pressed F7 for each line.

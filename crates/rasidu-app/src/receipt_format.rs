@@ -567,6 +567,95 @@ fn mono_to_image(img: &MonoImage) -> slint::Image {
     slint::Image::from_rgba8(buf)
 }
 
+/// The drawings of the sheet preview: each sheet on a white fill, one sheet
+/// under the other, at a width of `SHEET_PX` pixels. Returns the drawings and
+/// the height of all the sheets in pixels. The bill and the Z report use it.
+pub fn sheet_ops(pages: &[rasidu_devices::Page], w_mm: f32, h_mm: f32) -> (Vec<RfOp>, f32) {
+    let s = SHEET_PX / w_mm;
+    let gap = 12.0;
+    let page_h = h_mm * s;
+    let mut ops: Vec<RfOp> = Vec::new();
+    for (i, p) in pages.iter().enumerate() {
+        let dy = i as f32 * (page_h + gap);
+        ops.push(RfOp {
+            kind: 2,
+            x: 0.0,
+            y: dy,
+            w: SHEET_PX,
+            h: page_h,
+            shade: slint::Color::from_rgb_u8(255, 255, 255),
+            ..RfOp::default()
+        });
+        for op in &p.ops {
+            ops.push(match op {
+                PageOp::Text {
+                    x,
+                    y,
+                    w,
+                    size_pt,
+                    bold,
+                    mono,
+                    align,
+                    text,
+                } => RfOp {
+                    kind: 0,
+                    x: x * s,
+                    y: y * s + dy,
+                    w: w * s,
+                    h: size_pt * 25.4 / 72.0 * 1.3 * s,
+                    text: text.as_str().into(),
+                    size: size_pt * 25.4 / 72.0 * s,
+                    bold: *bold,
+                    mono: *mono,
+                    align: match align {
+                        rasidu_devices::Align::Left => 0,
+                        rasidu_devices::Align::Center => 1,
+                        rasidu_devices::Align::Right => 2,
+                    },
+                    ..RfOp::default()
+                },
+                PageOp::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width_mm,
+                } => {
+                    let t = (width_mm * s).max(0.6);
+                    RfOp {
+                        kind: 1,
+                        x: x1.min(*x2) * s,
+                        y: y1.min(*y2) * s + dy,
+                        w: ((x2 - x1).abs() * s).max(t),
+                        h: ((y2 - y1).abs() * s).max(t),
+                        shade: slint::Color::from_rgb_u8(0, 0, 0),
+                        ..RfOp::default()
+                    }
+                }
+                PageOp::Fill { x, y, w, h, gray } => RfOp {
+                    kind: 2,
+                    x: x * s,
+                    y: y * s + dy,
+                    w: w * s,
+                    h: h * s,
+                    shade: slint::Color::from_rgb_u8(*gray, *gray, *gray),
+                    ..RfOp::default()
+                },
+                PageOp::Image { x, y, w, h, image } => RfOp {
+                    kind: 3,
+                    x: x * s,
+                    y: y * s + dy,
+                    w: w * s,
+                    h: h * s,
+                    img: mono_to_image(image),
+                    ..RfOp::default()
+                },
+            });
+        }
+    }
+    (ops, pages.len() as f32 * (page_h + gap))
+}
+
 fn fill_preview(ui: &AppWindow, tpl: &ReceiptTemplate) {
     let st = ui.global::<ReceiptFormatState>();
     let paper = st.get_preview_paper().to_string();
@@ -587,89 +676,8 @@ fn fill_preview(ui: &AppWindow, tpl: &ReceiptTemplate) {
             };
             let pages = rasidu_devices::layout_invoice_with(&doc, size, tpl, logo.as_deref());
             let (w_mm, h_mm) = rasidu_devices::page_mm(size);
-            let s = SHEET_PX / w_mm;
-            let gap = 12.0;
-            let page_h = h_mm * s;
-            let mut ops: Vec<RfOp> = Vec::new();
-            for (i, p) in pages.iter().enumerate() {
-                let dy = i as f32 * (page_h + gap);
-                ops.push(RfOp {
-                    kind: 2,
-                    x: 0.0,
-                    y: dy,
-                    w: SHEET_PX,
-                    h: page_h,
-                    shade: slint::Color::from_rgb_u8(255, 255, 255),
-                    ..RfOp::default()
-                });
-                for op in &p.ops {
-                    ops.push(match op {
-                        PageOp::Text {
-                            x,
-                            y,
-                            w,
-                            size_pt,
-                            bold,
-                            mono,
-                            align,
-                            text,
-                        } => RfOp {
-                            kind: 0,
-                            x: x * s,
-                            y: y * s + dy,
-                            w: w * s,
-                            h: size_pt * 25.4 / 72.0 * 1.3 * s,
-                            text: text.as_str().into(),
-                            size: size_pt * 25.4 / 72.0 * s,
-                            bold: *bold,
-                            mono: *mono,
-                            align: match align {
-                                rasidu_devices::Align::Left => 0,
-                                rasidu_devices::Align::Center => 1,
-                                rasidu_devices::Align::Right => 2,
-                            },
-                            ..RfOp::default()
-                        },
-                        PageOp::Line {
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            width_mm,
-                        } => {
-                            let t = (width_mm * s).max(0.6);
-                            RfOp {
-                                kind: 1,
-                                x: x1.min(*x2) * s,
-                                y: y1.min(*y2) * s + dy,
-                                w: ((x2 - x1).abs() * s).max(t),
-                                h: ((y2 - y1).abs() * s).max(t),
-                                shade: slint::Color::from_rgb_u8(0, 0, 0),
-                                ..RfOp::default()
-                            }
-                        }
-                        PageOp::Fill { x, y, w, h, gray } => RfOp {
-                            kind: 2,
-                            x: x * s,
-                            y: y * s + dy,
-                            w: w * s,
-                            h: h * s,
-                            shade: slint::Color::from_rgb_u8(*gray, *gray, *gray),
-                            ..RfOp::default()
-                        },
-                        PageOp::Image { x, y, w, h, image } => RfOp {
-                            kind: 3,
-                            x: x * s,
-                            y: y * s + dy,
-                            w: w * s,
-                            h: h * s,
-                            img: mono_to_image(image),
-                            ..RfOp::default()
-                        },
-                    });
-                }
-            }
-            st.set_sheet_height(pages.len() as f32 * (page_h + gap));
+            let (ops, height) = sheet_ops(&pages, w_mm, h_mm);
+            st.set_sheet_height(height);
             st.set_preview_ops(model(ops));
             st.set_preview_text("".into());
             st.set_sheet(true);

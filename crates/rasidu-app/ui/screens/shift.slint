@@ -10,6 +10,7 @@ import { Stepper } from "../components/form.slint";
 import { Tabs, Drawer } from "../components/nav.slint";
 import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec } from "../components/data_table.slint";
+import { SheetPreview, RfOp } from "receipt_format.slint";
 
 export struct ShiftTile { label: string, value: string, hint: string }
 // One payment mode in the count step. `counted` is the start value of the field.
@@ -72,6 +73,11 @@ export global ShiftState {
     in property <string> pin-error;
     in property <string> approver;
     in property <string> z-text;
+    // The Z report paper is a sheet (A4 or A5): the preview shows the sheets (`z-ops`).
+    in property <bool> z-sheet;
+    in property <[RfOp]> z-ops;
+    in property <float> z-sheet-height;
+    in property <string> z-sheet-name;
     in-out property <bool> print-z: true;
     in property <bool> busy;
     in property <string> close-error;
@@ -610,7 +616,12 @@ export component ShiftScreen inherits Rectangle {
                     border-width: Theme.border-width;
                     border-color: Theme.border;
                     clip: true;
-                    Flickable {
+                    if ShiftState.z-sheet: SheetPreview {
+                        ops: ShiftState.z-ops;
+                        sheet-height: ShiftState.z-sheet-height;
+                        label: "Z-report preview, " + ShiftState.z-sheet-name;
+                    }
+                    if !ShiftState.z-sheet: Flickable {
                         content-height: ztext.preferred-height + 2 * Theme.s3;
                         ztext := Text {
                             x: Theme.s3;
@@ -636,6 +647,10 @@ export component ShiftScreen inherits Rectangle {
                     }
                     Muted {
                         text: "A print failure does not stop the close. You can print the Z-report again from the History tab.";
+                        wrap: word-wrap;
+                    }
+                    Muted {
+                        text: (ShiftState.z-sheet ? "The Z-report prints on " + ShiftState.z-sheet-name + " paper. " : "") + "To change the paper, the title or the sections, go to Settings > Printers > Z report.";
                         wrap: word-wrap;
                     }
                 }
