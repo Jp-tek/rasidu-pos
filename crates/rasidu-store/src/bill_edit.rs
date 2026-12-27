@@ -68,6 +68,8 @@ struct OldLine {
     discount: i64,
     tax_rate_bps: u32,
     cess_bps: u32,
+    /// Base quantity of one `unit` (0 = base unit or a line from before schema version 6).
+    unit_qty: i64,
 }
 
 fn load_head(conn: &Connection, sale_id: &str) -> ApiResult<Head> {
@@ -103,7 +105,7 @@ fn load_old_lines(conn: &Connection, sale_id: &str) -> ApiResult<Vec<OldLine>> {
     query_all(
         conn,
         "SELECT line_key, product_id, lot_id, name, hsn, batch_no, expiry, schedule, qty, unit, mrp, unit_price, cost, discount,
-         tax_rate_bps, cess_bps FROM sale_line WHERE sale_id = ?1 ORDER BY line_no",
+         tax_rate_bps, cess_bps, unit_qty FROM sale_line WHERE sale_id = ?1 ORDER BY line_no",
         [sale_id],
         |r| {
             Ok(OldLine {
@@ -123,6 +125,7 @@ fn load_old_lines(conn: &Connection, sale_id: &str) -> ApiResult<Vec<OldLine>> {
                 discount: r.get(13)?,
                 tax_rate_bps: r.get(14)?,
                 cess_bps: r.get(15)?,
+                unit_qty: r.get(16)?,
             })
         },
     )
@@ -468,6 +471,11 @@ fn analyse(conn: &Connection, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<Ana
         } else {
             product.base_unit.clone()
         };
+        // The size of the unit: the size on the bill for the same unit, else the pack size of the product today.
+        let unit_qty = match &origin {
+            Some(o) if o.unit == unit && o.unit_qty > 0 => o.unit_qty,
+            _ => crate::checkout::unit_qty_of(&product, &unit),
+        };
         if let Some(o) = retained {
             // Retained line: price, MRP, tax, and cost are pinned to the bill.
             let lot = lot_by_id(conn, &o.lot_id)?;
@@ -499,6 +507,8 @@ fn analyse(conn: &Connection, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<Ana
                 expiry: o.expiry.clone(),
                 qty: line.qty,
                 unit,
+                unit_qty,
+                base_unit: product.base_unit.clone(),
                 mrp: o.mrp,
                 unit_price: o.unit_price,
                 tax_rate_bps: o.tax_rate_bps,
@@ -650,6 +660,8 @@ fn analyse(conn: &Connection, ctx: &Ctx, input: &SaleEditInput) -> ApiResult<Ana
                 expiry: lot.expiry.clone(),
                 qty,
                 unit: unit.clone(),
+                unit_qty,
+                base_unit: product.base_unit.clone(),
                 mrp,
                 unit_price,
                 tax_rate_bps: rate_bps,
@@ -1314,12 +1326,12 @@ fn commit(
     for (i, (line, extra)) in p.lines.iter().zip(&a.extras).enumerate() {
         tx.execute(
             "INSERT INTO sale_line(id, sale_id, line_no, line_key, product_id, lot_id, name, hsn, batch_no, expiry, schedule, qty, unit, mrp, unit_price,
-             cost, discount, taxable, tax_rate_bps, cess_bps, cgst, sgst, igst, cess, total, offers_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?27)",
+             cost, discount, taxable, tax_rate_bps, cess_bps, cgst, sgst, igst, cess, total, offers_json, created_at, updated_at, unit_qty)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?27, ?28)",
             params![
                 new_id(), h.id, i as i64 + 1, line.key, line.product_id, line.lot_id, line.name, line.hsn, line.batch_no, line.expiry, extra.schedule,
                 line.qty, line.unit, line.mrp, line.unit_price, extra.cost, line.discount, line.taxable, line.tax_rate_bps, extra.cess_bps,
-                line.cgst, line.sgst, line.igst, line.cess, line.total, serde_json::to_string(&line.offers).map_err(internal)?, at
+                line.cgst, line.sgst, line.igst, line.cess, line.total, serde_json::to_string(&line.offers).map_err(internal)?, at, line.unit_qty
             ],
         )
         .map_err(internal)?;

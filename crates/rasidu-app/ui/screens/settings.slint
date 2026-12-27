@@ -41,6 +41,7 @@ export global SettingsState {
     in-out property <string> near-expiry;
     in-out property <bool> composition;
     in-out property <bool> negative-stock;
+    in-out property <bool> pack-unit-first;
     // Code field of the checkout search: "auto", "none" or a custom field key.
     in-out property <string> code-field: "auto";
     in property <string> code-field-text;
@@ -437,6 +438,12 @@ export component SettingsScreen inherits Rectangle {
                             help: "On: a sale can complete when the stock record is zero. Use this only when the stock records are not complete.";
                             control-width: 60px;
                             HorizontalLayout { alignment: end; Switch { label: "Allow negative stock"; checked: SettingsState.negative-stock; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.negative-stock = v; SettingsState.dirty = true; } } }
+                        }
+                        FormRow {
+                            label: "Start bill lines in the pack unit";
+                            help: "On: a product starts in its pack unit at the checkout, for example 1 strip. A product with a \"Default sell unit\" uses that unit. Prices and stock stay in the base unit.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Start bill lines in the pack unit"; checked: SettingsState.pack-unit-first; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.pack-unit-first = v; SettingsState.dirty = true; } } }
                         }
                     }
                     FormCard {

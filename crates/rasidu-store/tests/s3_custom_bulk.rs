@@ -1979,7 +1979,8 @@ fn version_4_database_upgrades_with_data() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    // Version 5 or a later version: the open runs all the migrations.
+    assert!(version >= 5, "{version}");
     // The old products are in the new search index, and the new features work on the old data.
     let names = |q: &str| -> Vec<String> {
         be.search_products(&ctx, q, 10, 0)

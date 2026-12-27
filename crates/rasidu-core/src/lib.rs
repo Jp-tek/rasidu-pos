@@ -8,4 +8,5 @@ pub mod money;
 pub mod perm;
 pub mod pricing;
 pub mod scan;
+pub mod units;
 pub mod upi;

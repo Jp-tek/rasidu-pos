@@ -8,6 +8,49 @@
 - Windows installer: `dist/Rasidu-Setup-x64.exe` (13 MB). Mac release program: `target/release/rasidu`.
 - Data folder on macOS: `~/Library/Application Support/in.Rasidu.Rasidu/`.
 
+## Default sell unit (2026-12-27)
+
+Branch `worktree-agent-adcc5117f17e0db32` (from `feat/custom-fields-bulk-edit` at `717be5e`). The shop sells mostly by strip. Before this change, each new bill line started in the base unit, and the cashier pressed F7 for each line.
+
+### What is built
+
+- Product setting "Default sell unit": Products > edit > Units > "Default sell unit". The choices are "Shop setting", the base unit, and each pack unit. Empty = the shop setting. The choice follows a pack unit row: a rename keeps it, a removal sets "Shop setting".
+- The save fails with a validation message when the value is not the base unit or a pack unit of the product. The stored value takes the spelling of the unit (case is ignored).
+- Shop setting "Start bill lines in the pack unit": Settings > Billing rules (off by default). It is `OrgSettings::start_in_pack_unit` in the synced JSON row `org_setting` (id `org`). On: a product with an empty default unit starts in its pack unit. With more than one pack unit, the smallest pack above 1 base unit.
+- Checkout: each add path (search pick, scan, quick item, `3*code`) adds 1 of the resolved unit (`checkout::add_to_cart`). The same product again adds 1 of the unit that the line shows now (also after F7). A weighed product stays in the base unit, because the quantity can be a weight from a scale barcode.
+- Prices, stock and lots stay in the base unit. The cart sends base quantities and the unit, as before.
+- Sale lines: the new column `sale_line.unit_qty` keeps the size of the unit at the time of the sale. `PricedLine` has `unit_qty`, `base_unit`, `shown_qty()`, `shown_unit()` and `shown_unit_price()`. An old line (unit_qty 0) gets the size from the current pack unit of the product.
+- Receipt and bill detail: "1 strip" at the strip price (before: "10 strip" at the tablet price). A part of a pack (for example 3 tablets of a strip) shows in the base unit. A return stays in base units: the "sold" text is "10 tab (1 strip)".
+- A held bill that resumes gets the pack units of each product, so a strip line shows "1 strip". Old `cart.json` files load.
+
+### Where the code is
+
+- Schema: `crates/rasidu-store/src/schema_v6.sql` (two ALTER TABLE statements), `db.rs` (`SCHEMA_VERSION = 6`).
+- Rules: `crates/rasidu-core/src/units.rs` (`pack_unit`, `sell_unit`, `check_default_unit`).
+- API: `Product::default_unit`, `OrgSettings::start_in_pack_unit`, `PricedLine` fields and methods.
+- Store: `catalog.rs` (load, save, check), `checkout.rs` (`unit_qty_of`, `LINE_COLS`), `bill_edit.rs`.
+- App: `cart.rs` (`add_in_unit`, `load_input`), `checkout.rs` (`add_to_cart`, held bill resume), `screens/products.rs` (`SellChoice`, `sell_items`), `screens/settings.rs`, `screens/bills.rs` (`sold_text`), `print_wiring.rs` (receipt lines).
+
+### Tests
+
+- Count on macOS (native, no xvfb): 473 tests pass, 0 fail, 6 are ignored. fmt and clippy (`-D warnings`) are clean.
+- `crates/rasidu-store/tests/sell_unit.rs`: save and load, invalid unit, the shop setting and old JSON, a sale in strips (preview, stock check, saved line, return), a sale in the base unit. The ignored test `v5_copy_migrates_to_v6` runs on a copy of a real database (`RASIDU_V5_COPY=<path to a copy>`).
+- `db.rs`: `version_5_database_upgrades_to_default_sell_unit`.
+- `cart.rs`: product default, shop setting on and off, many pack units, add two times, F7 after the default, held bill, old cart file.
+- `screens/products.rs`: the editor choice. `flows_test.rs`: `pack_unit_first_sells_one_strip_and_prints_it` (sale and receipt text).
+
+### Limits and open items
+
+- Product import, export and bulk edit do not have the default unit. They do not list rack or schedule either (fixed column lists).
+- A bulk edit of the base unit or an import can leave a default unit that is not a unit of the product. The checkout then follows the shop setting, and the product form shows "Shop setting".
+- The bill edit screen (Bills > Edit) adds new lines in the base unit, and its quantities are in base units.
+
+### Not verified
+
+- The migration ran on a copy of `rasidu4.db` (v5, 1,095 products, 447 with a strip): all products have an empty default unit and SKU 14932 starts in "strip" with the shop setting on. The copy has no sales, so old sale lines in a pack unit were not checked on real data.
+- No person used the new select or the switch with a mouse or a screen reader. No screen capture.
+- The Windows exe was not built.
+
 ## Checkout search by code and label settings (2026-12-24)
 
 Branch `feat/custom-fields-bulk-edit`, task 2 (`~/handoff/TASK2.md`). Screen captures: `docs/ui-screens/task2/`.

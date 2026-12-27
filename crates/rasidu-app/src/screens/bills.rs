@@ -126,6 +126,24 @@ pub fn preset_of(from: &str, to: &str, today: NaiveDate) -> &'static str {
 
 // ---------- Return: pure logic ----------
 
+/// The sold quantity in base units, because a return quantity is in base units. A pack line also shows the
+/// pack quantity. Example: "10 tab (1 strip)".
+pub fn sold_text(l: &PricedLine) -> String {
+    let base_unit = if !l.base_unit.is_empty() {
+        l.base_unit.as_str()
+    } else if l.unit_qty > 0 {
+        ""
+    } else {
+        l.unit.as_str()
+    };
+    let base = format!("{} {}", fmt_qty(l.qty), base_unit).trim().to_string();
+    if l.is_pack() {
+        format!("{base} ({} {})", fmt_qty(l.shown_qty()), l.unit)
+    } else {
+        base
+    }
+}
+
 /// Checks the return quantities. Gives the lines, one error text for each bill line, and the estimated refund.
 pub fn parse_return(sale: &Sale, qty: &[String], damage: &[bool]) -> (Vec<ReturnLineInput>, Vec<String>, Micros) {
     let mut lines = Vec::new();
@@ -136,7 +154,7 @@ pub fn parse_return(sale: &Sale, qty: &[String], damage: &[bool]) -> (Vec<Return
         let mut error = String::new();
         if !text.is_empty() {
             match parse_qty(text) {
-                Some(q) if q > l.qty => error = format!("You sold {} {}. Enter that quantity or less.", fmt_qty(l.qty), l.unit),
+                Some(q) if q > l.qty => error = format!("You sold {}. Enter that quantity or less.", sold_text(l)),
                 Some(q) if q > 0 => {
                     if l.qty > 0 {
                         estimate += l.total as i128 * q as i128 / l.qty as i128;
@@ -715,7 +733,7 @@ fn render_detail(ui: &AppWindow, sale: &Sale, version: u32, revisions: &[SaleRev
                 if l.discount > 0 {
                     sub.push(format!("discount {}", rs(l.discount)));
                 }
-                BillLine { name: l.name.as_str().into(), sub: sub.join(" · ").into(), qty: format!("{} {}", fmt_qty(l.qty), l.unit).trim().into(), price: fmt_money(l.unit_price).into(), total: fmt_money(l.total).into() }
+                BillLine { name: l.name.as_str().into(), sub: sub.join(" · ").into(), qty: format!("{} {}", fmt_qty(l.shown_qty()), l.shown_unit()).trim().into(), price: fmt_money(l.shown_unit_price()).into(), total: fmt_money(l.total).into() }
             })
             .collect(),
     ));
@@ -932,7 +950,7 @@ fn render_return(ui: &AppWindow, fresh: bool) {
                 key: l.key.as_str().into(),
                 name: l.name.as_str().into(),
                 sub: if l.batch_no.is_empty() { rs(l.total).into() } else { format!("Batch {} · {}", l.batch_no, rs(l.total)).into() },
-                sold: format!("{} {}", fmt_qty(l.qty), l.unit).trim().into(),
+                sold: sold_text(l).into(),
                 qty: d.qty[i].as_str().into(),
                 damage: d.damage[i],
                 error: errors[i].as_str().into(),

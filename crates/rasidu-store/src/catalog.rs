@@ -124,7 +124,8 @@ pub(crate) const PRODUCT_SELECT: &str = "SELECT p.id,p.name,p.sku,p.category_id,
  p.reorder_level,p.variant_of,p.schedule,p.generic_name,p.manufacturer,p.rack,p.is_active,
  (SELECT COALESCE(SUM(qty),0) FROM lot WHERE product_id=p.id AND store_id=?1),
  (SELECT group_concat(barcode, char(31)) FROM product_barcode WHERE product_id=p.id),
- (SELECT group_concat(unit||char(30)||base_qty, char(31)) FROM product_conversion WHERE product_id=p.id)
+ (SELECT group_concat(unit||char(30)||base_qty, char(31)) FROM product_conversion WHERE product_id=p.id),
+ p.default_unit
  FROM product p ";
 
 pub(crate) fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
@@ -151,6 +152,7 @@ pub(crate) fn product_from_row(r: &rusqlite::Row) -> rusqlite::Result<Product> {
         rack: r.get(17)?,
         is_active: r.get(18)?,
         stock: r.get(19)?,
+        default_unit: r.get(22)?,
         barcodes: barcodes
             .map(|b| b.split('\u{1f}').map(str::to_string).collect())
             .unwrap_or_default(),
@@ -504,6 +506,8 @@ pub(crate) fn check_product(product: &mut Product) -> ApiResult<()> {
     if product.base_unit.trim().is_empty() {
         product.base_unit = "pcs".into();
     }
+    product.default_unit =
+        rasidu_core::units::check_default_unit(product).map_err(ApiError::Validation)?;
     if product.barcodes.iter().any(|b| {
         rasidu_core::locations::parse_bin_scan_code(b).is_some()
             || b.trim()
@@ -565,19 +569,20 @@ pub(crate) fn save_product_tx(
         p.manufacturer.trim(),
         p.rack.trim(),
         p.is_active,
-        at
+        at,
+        p.default_unit.trim()
     ];
     if before.is_some() {
         tx.execute(
             "UPDATE product SET name=?2,sku=?3,category_id=?4,brand_id=?5,hsn=?6,tax_rate_id=?7,base_unit=?8,mrp=?9,price=?10,is_weighed=?11,plu=?12,
-             reorder_level=?13,variant_of=?14,schedule=?15,generic_name=?16,manufacturer=?17,rack=?18,is_active=?19,updated_at=?20 WHERE id=?1",
+             reorder_level=?13,variant_of=?14,schedule=?15,generic_name=?16,manufacturer=?17,rack=?18,is_active=?19,updated_at=?20,default_unit=?21 WHERE id=?1",
             args,
         )
         .map_err(internal)?;
     } else {
         tx.execute(
             "INSERT INTO product(id,name,sku,category_id,brand_id,hsn,tax_rate_id,base_unit,mrp,price,is_weighed,plu,reorder_level,variant_of,schedule,
-             generic_name,manufacturer,rack,is_active,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?20)",
+             generic_name,manufacturer,rack,is_active,created_at,updated_at,default_unit) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?20,?21)",
             args,
         )
         .map_err(internal)?;

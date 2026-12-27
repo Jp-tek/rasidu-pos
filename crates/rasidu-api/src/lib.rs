@@ -106,6 +106,11 @@ pub struct OrgSettings {
     /// else there is no code field.
     #[serde(default)]
     pub search_code_field: Option<String>,
+    /// "Start bill lines in the pack unit". On: a product with an empty `Product::default_unit` starts a new
+    /// bill line in its pack unit (`rasidu_core::units::pack_unit`). Off (default): such a product starts in
+    /// the base unit.
+    #[serde(default)]
+    pub start_in_pack_unit: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -247,6 +252,10 @@ pub struct Product {
     pub is_active: bool,
     /// Read-only: stock on hand in the store of the `Ctx`.
     pub stock: Milli,
+    /// Unit of a new bill line. Empty = follow `OrgSettings::start_in_pack_unit`. Else the base unit or the
+    /// unit of one of `conversions`. Prices, stock and lots stay in the base unit.
+    #[serde(default)]
+    pub default_unit: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -457,10 +466,18 @@ pub struct PricedLine {
     pub hsn: String,
     pub batch_no: String,
     pub expiry: String,
+    /// Quantity in base units.
     pub qty: Milli,
+    /// Unit that the cashier sold in. The base unit, or a pack unit.
     pub unit: String,
+    /// Base quantity of one `unit`, in milli. 0 = `unit` is the base unit (or the value is not known).
+    #[serde(default)]
+    pub unit_qty: Milli,
+    /// Base unit of the product. Empty in old data.
+    #[serde(default)]
+    pub base_unit: String,
     pub mrp: Micros,
-    /// Tax-inclusive unit price before discount.
+    /// Tax-inclusive price of one base unit, before discount.
     pub unit_price: Micros,
     pub discount: Micros,
     pub taxable: Micros,
@@ -473,6 +490,43 @@ pub struct PricedLine {
     pub total: Micros,
     pub offers: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+impl PricedLine {
+    /// `true` when the line sold a whole or a decimal number of a pack unit with a known size.
+    /// Example: 10 or 15 tablets in a strip of 10 (1 or 1.5 strip). Not 1 tablet in a strip of 15.
+    pub fn is_pack(&self) -> bool {
+        self.unit_qty > 0
+            && self.unit_qty != 1000
+            && ((self.qty as i128) * 1000) % (self.unit_qty as i128) == 0
+    }
+
+    /// Quantity in `shown_unit`, in milli. Example: 10_000 base milli in a strip of 10 = 1_000 (1 strip).
+    pub fn shown_qty(&self) -> Milli {
+        if self.is_pack() {
+            ((self.qty as i128) * 1000 / (self.unit_qty as i128)) as Milli
+        } else {
+            self.qty
+        }
+    }
+
+    /// Unit of `shown_qty`: `unit` for a pack line, else the base unit.
+    pub fn shown_unit(&self) -> &str {
+        if self.is_pack() || self.base_unit.is_empty() {
+            &self.unit
+        } else {
+            &self.base_unit
+        }
+    }
+
+    /// Price of one `shown_unit`. Example: 5.00 for one tablet = 50.00 for a strip of 10.
+    pub fn shown_unit_price(&self) -> Micros {
+        if self.is_pack() {
+            ((self.unit_price as i128) * (self.unit_qty as i128) / 1000) as Micros
+        } else {
+            self.unit_price
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

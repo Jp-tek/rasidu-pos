@@ -883,6 +883,56 @@ fn printing_without_a_printer_writes_files() {
     );
 }
 
+// ---------- Default sell unit ----------
+
+#[test]
+fn pack_unit_first_sells_one_strip_and_prints_it() {
+    let s = shop("sell-unit");
+    let mut settings = s.b.settings().expect("settings");
+    settings.start_in_pack_unit = true;
+    s.b.save_settings(&s.ctx, settings.clone())
+        .expect("save settings");
+    // A demo product with stock gets a pack unit: 1 strip = 10 base units.
+    let mut p = products(&s).remove(0);
+    p.conversions = vec![UnitConversion {
+        unit: "strip".into(),
+        base_qty: 10_000,
+    }];
+    let p = s.b.save_product(&s.ctx, p).expect("save product");
+    assert_eq!(p.default_unit, "");
+    let before = p.stock;
+    // A scan adds 1 strip = 10 tablets.
+    let mut cart = Cart::default();
+    crate::checkout::add_to_cart(&mut cart, &p, 1000, settings.start_in_pack_unit);
+    assert_eq!(
+        (cart.lines[0].unit.as_str(), cart.lines[0].qty),
+        ("strip", 10_000)
+    );
+    let input = cart.to_input();
+    let preview = s.b.preview_cart(&s.ctx, &input).expect("preview");
+    assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+    let line = &preview.lines[0];
+    assert_eq!((line.shown_qty(), line.shown_unit()), (1000, "strip"));
+    assert_eq!(line.total, crate::money::line_value(p.price, 10_000));
+    let sale =
+        s.b.complete_sale(&s.ctx, &input, cash(preview.grand_total), "unit-1")
+            .expect("complete sale");
+    assert_eq!(sale.preview.lines[0].qty, 10_000);
+    assert_eq!(sale.preview.lines[0].unit, "strip");
+    assert_eq!(
+        s.b.product(&s.ctx, &p.id).expect("product").stock,
+        before - 10_000
+    );
+    // The receipt shows 1 strip at the strip price, not "10 strip".
+    let doc = crate::print_wiring::receipt_doc(&sale, &settings, Some(&s.store));
+    assert_eq!(doc.lines[0].qty_milli, 1000);
+    assert_eq!(doc.lines[0].unit, "strip");
+    assert_eq!(doc.lines[0].unit_price, p.price * 10);
+    let text = rasidu_devices::render_receipt_text(&doc, rasidu_devices::PaperWidth::Mm80);
+    assert!(text.contains("1 strip"), "{text}");
+    assert!(!text.contains("10 strip"), "{text}");
+}
+
 // ---------- Crash restore ----------
 
 #[test]

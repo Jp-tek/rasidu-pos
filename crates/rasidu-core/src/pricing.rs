@@ -15,6 +15,10 @@ pub struct LineIn {
     pub expiry: String,
     pub qty: Milli,
     pub unit: String,
+    /// Base quantity of one `unit`, in milli. 0 = the base unit. Goes to `PricedLine::unit_qty`.
+    pub unit_qty: Milli,
+    /// Base unit of the product. Goes to `PricedLine::base_unit`.
+    pub base_unit: String,
     pub mrp: Micros,
     /// Tax-inclusive price for one base unit, after price list resolution.
     pub unit_price: Micros,
@@ -251,6 +255,8 @@ pub fn price_cart(input: &PricingInput) -> Priced {
             expiry: line.expiry.clone(),
             qty: line.qty,
             unit: line.unit.clone(),
+            unit_qty: line.unit_qty,
+            base_unit: line.base_unit.clone(),
             mrp: line.mrp,
             unit_price: line.unit_price,
             discount: gross[i] - total,

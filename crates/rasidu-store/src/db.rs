@@ -10,8 +10,9 @@ const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
 const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const SCHEMA_V5: &str = include_str!("schema_v5.sql");
+const SCHEMA_V6: &str = include_str!("schema_v6.sql");
 /// Current schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 /// Tables without change_log triggers.
 const NO_SYNC_TABLES: &[&str] = &["change_log", "idempotency_key"];
 /// Prefix of the search index tables (FTS5 and its shadow tables). They are local only.
@@ -113,7 +114,10 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     if version < 5 {
         tx.execute_batch(SCHEMA_V5).map_err(internal)?;
     }
-    // Add later versions here, in order: `if version < 6 { ... }`. Keep the entries above.
+    if version < 6 {
+        tx.execute_batch(SCHEMA_V6).map_err(internal)?;
+    }
+    // Add later versions here, in order: `if version < 7 { ... }`. Keep the entries above.
     create_change_log_triggers(&tx)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
         .map_err(internal)?;
@@ -662,6 +666,64 @@ mod tests {
         )
         .unwrap();
         assert!(conn.execute("INSERT INTO bulk_edit_batch(id,store_id,kind,user_id,at,revert_of,created_at,updated_at) VALUES('b3','s1','REVERT','u1','t','b1','t','t')", []).is_err());
+        let check: String = conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn version_5_database_upgrades_to_default_sell_unit() {
+        // Make a version 5 database with one product and one sale line, then run the migrations.
+        let mut conn = Connection::open_in_memory().unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        create_change_log_triggers(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 5").unwrap();
+        conn.execute("INSERT INTO product(id,name,base_unit,rack,created_at,updated_at) VALUES('p1','Vitamin E','capsule','B2','t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        // The old product keeps its data and gets an empty default unit (= the shop setting).
+        let (rack, unit): (String, String) = conn
+            .query_row(
+                "SELECT rack, default_unit FROM product WHERE id='p1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((rack.as_str(), unit.as_str()), ("B2", ""));
+        // The new columns are in the change_log payload.
+        conn.execute("UPDATE product SET default_unit='strip' WHERE id='p1'", [])
+            .unwrap();
+        let payload: String = conn
+            .query_row(
+                "SELECT payload FROM change_log WHERE entity='product' ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(payload.contains("\"default_unit\":\"strip\""), "{payload}");
+        let sale_line_cols: String = conn
+            .query_row(
+                "SELECT group_concat(name) FROM pragma_table_info('sale_line')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sale_line_cols.contains("unit_qty"));
+        let trigger: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name='cl_sale_line_ai'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(trigger.contains("unit_qty"));
         let check: String = conn
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
             .unwrap();

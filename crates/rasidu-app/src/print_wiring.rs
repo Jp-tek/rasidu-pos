@@ -368,10 +368,15 @@ pub fn receipt_doc(sale: &Sale, settings: &OrgSettings, store: Option<&Store>) -
                 hsn: l.hsn.clone(),
                 batch: l.batch_no.clone(),
                 expiry: l.expiry.clone(),
-                qty_milli: l.qty,
-                unit: l.unit.clone(),
-                mrp: l.mrp,
-                unit_price: l.unit_price,
+                // A pack line prints in the pack unit: "1 strip" at the strip price, not "10 strip".
+                qty_milli: l.shown_qty(),
+                unit: l.shown_unit().to_string(),
+                mrp: if l.is_pack() {
+                    rasidu_core::money::mul_div_round(l.mrp, l.unit_qty, 1000)
+                } else {
+                    l.mrp
+                },
+                unit_price: l.shown_unit_price(),
                 discount: l.discount,
                 tax_rate_bps: l.tax_rate_bps,
                 line_total: l.total,

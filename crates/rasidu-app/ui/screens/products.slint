@@ -156,6 +156,9 @@ export global ProductsState {
     in-out property <bool> e-weighed;
     in-out property <string> e-plu;
     in property <[ConvRow]> e-conv;
+    // "Default sell unit": the unit of a new bill line for this product.
+    in property <string> e-sell-text;
+    in property <[MenuItem]> e-sell-menu;
     in-out property <string> e-schedule;
     in-out property <string> e-generic;
     in-out property <string> e-maker;
@@ -182,6 +185,7 @@ export global ProductsState {
     callback e-conv-edited(int, int, string);
     callback e-conv-add();
     callback e-conv-remove(int);
+    callback e-sell-picked(string);
     callback e-variant-picked(string, string);
     callback e-variant-clear();
     callback e-changed();
@@ -1050,6 +1054,27 @@ component EditorView inherits VerticalLayout {
                     HorizontalLayout {
                         alignment: start;
                         Btn { text: "Add pack unit"; icon: "plus"; kind: "outline"; clicked => { ProductsState.e-conv-add(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Field {
+                            label: "Default sell unit";
+                            max-width: 320px;
+                            Dropdown {
+                                label: "Default sell unit";
+                                text: ProductsState.e-sell-text;
+                                items: ProductsState.e-sell-menu;
+                                picked(id) => { ProductsState.e-sell-picked(id); }
+                            }
+                        }
+                        Text {
+                            text: "A new bill line starts in this unit. F7 at the checkout changes the unit of a line.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: bottom;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
                     }
                 }
                 if ProductsState.e-pharmacy: SectionCard {

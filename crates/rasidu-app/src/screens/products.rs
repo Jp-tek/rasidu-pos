@@ -152,6 +152,94 @@ pub struct EditText {
     pub maker: String,
     pub reorder: String,
     pub rack: String,
+    /// The "Default sell unit" choice.
+    pub sell: SellChoice,
+}
+
+/// The "Default sell unit" choice of the editor. A pack unit is kept by its row in the pack unit list, so a
+/// rename of the pack unit keeps the choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SellChoice {
+    /// Follow the shop setting "Start bill lines in the pack unit" (stored as "").
+    #[default]
+    Shop,
+    /// The base unit.
+    Base,
+    /// The pack unit in this row of `EditText::conv`.
+    Pack(usize),
+}
+
+impl SellChoice {
+    /// The menu id: "shop", "base" or "pack:N".
+    pub fn id(self) -> String {
+        match self {
+            SellChoice::Shop => "shop".into(),
+            SellChoice::Base => "base".into(),
+            SellChoice::Pack(i) => format!("pack:{i}"),
+        }
+    }
+
+    /// Parses a menu id. An unknown id gives `Shop`.
+    pub fn parse(id: &str) -> Self {
+        match id {
+            "base" => SellChoice::Base,
+            _ => id.strip_prefix("pack:").and_then(|n| n.parse().ok()).map(SellChoice::Pack).unwrap_or_default(),
+        }
+    }
+
+    /// The choice for the stored `Product::default_unit`. A unit that the product does not have gives `Shop`.
+    pub fn of(default_unit: &str, base_unit: &str, conv: &[(String, String)]) -> Self {
+        let unit = default_unit.trim();
+        if unit.is_empty() {
+            SellChoice::Shop
+        } else if unit.eq_ignore_ascii_case(base_unit.trim()) {
+            SellChoice::Base
+        } else {
+            conv.iter().position(|c| c.0.trim().eq_ignore_ascii_case(unit)).map(SellChoice::Pack).unwrap_or_default()
+        }
+    }
+
+    /// The value to store in `Product::default_unit`. A pack row without a name gives "".
+    pub fn unit(self, base_unit: &str, conv: &[(String, String)]) -> String {
+        match self {
+            SellChoice::Shop => String::new(),
+            SellChoice::Base => base_unit.trim().to_string(),
+            SellChoice::Pack(i) => conv.get(i).map(|c| c.0.trim().to_string()).unwrap_or_default(),
+        }
+    }
+
+    /// The choice after the user removes the pack row `removed`. The removed unit goes back to `Shop`.
+    pub fn after_remove(self, removed: usize) -> Self {
+        match self {
+            SellChoice::Pack(i) if i == removed => SellChoice::Shop,
+            SellChoice::Pack(i) if i > removed => SellChoice::Pack(i - 1),
+            other => other,
+        }
+    }
+}
+
+/// The menu of "Default sell unit": (id, label). "Shop setting", the base unit, then each named pack unit.
+/// `shop_pack` = the shop setting "Start bill lines in the pack unit" is on.
+pub fn sell_items(base_unit: &str, conv: &[(String, String)], shop_pack: bool) -> Vec<(String, String)> {
+    let base = base_unit.trim();
+    let shop = if shop_pack { "Shop setting (the pack unit)" } else { "Shop setting (the base unit)" };
+    let mut items = vec![(SellChoice::Shop.id(), shop.to_string())];
+    items.push((SellChoice::Base.id(), if base.is_empty() { "Base unit".to_string() } else { format!("{base} (base unit)") }));
+    for (i, (unit, qty)) in conv.iter().enumerate() {
+        if unit.trim().is_empty() {
+            continue;
+        }
+        let label = if qty.trim().is_empty() { unit.trim().to_string() } else { format!("{} ({} {base})", unit.trim(), qty.trim()) };
+        items.push((SellChoice::Pack(i).id(), label));
+    }
+    items
+}
+
+/// The text of the "Default sell unit" field. A choice that is not in the menu now shows "Shop setting".
+pub fn sell_text(choice: SellChoice, base_unit: &str, conv: &[(String, String)], shop_pack: bool) -> String {
+    let items = sell_items(base_unit, conv, shop_pack);
+    let id = choice.id();
+    items.iter().find(|(i, _)| *i == id).or(items.first()).map(|(_, l)| l.clone()).unwrap_or_default()
 }
 
 /// Builds the product for the save. Returns the errors by field when a value is not valid.
@@ -217,6 +305,7 @@ pub fn build_product(base: &Product, t: &EditText, mrp_enforced: bool) -> Result
         manufacturer: t.maker.trim().to_string(),
         rack: t.rack.trim().to_string(),
         is_active: t.active,
+        default_unit: t.sell.unit(&t.unit, &t.conv),
         ..base.clone()
     })
 }
@@ -247,6 +336,8 @@ struct Screen {
     base: Product,
     barcodes: Vec<String>,
     conv: Vec<(String, String)>,
+    /// The "Default sell unit" choice of the editor.
+    sell: SellChoice,
     total: u32,
     /// Custom fields of the product in the editor.
     cf: Vec<CfEdit>,
@@ -688,6 +779,7 @@ fn open_editor(ui: &AppWindow, p: Option<Product>) {
     st(|s| {
         s.base = p.clone();
         s.barcodes = barcodes;
+        s.sell = SellChoice::of(&p.default_unit, &p.base_unit, &conv);
         s.conv = conv;
     });
     show_lists(ui);
@@ -760,6 +852,18 @@ fn show_lists(ui: &AppWindow) {
     let (barcodes, conv) = st(|s| (s.barcodes.clone(), s.conv.clone()));
     g.set_e_barcodes(model(barcodes.iter().map(SharedString::from).collect()));
     g.set_e_conv(model(conv.iter().map(|c| ConvRow { unit: c.0.as_str().into(), qty: c.1.as_str().into() }).collect()));
+    show_sell(ui);
+}
+
+/// Makes the "Default sell unit" menu and text again from the base unit and the pack unit rows.
+fn show_sell(ui: &AppWindow) {
+    let g = ui.global::<ProductsState>();
+    let base = g.get_e_unit().to_string();
+    let shop_pack = with(|s| s.settings.start_in_pack_unit);
+    let (conv, sell) = st(|s| (s.conv.clone(), s.sell));
+    let item = |(id, label): (String, String)| MenuItem { id: id.into(), label: label.into(), checked: false, ..MenuItem::default() };
+    g.set_e_sell_menu(model(sell_items(&base, &conv, shop_pack).into_iter().map(item).collect()));
+    g.set_e_sell_text(sell_text(sell, &base, &conv, shop_pack).into());
 }
 
 fn show_choices(ui: &AppWindow) {
@@ -805,7 +909,7 @@ fn clear_errors(ui: &AppWindow) {
 
 fn edit_text(ui: &AppWindow) -> EditText {
     let g = ui.global::<ProductsState>();
-    let (barcodes, conv) = st(|s| (s.barcodes.clone(), s.conv.clone()));
+    let (barcodes, conv, sell) = st(|s| (s.barcodes.clone(), s.conv.clone(), s.sell));
     EditText {
         name: g.get_e_name().into(),
         sku: g.get_e_sku().into(),
@@ -823,6 +927,7 @@ fn edit_text(ui: &AppWindow) -> EditText {
         maker: g.get_e_maker().into(),
         reorder: g.get_e_reorder().into(),
         rack: g.get_e_rack().into(),
+        sell,
     }
 }
 
@@ -1086,6 +1191,13 @@ pub fn init(ui: &AppWindow) {
     on!(on_e_changed, |ui| {
         ui.global::<ProductsState>().set_e_dirty(true);
         show_margin(ui);
+        // The base unit name is in the "Default sell unit" menu.
+        show_sell(ui);
+    });
+    on!(on_e_sell_picked, |ui, id| {
+        st(|s| s.sell = SellChoice::parse(id.as_str()));
+        ui.global::<ProductsState>().set_e_dirty(true);
+        show_sell(ui);
     });
     on!(on_e_category_picked, |ui, id| {
         st(|s| s.base.category_id = (!id.is_empty()).then(|| id.to_string()));
@@ -1134,6 +1246,8 @@ pub fn init(ui: &AppWindow) {
             }
         });
         ui.global::<ProductsState>().set_e_dirty(true);
+        // A rename keeps the choice (it is kept by row). The menu shows the new name.
+        show_sell(ui);
     });
     on!(on_e_conv_add, |ui| {
         st(|s| s.conv.push((String::new(), String::new())));
@@ -1143,6 +1257,7 @@ pub fn init(ui: &AppWindow) {
         st(|s| {
             if (i.max(0) as usize) < s.conv.len() {
                 s.conv.remove(i.max(0) as usize);
+                s.sell = s.sell.after_remove(i.max(0) as usize);
             }
         });
         ui.global::<ProductsState>().set_e_dirty(true);
@@ -1353,9 +1468,54 @@ mod tests {
         assert_eq!(p.barcodes, vec!["8901234567890".to_string()]);
         assert_eq!(p.conversions[0].base_qty, 10_000);
         assert_eq!(p.schedule, "H");
+        assert_eq!(p.default_unit, "");
         let saved = s.b.save_product(&s.ctx, p).expect("save");
         let found = s.b.scan(&s.ctx, "8901234567890").expect("scan");
         assert_eq!(found.products[0].id, saved.id);
+        // Default sell unit = the strip row.
+        let strip = EditText { sell: SellChoice::Pack(0), ..good.clone() };
+        let p = build_product(&saved, &strip, true).expect("product");
+        assert_eq!(p.default_unit, "strip");
+        let saved = s.b.save_product(&s.ctx, p).expect("save with a default unit");
+        assert_eq!(s.b.product(&s.ctx, &saved.id).expect("load").default_unit, "strip");
+        // The editor opens on the same choice.
+        let conv = vec![("strip".to_string(), "10".to_string())];
+        assert_eq!(SellChoice::of(&saved.default_unit, &saved.base_unit, &conv), SellChoice::Pack(0));
+    }
+
+    #[test]
+    fn sell_unit_choice_follows_the_pack_unit_rows() {
+        let mut conv = vec![("strip".to_string(), "10".to_string()), ("box".to_string(), "100".to_string())];
+        let items: Vec<String> = sell_items("tab", &conv, true).into_iter().map(|i| i.1).collect();
+        assert_eq!(items, vec!["Shop setting (the pack unit)", "tab (base unit)", "strip (10 tab)", "box (100 tab)"]);
+        assert_eq!(sell_items("tab", &conv, false)[0].1, "Shop setting (the base unit)");
+        // Ids round trip.
+        for c in [SellChoice::Shop, SellChoice::Base, SellChoice::Pack(1)] {
+            assert_eq!(SellChoice::parse(&c.id()), c);
+        }
+        assert_eq!(SellChoice::parse("?"), SellChoice::Shop);
+        // The stored value gives the choice. An unknown unit gives "Shop setting".
+        assert_eq!(SellChoice::of("", "tab", &conv), SellChoice::Shop);
+        assert_eq!(SellChoice::of("TAB", "tab", &conv), SellChoice::Base);
+        assert_eq!(SellChoice::of("box", "tab", &conv), SellChoice::Pack(1));
+        assert_eq!(SellChoice::of("card", "tab", &conv), SellChoice::Shop);
+        // A rename keeps the row: the stored unit is the new name.
+        let choice = SellChoice::Pack(1);
+        conv[1].0 = "carton".into();
+        assert_eq!(choice.unit("tab", &conv), "carton");
+        assert_eq!(sell_text(choice, "tab", &conv, false), "carton (100 tab)");
+        // A rename of the base unit keeps "base unit".
+        assert_eq!(SellChoice::Base.unit("capsule", &conv), "capsule");
+        // Remove a row before the choice: the choice moves up. Remove the chosen row: back to "Shop setting".
+        assert_eq!(choice.after_remove(0), SellChoice::Pack(0));
+        assert_eq!(choice.after_remove(1), SellChoice::Shop);
+        assert_eq!(SellChoice::Pack(0).after_remove(1), SellChoice::Pack(0));
+        assert_eq!(SellChoice::Base.after_remove(0), SellChoice::Base);
+        // A pack row without a name is not in the menu, and the text shows "Shop setting".
+        let blank = vec![(String::new(), String::new())];
+        assert_eq!(sell_items("tab", &blank, false).len(), 2);
+        assert_eq!(sell_text(SellChoice::Pack(0), "tab", &blank, false), "Shop setting (the base unit)");
+        assert_eq!(SellChoice::Pack(0).unit("tab", &blank), "");
     }
 
     #[test]

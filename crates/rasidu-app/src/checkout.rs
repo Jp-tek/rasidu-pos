@@ -643,7 +643,7 @@ pub(crate) fn add_product(ui: &AppWindow, p: Product, qty: Milli, has_scale_qty:
     if ui.global::<Sell>().get_editing() {
         end_edit(ui);
     }
-    let index = with(|s| s.cart.add_product(&p, qty));
+    let index = with(|s| add_to_cart(&mut s.cart, &p, qty, s.settings.start_in_pack_unit));
     // Each add path comes here: the search mode goes back to All.
     ex(|e| e.mode.reset());
     render_mode(ui, ui.global::<Checkout>().get_input().trim());
@@ -654,6 +654,22 @@ pub(crate) fn add_product(ui: &AppWindow, p: Product, qty: Milli, has_scale_qty:
     if p.is_weighed && !has_scale_qty && (qty == 0 || qty == 1000) {
         start_edit(ui);
     }
+}
+
+/// Adds `p` to the cart in its default sell unit (`rasidu_core::units::sell_unit`). `qty` is the count of that
+/// unit (1000 = 1, `3*code` = 3000). A weighed product stays in the base unit, because `qty` can be a weight
+/// from a scale barcode. Returns the index of the line.
+pub(crate) fn add_to_cart(
+    cart: &mut crate::cart::Cart,
+    p: &Product,
+    qty: Milli,
+    start_in_pack_unit: bool,
+) -> usize {
+    if p.is_weighed {
+        return cart.add_product(p, qty);
+    }
+    let unit = rasidu_core::units::sell_unit(p, start_in_pack_unit);
+    cart.add_in_unit(p, qty, &unit)
 }
 
 // ---------- Cart and preview ----------
@@ -1567,11 +1583,17 @@ fn picker_chosen(ui: &AppWindow, index: i32) {
                         Some(id) => b.customer(id).ok(),
                         None => None,
                     };
-                    Ok::<_, ApiError>((cart, customer))
+                    // The pack units of each line: a line in a strip shows "1 strip", not "10 strip".
+                    let products: Vec<Product> = cart
+                        .lines
+                        .iter()
+                        .filter_map(|l| b.product(&ctx, &l.product_id).ok())
+                        .collect();
+                    Ok::<_, ApiError>((cart, customer, products))
                 },
                 |ui, r| match r {
-                    Ok((cart, customer)) => {
-                        with(|s| s.cart.load_input(cart, customer));
+                    Ok((cart, customer, products)) => {
+                        with(|s| s.cart.load_input(cart, customer, &products));
                         cart_changed(ui);
                         refresh_held_count(ui);
                     }

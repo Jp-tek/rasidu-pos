@@ -337,6 +337,8 @@ fn build_cart(conn: &Connection, ctx: &Ctx, cart: &CartInput) -> ApiResult<Built
                 } else {
                     line.unit.clone()
                 },
+                unit_qty: unit_qty_of(&product, &line.unit),
+                base_unit: product.base_unit.clone(),
                 mrp,
                 unit_price,
                 tax_rate_bps: rate_bps,
@@ -635,12 +637,12 @@ pub(crate) fn complete_sale(
         for (i, (line, extra)) in p.lines.iter().zip(&built.extras).enumerate() {
             tx.execute(
                 "INSERT INTO sale_line(id,sale_id,line_no,line_key,product_id,lot_id,name,hsn,batch_no,expiry,schedule,qty,unit,mrp,unit_price,cost,discount,taxable,
-                 tax_rate_bps,cess_bps,cgst,sgst,igst,cess,total,offers_json,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?27)",
+                 tax_rate_bps,cess_bps,cgst,sgst,igst,cess,total,offers_json,created_at,updated_at,unit_qty)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?27,?28)",
                 params![
                     new_id(), sale_id, i as i64 + 1, line.key, line.product_id, line.lot_id, line.name, line.hsn, line.batch_no, line.expiry, extra.schedule,
                     line.qty, line.unit, line.mrp, line.unit_price, extra.cost, line.discount, line.taxable, line.tax_rate_bps, extra.cess_bps, line.cgst,
-                    line.sgst, line.igst, line.cess, line.total, serde_json::to_string(&line.offers).map_err(internal)?, at
+                    line.sgst, line.igst, line.cess, line.total, serde_json::to_string(&line.offers).map_err(internal)?, at, line.unit_qty
                 ],
             )
             .map_err(internal)?;
@@ -798,9 +800,28 @@ fn priced_line_from_row(r: &rusqlite::Row) -> rusqlite::Result<PricedLine> {
         total: r.get(18)?,
         offers: serde_json::from_str(&offers).unwrap_or_default(),
         warnings: Vec::new(),
+        unit_qty: r.get(20)?,
+        base_unit: r.get(21)?,
     })
 }
-const LINE_COLS: &str = "line_key,product_id,lot_id,name,hsn,batch_no,expiry,qty,unit,mrp,unit_price,discount,taxable,tax_rate_bps,cgst,sgst,igst,cess,total,offers_json";
+/// Sale line columns for `priced_line_from_row`. A line from before schema version 6 has `unit_qty` 0: the
+/// size comes from the current pack unit of the product.
+const LINE_COLS: &str = "line_key,product_id,lot_id,name,hsn,batch_no,expiry,qty,unit,mrp,unit_price,discount,taxable,tax_rate_bps,cgst,sgst,igst,cess,total,offers_json,
+ CASE WHEN sale_line.unit_qty>0 THEN sale_line.unit_qty ELSE COALESCE((SELECT c.base_qty FROM product_conversion c WHERE c.product_id=sale_line.product_id AND c.unit=sale_line.unit LIMIT 1),0) END,
+ COALESCE((SELECT p.base_unit FROM product p WHERE p.id=sale_line.product_id),'')";
+
+/// Base quantity of one `unit` of `p`, in milli. 0 = the base unit (an empty unit, or a unit that is not a
+/// pack unit of the product).
+pub(crate) fn unit_qty_of(p: &Product, unit: &str) -> Milli {
+    if unit.is_empty() || unit == p.base_unit {
+        return 0;
+    }
+    p.conversions
+        .iter()
+        .find(|c| c.unit == unit)
+        .map(|c| c.base_qty)
+        .unwrap_or(0)
+}
 
 fn load_sale(conn: &Connection, id: &str) -> ApiResult<Sale> {
     let row = opt(conn.query_row(
@@ -1183,6 +1204,8 @@ pub(crate) fn return_sale(db: &Db, ctx: &Ctx, input: ReturnInput) -> ApiResult<S
                             total: r.get(21)?,
                             offers: serde_json::from_str(&offers).unwrap_or_default(),
                             warnings: Vec::new(),
+                            unit_qty: r.get(23)?,
+                            base_unit: r.get(24)?,
                         },
                     ))
                 },

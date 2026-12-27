@@ -25,7 +25,7 @@ pub struct Section {
 
 pub const SECTIONS: &[Section] = &[
     Section { id: "shop", label: "Shop", icon: "store", description: "Name, time zone, UPI ID and receipt text.", words: "business name organisation time zone timezone upi qr receipt header footer", admin: true },
-    Section { id: "billing", label: "Billing rules", icon: "receipt-text", description: "Rounding, discount limit, GST scheme, stock rules and the code field.", words: "rounding round discount limit cashier manager pin variance shift expiry near composition gst negative stock code field drug search hash", admin: true },
+    Section { id: "billing", label: "Billing rules", icon: "receipt-text", description: "Rounding, discount limit, GST scheme, stock rules, the sell unit and the code field.", words: "rounding round discount limit cashier manager pin variance shift expiry near composition gst negative stock code field drug search hash pack unit strip sell unit default", admin: true },
     Section { id: "stores", label: "Stores and registers", icon: "building", description: "Each store has an address, a GSTIN and one or more registers.", words: "store branch register counter gstin state bill prefix drug licence address", admin: true },
     Section { id: "users", label: "Users and roles", icon: "users", description: "Who can sign in, and what each role can do.", words: "user role owner manager cashier accountant password pin permission staff", admin: true },
     Section { id: "taxes", label: "Tax rates", icon: "badge-percent", description: "GST and cess rates for products.", words: "tax gst cess rate hsn percent", admin: true },
@@ -253,6 +253,7 @@ fn fill_forms(ui: &AppWindow, s: &OrgSettings) {
     st.set_near_expiry(s.near_expiry_days.to_string().into());
     st.set_composition(s.is_composition);
     st.set_negative_stock(s.allow_negative_stock);
+    st.set_pack_unit_first(s.start_in_pack_unit);
     fill_code_field(ui, &code_choice(s.search_code_field.as_deref()));
     set_errors(ui, &FormErrors::default());
     st.set_dirty(false);
@@ -615,6 +616,7 @@ fn save(ui: &AppWindow) {
     settings.receipt_footer = st.get_receipt_footer().trim().to_string();
     settings.is_composition = st.get_composition();
     settings.allow_negative_stock = st.get_negative_stock();
+    settings.start_in_pack_unit = st.get_pack_unit_first();
     settings.search_code_field = code_setting(&st.get_code_field());
     st.set_saving(true);
     let cx = ctx();

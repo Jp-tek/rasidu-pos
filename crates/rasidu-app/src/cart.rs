@@ -78,7 +78,8 @@ impl Cart {
         format!("L{}", self.next_key)
     }
 
-    /// Adds a product. A line with the same product, automatic lot and base unit gets more quantity.
+    /// Adds a product in the base unit. `qty` is in base units (for example a weight from a scale barcode).
+    /// A line with the same product, automatic lot and base unit gets more quantity.
     /// Returns the index of the line.
     pub fn add_product(&mut self, p: &Product, qty: Milli) -> usize {
         let qty = if qty <= 0 { 1000 } else { qty };
@@ -90,6 +91,40 @@ impl Cart {
             self.lines[i].qty = self.lines[i].qty.saturating_add(qty);
             return i;
         }
+        self.push_line(p, qty, String::new())
+    }
+
+    /// Adds `count` of `unit` (display milli: 1000 = one unit). An empty `unit`, or a unit that the product does
+    /// not have, is the base unit. A line with the same product and automatic lot gets `count` more of the unit
+    /// that the line shows now, also after an F7 unit change. Returns the index of the line.
+    pub fn add_in_unit(&mut self, p: &Product, count: Milli, unit: &str) -> usize {
+        let count = if count <= 0 { 1000 } else { count };
+        if let Some(i) = self
+            .lines
+            .iter()
+            .position(|l| l.product_id == p.id && l.lot_id.is_none())
+        {
+            let line = &mut self.lines[i];
+            let more = (count as i128) * (line.unit_factor() as i128) / 1000;
+            line.qty = line
+                .qty
+                .saturating_add(more.clamp(1, i64::MAX as i128) as Milli);
+            return i;
+        }
+        let unit = p
+            .conversions
+            .iter()
+            .find(|c| c.unit == unit && c.base_qty > 0)
+            .map(|c| c.unit.clone())
+            .unwrap_or_default();
+        let index = self.push_line(p, 1000, unit);
+        let line = &mut self.lines[index];
+        let qty = (count as i128) * (line.unit_factor() as i128) / 1000;
+        line.qty = qty.clamp(1, i64::MAX as i128) as Milli;
+        index
+    }
+
+    fn push_line(&mut self, p: &Product, qty: Milli, unit: String) -> usize {
         let key = self.new_key();
         self.lines.push(CartLine {
             key,
@@ -103,7 +138,7 @@ impl Cart {
                 .collect(),
             lot_id: None,
             qty,
-            unit: String::new(),
+            unit,
             discount: Discount::None,
             price: p.price,
             rack: p.rack.clone(),
@@ -211,23 +246,38 @@ impl Cart {
         }
     }
 
-    /// Loads a held sale. The preview gives the names later.
-    pub fn load_input(&mut self, input: CartInput, customer: Option<Customer>) {
+    /// Loads a held sale. `products` gives the name, the base unit and the pack units of each line, so that a
+    /// line in a pack unit shows the correct quantity. For a product that is not in `products`, the preview
+    /// gives the name later.
+    pub fn load_input(
+        &mut self,
+        input: CartInput,
+        customer: Option<Customer>,
+        products: &[Product],
+    ) {
         self.clear();
         for l in input.lines {
             let key = self.new_key();
+            let p = products.iter().find(|p| p.id == l.product_id);
             self.lines.push(CartLine {
                 key,
                 product_id: l.product_id,
-                name: String::new(),
-                base_unit: String::new(),
-                units: Vec::new(),
+                name: p.map(|p| p.name.clone()).unwrap_or_default(),
+                base_unit: p.map(|p| p.base_unit.clone()).unwrap_or_default(),
+                units: p
+                    .map(|p| {
+                        p.conversions
+                            .iter()
+                            .map(|c| (c.unit.clone(), c.base_qty))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 lot_id: l.lot_id,
                 qty: l.qty,
                 unit: l.unit,
                 discount: l.discount,
-                price: 0,
-                rack: String::new(),
+                price: p.map(|p| p.price).unwrap_or(0),
+                rack: p.map(|p| p.rack.clone()).unwrap_or_default(),
             });
         }
         self.customer = customer;
@@ -321,6 +371,153 @@ mod tests {
         assert_eq!(c.lines.len(), 2);
         assert_eq!(c.lines[0].qty, 4000);
         assert_eq!(c.estimate(), 22_000_000);
+    }
+
+    fn many_packs(id: &str) -> Product {
+        Product {
+            conversions: vec![
+                UnitConversion {
+                    unit: "box".into(),
+                    base_qty: 150_000,
+                },
+                UnitConversion {
+                    unit: "strip".into(),
+                    base_qty: 15_000,
+                },
+            ],
+            ..product(id, 2_000_000)
+        }
+    }
+
+    #[test]
+    fn add_uses_the_product_default_unit() {
+        let mut c = Cart::default();
+        let mut p = product("a", 5_000_000);
+        p.default_unit = "strip".into();
+        // The product setting wins over the shop setting (off here).
+        assert_eq!(crate::checkout::add_to_cart(&mut c, &p, 1000, false), 0);
+        assert_eq!(
+            (c.lines[0].unit.as_str(), c.lines[0].qty),
+            ("strip", 10_000)
+        );
+        assert_eq!(
+            (c.lines[0].display_qty(), c.lines[0].display_unit()),
+            (1000, "strip")
+        );
+        assert_eq!(c.estimate(), 50_000_000);
+        // The same product again: 1 more strip.
+        assert_eq!(crate::checkout::add_to_cart(&mut c, &p, 1000, false), 0);
+        assert_eq!((c.lines.len(), c.lines[0].qty), (1, 20_000));
+        // "3*code" gives 3 strips.
+        crate::checkout::add_to_cart(&mut c, &p, 3000, false);
+        assert_eq!(c.lines[0].qty, 50_000);
+        // The base unit as the default unit stays in tablets, also with the shop setting on.
+        let mut tab = product("b", 1_000_000);
+        tab.default_unit = "tab".into();
+        crate::checkout::add_to_cart(&mut c, &tab, 1000, true);
+        assert_eq!((c.lines[1].unit.as_str(), c.lines[1].qty), ("", 1000));
+    }
+
+    #[test]
+    fn add_follows_the_shop_setting_when_the_product_has_no_default() {
+        let p = product("a", 1_000_000);
+        let mut off = Cart::default();
+        crate::checkout::add_to_cart(&mut off, &p, 1000, false);
+        assert_eq!((off.lines[0].unit.as_str(), off.lines[0].qty), ("", 1000));
+        let mut on = Cart::default();
+        crate::checkout::add_to_cart(&mut on, &p, 1000, true);
+        assert_eq!(
+            (on.lines[0].unit.as_str(), on.lines[0].qty),
+            ("strip", 10_000)
+        );
+        // No pack unit: the base unit.
+        let mut plain = product("c", 1_000_000);
+        plain.conversions.clear();
+        crate::checkout::add_to_cart(&mut on, &plain, 1000, true);
+        assert_eq!((on.lines[1].unit.as_str(), on.lines[1].qty), ("", 1000));
+        // A weighed product stays in the base unit: the quantity can be a weight from a scale barcode.
+        let mut loose = product("d", 1_000_000);
+        loose.is_weighed = true;
+        crate::checkout::add_to_cart(&mut on, &loose, 250, true);
+        assert_eq!((on.lines[2].unit.as_str(), on.lines[2].qty), ("", 250));
+    }
+
+    #[test]
+    fn shop_setting_takes_the_smallest_pack() {
+        let mut c = Cart::default();
+        crate::checkout::add_to_cart(&mut c, &many_packs("a"), 1000, true);
+        assert_eq!(
+            (c.lines[0].unit.as_str(), c.lines[0].qty),
+            ("strip", 15_000)
+        );
+        // A product default of the big pack.
+        let mut p = many_packs("b");
+        p.default_unit = "box".into();
+        crate::checkout::add_to_cart(&mut c, &p, 1000, true);
+        assert_eq!((c.lines[1].unit.as_str(), c.lines[1].qty), ("box", 150_000));
+    }
+
+    #[test]
+    fn f7_change_after_the_default_unit() {
+        let mut c = Cart::default();
+        let p = product("a", 1_000_000);
+        crate::checkout::add_to_cart(&mut c, &p, 1000, true);
+        assert_eq!(c.lines[0].qty, 10_000);
+        // F7 to tablets keeps the shown quantity: 1 strip becomes 1 tab.
+        c.set_unit(0, "tab");
+        assert_eq!((c.lines[0].unit.as_str(), c.lines[0].qty), ("", 1000));
+        // The next add of the same product adds 1 of the unit of the line now.
+        crate::checkout::add_to_cart(&mut c, &p, 1000, true);
+        assert_eq!((c.lines.len(), c.lines[0].qty), (1, 2000));
+        c.set_unit(0, "strip");
+        assert_eq!(c.lines[0].qty, 20_000);
+        crate::checkout::add_to_cart(&mut c, &p, 1000, true);
+        assert_eq!(c.lines[0].qty, 30_000);
+        // The cart input has base units and the unit.
+        let input = c.to_input();
+        assert_eq!(
+            (input.lines[0].qty, input.lines[0].unit.as_str()),
+            (30_000, "strip")
+        );
+    }
+
+    #[test]
+    fn held_bill_in_a_pack_unit_restores_the_pack_size() {
+        let p = product("a", 1_000_000);
+        let mut c = Cart::default();
+        crate::checkout::add_to_cart(&mut c, &p, 2000, true);
+        let input = c.to_input();
+        let mut back = Cart::default();
+        back.load_input(input.clone(), None, std::slice::from_ref(&p));
+        assert_eq!(
+            (back.lines[0].display_qty(), back.lines[0].display_unit()),
+            (2000, "strip")
+        );
+        assert_eq!(back.lines[0].qty, 20_000);
+        // 1 more strip after the restore.
+        assert!(back.bump(0, 1));
+        assert_eq!(back.lines[0].qty, 30_000);
+        // Without the product (for example a deleted product) the line keeps its base quantity.
+        let mut bare = Cart::default();
+        bare.load_input(input, None, &[]);
+        assert_eq!(bare.lines[0].qty, 20_000);
+    }
+
+    #[test]
+    fn old_cart_file_still_loads() {
+        let dir = std::env::temp_dir().join(format!("rasidu-cart-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        // A cart.json from before the default sell unit (no rack field), with a line in strips.
+        let old = r#"{"store_id":"s1","user_id":"u1","cart":{"lines":[{"key":"L1","product_id":"a","name":"P a","base_unit":"tab","units":[["strip",10000]],"lot_id":null,"qty":20000,"unit":"strip","discount":"None","price":1000000}],"customer":null,"bill_discount":"None","coupon_code":"","buyer_gstin":"","prescription":null,"approver_id":null,"next_key":1}}"#;
+        std::fs::write(dir.join("cart.json"), old).expect("write");
+        let mut c = load_cart(&dir, &"s1".to_string()).expect("old cart");
+        assert_eq!(
+            (c.lines[0].display_qty(), c.lines[0].display_unit()),
+            (2000, "strip")
+        );
+        crate::checkout::add_to_cart(&mut c, &product("a", 1_000_000), 1000, false);
+        assert_eq!((c.lines.len(), c.lines[0].qty), (1, 30_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
