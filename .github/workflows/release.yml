@@ -1,128 +1,126 @@
-# Release build for Rasidu POS. It starts when you push a tag such as v0.1.0.
-# GitHub runs this file only after the repository is on GitHub.
+# Release build for Rasidu POS. See docs/RELEASING.md.
+#
+# Start: publish a GitHub release with a tag vX.Y.Z (or run the workflow by hand with a tag).
+# The job builds rasidu.exe and the NSIS installer on Windows, signs the installer with the
+# ed25519 key in the secret RASIDU_SIGNING_KEY, and attaches three files to the release:
+#   Rasidu-Setup-x64.exe, Rasidu-Setup-x64.exe.sha256, Rasidu-Setup-x64.exe.sig
+# The app updater downloads these files.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag, for example v0.2.0. The release must exist."
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: windows-x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            exe: rasidu.exe
-            arch_label: x64
-          - name: windows-arm64
-            os: windows-latest
-            target: aarch64-pc-windows-msvc
-            exe: rasidu.exe
-            arch_label: arm64
-          - name: macos-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            exe: rasidu
-          - name: macos-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            exe: rasidu
-          - name: linux-x64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            exe: rasidu
+  windows-x64:
+    name: Windows x64 installer
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check the tag
+        id: version
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The tag '$TAG' is not vX.Y.Z (or vX.Y.Z-pre)."
+            exit 1
+          fi
+          v="${TAG#v}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "numver=${v%%[-+]*}" >> "$GITHUB_OUTPUT"
 
-      - name: Install Rust (stable)
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Install Rust (stable, MSVC)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-pc-windows-msvc
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: release-x64
 
-      - name: Install Linux system packages for Slint and winit
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libgl1-mesa-dev libudev-dev libdbus-1-dev
-
-      - name: Build release
-        run: cargo build --release -p rasidu-app --target ${{ matrix.target }}
-
-      - name: Read version from Cargo
-        id: version
+      - name: Build rasidu.exe
         shell: bash
-        run: |
-          v=$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(p["version"] for p in d["packages"] if p["name"]=="rasidu-app"))')
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "numver=${v%%[-+]*}" >> "$GITHUB_OUTPUT"
+        env:
+          RASIDU_VERSION: ${{ steps.version.outputs.version }}
+        run: cargo build --release --locked -p rasidu-app --target x86_64-pc-windows-msvc
 
-      - name: Build Windows installer (NSIS)
-        if: runner.os == 'Windows'
+      - name: Build the signing tool
+        shell: bash
+        run: cargo build --release --locked -p rasidu-sign
+
+      - name: Find or install NSIS
         shell: pwsh
         run: |
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (-not (Test-Path "$nsis\makensis.exe")) {
             choco install nsis -y --no-progress
-            $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
           }
+          if (-not (Test-Path "$nsis\makensis.exe")) {
+            Write-Error "makensis.exe not found in $nsis"
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsis
+          & "$nsis\makensis.exe" -VERSION
+
+      - name: Build the installer (NSIS)
+        shell: pwsh
+        run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
+          # The same defines as scripts/package-windows.sh.
           makensis -V2 -INPUTCHARSET UTF8 `
             "-DVERSION=${{ steps.version.outputs.version }}" `
             "-DNUMVER=${{ steps.version.outputs.numver }}" `
-            "-DARCH_LABEL=${{ matrix.arch_label }}" `
-            "-DSRC_EXE=$PWD\target\${{ matrix.target }}\release\rasidu.exe" `
-            "-DOUT_FILE=$PWD\dist\Rasidu-Setup-${{ matrix.arch_label }}.exe" `
+            "-DARCH_LABEL=x64" `
+            "-DSRC_EXE=$PWD\target\x86_64-pc-windows-msvc\release\rasidu.exe" `
+            "-DOUT_FILE=$PWD\dist\Rasidu-Setup-x64.exe" `
             packaging\windows\rasidu.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist\Rasidu-Setup-x64.exe | Format-List Name, Length
 
-      - name: Collect files
+      - name: Sign the installer
         shell: bash
+        env:
+          RASIDU_SIGNING_KEY: ${{ secrets.RASIDU_SIGNING_KEY }}
         run: |
-          mkdir -p dist
-          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
-          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "dist/rasidu-${{ steps.version.outputs.version }}-${{ matrix.name }}${ext}"
+          if [ -z "$RASIDU_SIGNING_KEY" ]; then
+            echo "::error::The secret RASIDU_SIGNING_KEY is not set. See docs/RELEASING.md."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/signing.key"
+          umask 077
+          printf '%s\n' "$RASIDU_SIGNING_KEY" > "$key"
+          ./target/release/rasidu-sign.exe sign "$key" dist/Rasidu-Setup-x64.exe
+          rm -f "$key"
+          # The app accepts only the public key that it has. Stop here if the secret is a different key.
+          ./target/release/rasidu-sign.exe verify embedded dist/Rasidu-Setup-x64.exe
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: rasidu-${{ matrix.name }}
-          path: dist/*
-          if-no-files-found: error
-
-  publish:
-    name: Publish GitHub release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          draft: true
-          generate_release_notes: true
+      - name: Attach the files to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" \
+            dist/Rasidu-Setup-x64.exe \
+            dist/Rasidu-Setup-x64.exe.sha256 \
+            dist/Rasidu-Setup-x64.exe.sig \
+            --clobber --repo "$GITHUB_REPOSITORY"

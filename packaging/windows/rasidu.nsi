@@ -2,6 +2,13 @@
 ; The installer installs for the current user only. It does not need admin rights.
 ; The uninstaller keeps the app data in %APPDATA% and %LOCALAPPDATA%.
 ;
+;
+; Command line switches (the app updater uses them):
+;   /S          Silent install (NSIS standard).
+;   /RELAUNCH   Start rasidu.exe after a successful install. When the files cannot be
+;               replaced (the app does not stop), the old rasidu.exe starts again.
+; Before the copy, the installer waits until rasidu.exe stops (up to 2 minutes).
+;
 ; Build it with scripts/package-windows.sh, or by hand:
 ;   makensis -DVERSION=0.1.0 -DSRC_EXE=path/to/rasidu.exe -DOUT_FILE=dist/Rasidu-Setup-x64.exe packaging/windows/rasidu.nsi
 
@@ -33,6 +40,11 @@ SetCompressor /SOLID lzma
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+
+; 1 when the command line has /RELAUNCH.
+Var Relaunch
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -58,8 +70,62 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-only"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Function .onInit
+  StrCpy $Relaunch 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Relaunch 1
+  ${EndIf}
+FunctionEnd
+
+; Waits until rasidu.exe stops. Windows does not let a program open a running exe for
+; writing, so a successful open for append means that the app stopped.
+; The wait is 240 x 0.5 s = 2 minutes. After that, a silent install stops (and starts the
+; old app again with /RELAUNCH). An interactive install asks the user to close the app.
+Function WaitForApp
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+    Return
+  ${EndIf}
+  StrCpy $R2 0
+  wait_loop:
+    ClearErrors
+    FileOpen $R3 "$INSTDIR\${APP_EXE}" a
+    ${IfNot} ${Errors}
+      FileClose $R3
+      Return
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+    ${If} $R2 < 240
+      Sleep 500
+      Goto wait_loop
+    ${EndIf}
+    ${If} ${Silent}
+      ${If} $Relaunch == 1
+        Exec '"$INSTDIR\${APP_EXE}"'
+      ${EndIf}
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close ${APP_NAME}, then click Retry." /SD IDCANCEL IDRETRY retry
+    Abort
+  retry:
+    StrCpy $R2 0
+    Goto wait_loop
+FunctionEnd
+
+; Starts the app after a silent update (/S /RELAUNCH). An interactive install has the
+; "Start Rasidu POS" check box on the last page instead.
+Function .onInstSuccess
+  ${If} $Relaunch == 1
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+FunctionEnd
+
 Section "Install"
   SetShellVarContext current
+  Call WaitForApp
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${SRC_EXE}"
   ; The Windows 7 build adds two compatibility DLLs next to the program.

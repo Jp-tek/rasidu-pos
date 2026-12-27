@@ -1,10 +1,13 @@
-# CI for Rasidu POS. GitHub runs this file only after the repository is on GitHub.
+# CI for Rasidu POS: format, lint and tests on each push and pull request to main.
+# macOS is used because Slint and winit need no extra system packages there.
+# The release build is in release.yml.
 name: CI
 
 on:
   push:
-    branches: [main, master, qa]
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -19,19 +22,9 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  build:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            exe: rasidu.exe
-          - os: macos-latest
-            exe: rasidu
-          - os: ubuntu-latest
-            exe: rasidu
+  check:
+    name: fmt, clippy, test (macOS)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -43,32 +36,11 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux system packages for Slint and winit
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libgl1-mesa-dev libudev-dev libdbus-1-dev
-
       - name: Check formatting
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
-
-      - name: Build release
-        run: cargo build --release -p rasidu-app
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rasidu-${{ runner.os }}-${{ runner.arch }}
-          path: target/release/${{ matrix.exe }}
-          if-no-files-found: error
+        run: cargo test --workspace --locked
