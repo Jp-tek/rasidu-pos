@@ -1857,6 +1857,75 @@ pub struct ProductImportCheck {
     pub custom_columns: Vec<ImportCustomColumn>,
 }
 
+// ---------- Product photos ----------
+
+/// Maximum number of photos of one product.
+pub const MAX_PRODUCT_PHOTOS: usize = 6;
+/// Long side of a stored photo, in pixels. A larger image is made smaller. A smaller image keeps its size.
+pub const PHOTO_MAX_SIDE: u32 = 1280;
+/// Long side of a thumbnail, in pixels. Lists and the checkout show the thumbnail, not the photo.
+pub const PHOTO_THUMB_SIDE: u32 = 96;
+
+/// One photo of a product. The record syncs. The image files are local only (not sent to a hosted server).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProductPhoto {
+    pub id: Id,
+    pub product_id: Id,
+    /// File name in the photo folder: "<id>.jpg".
+    pub file: String,
+    /// 0-based position in the product form.
+    pub sort_order: i32,
+    /// The main photo shows in the products list, the checkout search and the bill lines.
+    pub is_main: bool,
+    /// "stocktake:<photo id>" for a photo from the stock-take import, empty for a photo added by hand.
+    pub source: String,
+    /// Read-only: full path of the photo file on this computer.
+    pub path: String,
+    /// Read-only: full path of the thumbnail file on this computer.
+    pub thumb_path: String,
+}
+
+/// Result of the stock-take photo import. Each count is a number of photos, except `items` and `unknown_sku`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PhotoImportResult {
+    /// Item files (`items/*.json`) that the import read.
+    pub items: u32,
+    /// New photos on products.
+    pub added: u32,
+    /// Photos that the product has from an earlier import.
+    pub skipped: u32,
+    /// Item files with photos whose SKU matches no product.
+    pub unknown_sku: u32,
+    /// Photo ids with no file in `photos/`.
+    pub missing: u32,
+    /// Photo files that are not a JPG or PNG image, and item files that are not valid JSON.
+    pub bad_file: u32,
+    /// Photos above the limit of `MAX_PRODUCT_PHOTOS` for each product.
+    pub over_limit: u32,
+    /// Products that got one or more photos.
+    pub products: u32,
+    /// The first problems, one line each. Example: "items/123.json: no product has the SKU 123".
+    pub problems: Vec<String>,
+}
+
+impl PhotoImportResult {
+    /// One line with all the counts, for the screen and the command line.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} item files read. {} photos added to {} products. {} skipped (imported before). {} unknown SKU. {} missing files. {} bad files. {} above the limit of {} photos.",
+            self.items,
+            self.added,
+            self.products,
+            self.skipped,
+            self.unknown_sku,
+            self.missing,
+            self.bad_file,
+            self.over_limit,
+            MAX_PRODUCT_PHOTOS
+        )
+    }
+}
+
 /// The back end. `rasidu-store` implements it on SQLite.
 #[allow(unused_variables)]
 pub trait Backend: Send + Sync {
@@ -2787,6 +2856,56 @@ pub trait Backend: Send + Sync {
         product_ids: Vec<Id>,
         template_only: bool,
     ) -> ApiResult<u32> {
+        ni()
+    }
+
+    // ----- Product photos (changes need `catalog.edit`; reads need no permission) -----
+
+    /// The photos of one product in `sort_order`.
+    fn product_photos(&self, product_id: &Id) -> ApiResult<Vec<ProductPhoto>> {
+        ni()
+    }
+    /// Adds a photo from a JPG or PNG file. The store writes the photo (at most `PHOTO_MAX_SIDE` px, JPEG)
+    /// and the thumbnail (at most `PHOTO_THUMB_SIDE` px) to its photo folder. The EXIF orientation turns the image.
+    /// The first photo of a product is the main photo. `Validation` when the product has `MAX_PRODUCT_PHOTOS`
+    /// photos or the file is not an image. `NotFound` for an unknown product.
+    fn add_product_photo(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        source_path: &str,
+    ) -> ApiResult<ProductPhoto> {
+        ni()
+    }
+    /// Removes a photo and deletes its files. When it was the main photo, the next photo becomes the main photo.
+    /// Returns the photos of the product.
+    fn remove_product_photo(&self, ctx: &Ctx, photo_id: &Id) -> ApiResult<Vec<ProductPhoto>> {
+        ni()
+    }
+    /// Makes the photo the main photo and moves it to the first position. Returns the photos of the product.
+    fn set_main_product_photo(&self, ctx: &Ctx, photo_id: &Id) -> ApiResult<Vec<ProductPhoto>> {
+        ni()
+    }
+    /// Sets `sort_order` = position in `photo_ids`. Photos not in the list keep their order after the listed ones.
+    /// The main photo does not change. Returns the photos of the product.
+    fn reorder_product_photos(
+        &self,
+        ctx: &Ctx,
+        product_id: &Id,
+        photo_ids: Vec<Id>,
+    ) -> ApiResult<Vec<ProductPhoto>> {
+        ni()
+    }
+    /// Thumbnail paths of the main photos for many products in one query (lists, checkout, bill lines).
+    /// One entry for each product id, in the same order. An empty path = the product has no photo.
+    fn main_photo_thumbs(&self, product_ids: Vec<Id>) -> ApiResult<Vec<(Id, String)>> {
+        ni()
+    }
+    /// Imports the photos of a stock-take data folder `dir` that has `items/<SKU>.json` (field "photos": a list of
+    /// photo ids) and `photos/<id>.jpg`. Matches the items by product SKU. Keeps the order of the list; when the
+    /// product has no photo, the first photo becomes the main photo. A second run skips the photos that it added
+    /// before. A missing or bad file does not stop the import. `Validation` when `dir` has no `items` folder.
+    fn import_photos_from_stocktake(&self, ctx: &Ctx, dir: &str) -> ApiResult<PhotoImportResult> {
         ni()
     }
 }

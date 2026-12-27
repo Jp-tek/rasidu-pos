@@ -10,8 +10,9 @@ const SCHEMA_V2: &str = include_str!("schema_v2.sql");
 const SCHEMA_V3: &str = include_str!("schema_v3.sql");
 const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const SCHEMA_V5: &str = include_str!("schema_v5.sql");
+const SCHEMA_V6: &str = include_str!("schema_v6.sql");
 /// Current schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 /// Tables without change_log triggers.
 const NO_SYNC_TABLES: &[&str] = &["change_log", "idempotency_key"];
 /// Prefix of the search index tables (FTS5 and its shadow tables). They are local only.
@@ -113,7 +114,10 @@ fn migrate(conn: &mut Connection) -> ApiResult<()> {
     if version < 5 {
         tx.execute_batch(SCHEMA_V5).map_err(internal)?;
     }
-    // Add later versions here, in order: `if version < 6 { ... }`. Keep the entries above.
+    if version < 6 {
+        tx.execute_batch(SCHEMA_V6).map_err(internal)?;
+    }
+    // Add later versions here, in order: `if version < 7 { ... }`. Keep the entries above.
     create_change_log_triggers(&tx)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
         .map_err(internal)?;
@@ -662,6 +666,71 @@ mod tests {
         )
         .unwrap();
         assert!(conn.execute("INSERT INTO bulk_edit_batch(id,store_id,kind,user_id,at,revert_of,created_at,updated_at) VALUES('b3','s1','REVERT','u1','t','b1','t','t')", []).is_err());
+        let check: String = conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
+    fn version_5_database_upgrades_to_product_photos() {
+        // Make a version 5 database with one product, then run the migrations.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        create_change_log_triggers(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 5").unwrap();
+        conn.execute("INSERT INTO product(id,name,sku,created_at,updated_at) VALUES('p1','Amlip 2.5','266','t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        // The old product is there, and the search index still finds it.
+        let found: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM product_fts WHERE product_fts MATCH '\"aml\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1);
+        conn.execute_batch(
+            "INSERT INTO product_photo(id,product_id,file,sort_order,is_main,created_at,updated_at) VALUES('f1','p1','f1.jpg',0,1,'t','t');
+             INSERT INTO product_photo(id,product_id,file,sort_order,source,created_at,updated_at) VALUES('f2','p1','f2.jpg',1,'stocktake:a','t','t');",
+        )
+        .unwrap();
+        // The new table writes to the change_log (the record syncs).
+        let logged: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity='product_photo' AND op='upsert'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(logged, 2);
+        // One main photo for each product, and one row for each imported source photo.
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,is_main,created_at,updated_at) VALUES('f3','p1','f3.jpg',1,'t','t')", []).is_err());
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,source,created_at,updated_at) VALUES('f4','p1','f4.jpg','stocktake:a','t','t')", []).is_err());
+        // A photo needs a product. A deleted product takes its photo rows with it.
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,created_at,updated_at) VALUES('f5','nope','f5.jpg','t','t')", []).is_err());
+        conn.execute("DELETE FROM product WHERE id='p1'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM product_photo", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        let deleted: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity='product_photo' AND op='delete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted, 2);
         let check: String = conn
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
             .unwrap();

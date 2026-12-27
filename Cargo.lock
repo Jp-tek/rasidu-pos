@@ -4707,6 +4707,7 @@ name = "rasidu-store"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "image",
  "rasidu-api",
  "rasidu-core",
  "rusqlite",
