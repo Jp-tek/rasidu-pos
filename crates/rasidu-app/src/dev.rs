@@ -198,6 +198,8 @@ fn run(ui: &AppWindow, step: &str) {
         n if n.starts_with("bulk_") => crate::screens::bulk_edit::dev_step(ui, n, arg),
         // `cf_demo` makes three custom fields with values, `cf_add`, `cf_bad:I=TEXT`, `hist_open:I`, `hist_revert:I`.
         n if n.starts_with("cf_") || n.starts_with("hist_") => cf_step(ui, n, arg),
+        // `photo_add:PATH`, `photo_open:I`, `photo_import:DIR`: the product photos.
+        n if n.starts_with("photo_") => crate::screens::product_photos::dev_step(ui, n, arg),
         _ => {}
     }
 }

@@ -732,6 +732,71 @@ mod tests {
     }
 
     #[test]
+    fn version_5_database_upgrades_to_product_photos() {
+        // Make a version 5 database with one product, then run the migrations.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        for sql in [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        create_change_log_triggers(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 5").unwrap();
+        conn.execute("INSERT INTO product(id,name,sku,created_at,updated_at) VALUES('p1','Amlip 2.5','266','t','t')", []).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        // The old product is there, and the search index still finds it.
+        let found: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM product_fts WHERE product_fts MATCH '\"aml\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1);
+        conn.execute_batch(
+            "INSERT INTO product_photo(id,product_id,file,sort_order,is_main,created_at,updated_at) VALUES('f1','p1','f1.jpg',0,1,'t','t');
+             INSERT INTO product_photo(id,product_id,file,sort_order,source,created_at,updated_at) VALUES('f2','p1','f2.jpg',1,'stocktake:a','t','t');",
+        )
+        .unwrap();
+        // The new table writes to the change_log (the record syncs).
+        let logged: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity='product_photo' AND op='upsert'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(logged, 2);
+        // One main photo for each product, and one row for each imported source photo.
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,is_main,created_at,updated_at) VALUES('f3','p1','f3.jpg',1,'t','t')", []).is_err());
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,source,created_at,updated_at) VALUES('f4','p1','f4.jpg','stocktake:a','t','t')", []).is_err());
+        // A photo needs a product. A deleted product takes its photo rows with it.
+        assert!(conn.execute("INSERT INTO product_photo(id,product_id,file,created_at,updated_at) VALUES('f5','nope','f5.jpg','t','t')", []).is_err());
+        conn.execute("DELETE FROM product WHERE id='p1'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM product_photo", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        let deleted: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE entity='product_photo' AND op='delete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted, 2);
+        let check: String = conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        migrate(&mut conn).unwrap();
+    }
+
+    #[test]
     fn timezone_values() {
         assert_eq!(tz_offset_minutes("Asia/Kolkata"), Some(330));
         assert_eq!(tz_offset_minutes("UTC"), Some(0));

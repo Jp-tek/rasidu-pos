@@ -21,6 +21,9 @@ export struct SellResult {
     chip: string,
     // The values of the custom fields that show in billing: "Warranty: 24 months".
     info: string,
+    // The 96 px thumbnail of the main photo. has-thumb = false: a placeholder.
+    thumb: image,
+    has-thumb: bool,
 }
 
 // One cart line. It is parallel to `Checkout.lines`.
@@ -45,6 +48,9 @@ export struct SellLine {
     loc-locked: bool,
     loc-muted: bool,
     loc-more: string,
+    // The 96 px thumbnail of the main photo. has-thumb = false: a placeholder.
+    thumb: image,
+    has-thumb: bool,
 }
 
 export struct QuickItem { id: string, name: string, price: string, stock: string, out: bool, loc: string, loc-locked: bool }

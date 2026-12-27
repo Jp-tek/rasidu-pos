@@ -14,6 +14,7 @@ mod import_export;
 mod inventory;
 mod locations;
 mod parties;
+mod photos;
 mod promo;
 mod purchase;
 mod purchase_order;
@@ -25,24 +26,41 @@ mod transfer;
 
 use db::Db;
 use rasidu_api::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct SqliteBackend {
     db: Db,
+    /// Folder of the product photo files. `None` = no photos (an in-memory database without a folder).
+    photo_dir: Option<PathBuf>,
 }
 
 impl SqliteBackend {
     /// Opens (and creates or migrates) the database file.
+    /// The photo folder is `photos` next to the database file.
     pub fn open(path: &Path) -> ApiResult<Self> {
-        Ok(Self {
-            db: Db::open(path)?,
-        })
+        let db = Db::open(path)?;
+        let photo_dir = path.parent().map(|d| d.join("photos"));
+        if let Some(dir) = &photo_dir {
+            // Photo files of deleted products. A problem here does not stop the start.
+            let _ = photos::prune_orphan_files(&db, dir);
+        }
+        Ok(Self { db, photo_dir })
     }
     /// In-memory database for tests.
     pub fn open_in_memory() -> ApiResult<Self> {
         Ok(Self {
             db: Db::open_in_memory()?,
+            photo_dir: None,
         })
+    }
+    /// Uses `dir` as the folder of the product photo files.
+    pub fn with_photo_dir(mut self, dir: PathBuf) -> Self {
+        self.photo_dir = Some(dir);
+        self
+    }
+    /// The folder of the product photo files.
+    pub fn photo_dir(&self) -> Option<&Path> {
+        self.photo_dir.as_deref()
     }
 }
 
@@ -212,4 +230,13 @@ impl Backend for SqliteBackend {
     fn import_products_run(&self, ctx: &Ctx, csv_path: &str, plan: ProductImportPlan) -> ApiResult<ProductImportResult> { bulk::import_products_run(&self.db, ctx, csv_path, plan) }
     fn check_product_import(&self, ctx: &Ctx, csv_path: &str, plan: &ProductImportPlan) -> ApiResult<ProductImportCheck> { bulk::check_product_import(&self.db, ctx, csv_path, plan) }
     fn export_products_csv(&self, ctx: &Ctx, path: &str, product_ids: Vec<Id>, template_only: bool) -> ApiResult<u32> { bulk::export_products_csv(&self.db, ctx, path, product_ids, template_only) }
+
+    // Product photos.
+    fn product_photos(&self, product_id: &Id) -> ApiResult<Vec<ProductPhoto>> { photos::product_photos(&self.db, self.photo_dir(), product_id) }
+    fn add_product_photo(&self, ctx: &Ctx, product_id: &Id, source_path: &str) -> ApiResult<ProductPhoto> { photos::add_product_photo(&self.db, self.photo_dir(), ctx, product_id, source_path) }
+    fn remove_product_photo(&self, ctx: &Ctx, photo_id: &Id) -> ApiResult<Vec<ProductPhoto>> { photos::remove_product_photo(&self.db, self.photo_dir(), ctx, photo_id) }
+    fn set_main_product_photo(&self, ctx: &Ctx, photo_id: &Id) -> ApiResult<Vec<ProductPhoto>> { photos::set_main_product_photo(&self.db, self.photo_dir(), ctx, photo_id) }
+    fn reorder_product_photos(&self, ctx: &Ctx, product_id: &Id, photo_ids: Vec<Id>) -> ApiResult<Vec<ProductPhoto>> { photos::reorder_product_photos(&self.db, self.photo_dir(), ctx, product_id, photo_ids) }
+    fn main_photo_thumbs(&self, product_ids: Vec<Id>) -> ApiResult<Vec<(Id, String)>> { photos::main_photo_thumbs(&self.db, self.photo_dir(), product_ids) }
+    fn import_photos_from_stocktake(&self, ctx: &Ctx, dir: &str) -> ApiResult<PhotoImportResult> { photos::import_photos_from_stocktake(&self.db, self.photo_dir(), ctx, dir) }
 }

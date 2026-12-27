@@ -18,3 +18,15 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+# Image decode and encode are very slow without optimisation. The photo tests and a debug run use these crates.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3

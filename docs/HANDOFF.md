@@ -51,6 +51,55 @@ Branch `worktree-agent-adcc5117f17e0db32` (from `feat/custom-fields-bulk-edit` a
 - No person used the new select or the switch with a mouse or a screen reader. No screen capture.
 - The Windows exe was not built.
 
+## Product photos (2026-12-27)
+
+Task 3, items 1 to 5 and 8 (`TASK3.md`). Built on macOS in a worktree from `717be5e`. Items 6 (screen captures) and 7 (Windows exe and installer) are not done here.
+
+### What is built
+
+- Schema v6 (`crates/rasidu-store/src/schema_v6.sql`): table `product_photo` (id, product_id, file, sort_order, is_main, source, created_at, updated_at). The record syncs through `change_log`. One main photo for each product (unique index). `source` = `stocktake:<photo id>` for an imported photo.
+- Files: `<data dir>/photos/<id>.jpg` (at most 1280 px on the long side) and `<data dir>/photos/thumb/<id>.jpg` (at most 96 px). New files are JPEG quality 80. A JPEG that is 1280 px or less and needs no turn is copied as it is. The EXIF orientation turns the image.
+- The photo files are local only. They are not sent to the hosted server in this version. Only the record syncs.
+- Six photos for each product at most. Remove deletes the files. When the main photo is removed, the next photo becomes the main photo. "Set as main" also moves the photo to the first place.
+- A deleted product: the photo records go with it (`ON DELETE CASCADE`). At each start the store deletes the photo files that no record uses and that are older than one hour.
+- API (`Backend`): `product_photos`, `add_product_photo`, `remove_product_photo`, `set_main_product_photo`, `reorder_product_photos`, `main_photo_thumbs` (one query for a list page), `import_photos_from_stocktake`. Constants `MAX_PRODUCT_PHOTOS`, `PHOTO_MAX_SIDE`, `PHOTO_THUMB_SIDE`. Result type `PhotoImportResult`.
+- Stock-take import: reads `items/*.json` (field `photos`) and `photos/<id>.jpg`. Match by product SKU. The order of the list stays. When the product has no photo, the first photo is the main photo. A second run skips the photos of the first run. Counts: items, added, skipped, unknown SKU (items), missing files, bad files, above the limit. A missing or bad file does not stop the import. The image work runs on all processor cores (8 at most), outside the database lock.
+- Product form: a "Photos" card with the thumbnails, "Add photo" (native file dialog, JPG or PNG), "Set as main", "View at full size" and "Remove" (with a confirm). Click a photo to open the photo dialog (Previous, Next, Esc). A photo change saves at once. A new product gets photos after the first save.
+- Products list: a thumbnail column at the left of the name (a package icon when there is no photo).
+- Checkout: the main photo beside each search result, and on each line of the current bill.
+- Settings > Import: "Stock-take photos" card with a folder field, "Choose" (native folder dialog), "Import stock-take photos" and the result with the first 5 problems. The import runs on its own thread.
+- Bulk edit table: no photos.
+- Command line: `rasidu --import-photos <stock-take data folder>` (also `--import-photos=<folder>`). It opens the database of the normal data folder (`RASIDU_DATA_DIR` or the OS app-data folder), imports as the first active owner, prints the counts, and stops. Exit code 0 = good, 1 = error. It also adds the counts to `<data dir>/photo-import.log`. On the shop PC: `rasidu.exe --import-photos D:\stocktake\data`.
+
+### Speed on the software renderer
+
+- Lists, the checkout and the bill lines show only the 96 px thumbnails. A worker thread decodes them. A cache keeps the decoded pixels (3,000 thumbnails at most). Only the photo dialog decodes a full photo.
+- The checkout reads a thumbnail one time for each product in the session. A photo change clears this cache.
+
+### Where the code is
+
+- Store: `crates/rasidu-store/src/photos.rs`, `schema_v6.sql`, `db.rs` (v6 migration), `lib.rs` (`photo_dir`, `with_photo_dir`).
+- App: `crates/rasidu-app/src/photos.rs` (cache, decode, dialogs, command line), `screens/product_photos.rs` (Photos card and dialog), `screens/products.rs` (list column), `checkout.rs` (`load_thumbs`, `photos_changed`), `screens/settings.rs` (import card), `main.rs` (command line). Views: `ui/components/photo.slint` (`ProductThumb`), `ui/screens/products.slint`, `ui/checkout.slint`, `ui/sell/state.slint`, `ui/screens/settings.slint`.
+- New dependency: `rfd` 0.18 (native dialogs; on Linux the XDG portal, no GTK). The store now uses `image` too.
+- `Cargo.toml`: the dev profile optimises `image`, `zune-jpeg`, `zune-core`, `png` and `fdeflate`, because the tests decode images.
+- Debug steps: `photo_edit:I`, `photo_add:PATH`, `photo_open:I`, `photo_import:DIR`.
+
+### Tests
+
+- Count on macOS (`cargo test --workspace`, no xvfb): 467 pass, 0 fail, 6 ignored (1 app test, the 3 docker sync tests, the two seed copy tests).
+- `crates/rasidu-store/tests/s4_photos.rs`: add, remove, main, order, sizes of the photo and the thumbnail, PNG to JPEG, the limit of 6, bad and missing files, permission, the import (counts, order, second run, unknown SKU, bad file, missing file, above the limit), the orphan files after a product delete, and a 50k speed test of the main photo lookup.
+- `db.rs`: `version_5_database_upgrades_to_product_photos`. `s3_custom_bulk.rs`: the v4 upgrade test now expects version 6.
+- Ignored test `seed_copy_migrates_and_imports_the_stocktake_photos`: `RASIDU_SEED_COPY=<copy of rasidu.db> RASIDU_STOCKTAKE_DIR=<folder with items and photos> cargo test -p rasidu-store --test s4_photos -- --ignored --nocapture`. On a copy of the live database (1,095 products, v5): the migration is good, the first run adds 570 photos to 216 products (303 item files, 178 missing files, 0 bad files, 0 unknown SKU) in 1.8 s, and the second run skips 570.
+- App: `photos.rs` (argument forms, cache, transparent PNG, main thumbnails, the command line import), `screens/product_photos.rs` (card notes).
+- The 50k checkout and products list speed tests still pass.
+
+### Not verified
+
+- The Windows build, the installer, and `rasidu.exe --import-photos` on Windows. The release exe has no console window: the program connects to the console of the parent with `AttachConsole`. If the counts do not show in the command prompt, read `<data dir>\photo-import.log`.
+- The native file and folder dialogs on Windows and Linux. On macOS the code compiles, but no person clicked the dialogs (the debug steps add photos by path).
+- A photo with an EXIF turn from a real phone (the real data has no EXIF orientation).
+- No person used the Photos card or the photo dialog with a mouse, a keyboard or a screen reader. The checks were debug steps and screen captures on macOS.
+
 ## Checkout search by code and label settings (2026-12-24)
 
 Branch `feat/custom-fields-bulk-edit`, task 2 (`~/handoff/TASK2.md`). Screen captures: `docs/ui-screens/task2/`.

@@ -1150,10 +1150,55 @@ fn test_lines(what: &str) -> Vec<String> {
     ]
 }
 
+/// Shows the result of the stock-take photo import in the Import section.
+fn show_photo_result(ui: &AppWindow, r: Result<PhotoImportResult, String>) {
+    let st = ui.global::<SettingsState>();
+    st.set_photo_busy(false);
+    match r {
+        Ok(r) => {
+            let problems = r.missing + r.bad_file + r.unknown_sku + r.over_limit;
+            st.set_photo_tone(if problems > 0 { 4 } else { 3 });
+            st.set_photo_summary(r.summary().into());
+            st.set_photo_problems(model(r.problems.iter().take(5).map(|p| p.as_str().into()).collect()));
+            if r.added > 0 {
+                crate::checkout::photos_changed();
+            }
+        }
+        Err(e) => {
+            st.set_photo_tone(2);
+            st.set_photo_summary(format!("The photo import failed. {e}").into());
+            st.set_photo_problems(model(vec![]));
+        }
+    }
+}
+
+/// Runs the stock-take photo import on its own thread: the image work takes some seconds, and the
+/// worker thread of the screens stays free.
+fn import_photos(ui: &AppWindow) {
+    let st = ui.global::<SettingsState>();
+    let dir = st.get_photo_dir().trim().trim_matches('"').to_string();
+    if dir.is_empty() {
+        return;
+    }
+    let Some(backend) = globals().map(|g| g.backend.clone()) else { return };
+    st.set_photo_busy(true);
+    st.set_photo_tone(1);
+    st.set_photo_summary("Importing the photos. This can take a minute.".into());
+    st.set_photo_problems(model(vec![]));
+    let cx = ctx();
+    bg_slow(move || backend.import_photos_from_stocktake(&cx, &dir).map_err(|e| err_text(&e)), show_photo_result);
+}
+
 fn action(ui: &AppWindow, id: &str, arg: &str) {
     let st = ui.global::<SettingsState>();
     match id {
         "save" => save(ui),
+        "photo-pick" => {
+            if let Some(dir) = crate::photos::pick_folder("Choose the stock-take data folder") {
+                st.set_photo_dir(dir.display().to_string().into());
+            }
+        }
+        "photo-import" => import_photos(ui),
         "discard" => {
             if st.get_section() == "printers" {
                 fill_printers(ui);
