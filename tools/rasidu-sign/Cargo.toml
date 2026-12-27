@@ -1,0 +1,19 @@
+[package]
+name = "rasidu-sign"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The release signing tool: keygen, sign and verify (ed25519). See docs/RELEASING.md.
+[[bin]]
+name = "rasidu-sign"
+path = "src/main.rs"
+
+[dependencies]
+rasidu-update = { path = "../../crates/rasidu-update", default-features = false }
+ed25519-dalek = "2"
+getrandom = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

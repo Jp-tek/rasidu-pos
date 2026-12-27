@@ -1,0 +1,24 @@
+[package]
+name = "rasidu-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["http", "sqlite"]
+# The real HTTP client (ureq with rustls). The signing tool does not need it.
+http = ["dep:ureq"]
+# The database backup before an install.
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+base64 = "0.22"
+ed25519-dalek = "2"
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+rusqlite = { version = "0.32", features = ["bundled", "backup"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
