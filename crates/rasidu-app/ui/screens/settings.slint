@@ -42,6 +42,10 @@ export global SettingsState {
     in-out property <bool> composition;
     in-out property <bool> negative-stock;
     in-out property <bool> pack-unit-first;
+    in-out property <bool> mode-code: true;
+    in-out property <bool> mode-name: true;
+    in-out property <bool> mode-salt: true;
+    in-out property <bool> mode-barcode: true;
     // Code field of the checkout search: "auto", "none" or a custom field key.
     in-out property <string> code-field: "auto";
     in property <string> code-field-text;
@@ -478,6 +482,36 @@ export component SettingsScreen inherits Rectangle {
                                 enabled: SettingsState.can-edit;
                                 picked(id) => { SettingsState.code-field-picked(id); }
                             }
+                        }
+                        FormRow {
+                            label: "Search modes";
+                            help: "The modes that F3 and the pill in the checkout search box change through. Off: F3 skips that mode. All always shows.";
+                            error: "";
+                            control-width: 0px;
+                        }
+                        FormRow {
+                            label: "Drug code";
+                            help: "Off: F3 skips it. Typing # before a code still works.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Show the Drug code search mode"; checked: SettingsState.mode-code; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.mode-code = v; SettingsState.dirty = true; } } }
+                        }
+                        FormRow {
+                            label: "Name";
+                            help: "Search the product name only.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Show the Name search mode"; checked: SettingsState.mode-name; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.mode-name = v; SettingsState.dirty = true; } } }
+                        }
+                        FormRow {
+                            label: "Salt";
+                            help: "Search the salt and the generic name.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Show the Salt search mode"; checked: SettingsState.mode-salt; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.mode-salt = v; SettingsState.dirty = true; } } }
+                        }
+                        FormRow {
+                            label: "Barcode/SKU";
+                            help: "Search the start of a barcode or SKU.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Show the Barcode/SKU search mode"; checked: SettingsState.mode-barcode; enabled: SettingsState.can-edit; toggled(v) => { SettingsState.mode-barcode = v; SettingsState.dirty = true; } } }
                         }
                     }
                     FormCard {

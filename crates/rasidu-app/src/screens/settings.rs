@@ -254,6 +254,11 @@ fn fill_forms(ui: &AppWindow, s: &OrgSettings) {
     st.set_composition(s.is_composition);
     st.set_negative_stock(s.allow_negative_stock);
     st.set_pack_unit_first(s.start_in_pack_unit);
+    let shown = |m: SearchMode| !s.search_hidden_modes.contains(&m);
+    st.set_mode_code(shown(SearchMode::DrugCode));
+    st.set_mode_name(shown(SearchMode::Name));
+    st.set_mode_salt(shown(SearchMode::Salt));
+    st.set_mode_barcode(shown(SearchMode::BarcodeSku));
     fill_code_field(ui, &code_choice(s.search_code_field.as_deref()));
     set_errors(ui, &FormErrors::default());
     st.set_dirty(false);
@@ -661,6 +666,16 @@ fn save(ui: &AppWindow) {
     settings.is_composition = st.get_composition();
     settings.allow_negative_stock = st.get_negative_stock();
     settings.start_in_pack_unit = st.get_pack_unit_first();
+    settings.search_hidden_modes = [
+        (SearchMode::DrugCode, st.get_mode_code()),
+        (SearchMode::Name, st.get_mode_name()),
+        (SearchMode::Salt, st.get_mode_salt()),
+        (SearchMode::BarcodeSku, st.get_mode_barcode()),
+    ]
+    .into_iter()
+    .filter(|(_, on)| !on)
+    .map(|(m, _)| m)
+    .collect();
     settings.search_code_field = code_setting(&st.get_code_field());
     st.set_saving(true);
     let cx = ctx();

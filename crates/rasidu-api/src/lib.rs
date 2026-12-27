@@ -111,6 +111,10 @@ pub struct OrgSettings {
     /// the base unit.
     #[serde(default)]
     pub start_in_pack_unit: bool,
+    /// The checkout search modes that F3 and the pill click skip. `All` is never skipped.
+    /// Empty (default) = all modes show. The "#" prefix works also when `DrugCode` is skipped.
+    #[serde(default)]
+    pub search_hidden_modes: Vec<SearchMode>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

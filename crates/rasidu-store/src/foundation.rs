@@ -160,6 +160,7 @@ pub(crate) fn onboard(db: &Db, input: OnboardingInput) -> ApiResult<Session> {
             color_scheme: "system".into(),
             search_code_field: None,
             start_in_pack_unit: false,
+            search_hidden_modes: Vec::new(),
         };
         let json = serde_json::to_string(&settings).map_err(internal)?;
         tx.execute("INSERT INTO org_setting(id,value,created_at,updated_at) VALUES('org',?1,?2,?2)", params![json, at]).map_err(internal)?;

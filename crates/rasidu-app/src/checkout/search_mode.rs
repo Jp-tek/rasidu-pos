@@ -35,6 +35,8 @@ pub struct ModeState {
     pub code_field_id: Option<String>,
     /// The label of the code field, for the pill: "Drug code".
     pub code_label: String,
+    /// The modes that F3 skips (`OrgSettings::search_hidden_modes`). `All` is never skipped.
+    pub hidden: Vec<SearchMode>,
 }
 
 impl Default for ModeState {
@@ -43,6 +45,7 @@ impl Default for ModeState {
             pill: SearchMode::All,
             code_field_id: None,
             code_label: "Drug code".into(),
+            hidden: Vec::new(),
         }
     }
 }
@@ -76,14 +79,20 @@ impl ModeState {
 
     /// F3: the next mode. The Drug code mode is skipped when there is no code field.
     /// The Salt mode stays: it also searches the generic name, which all shops can have.
+    /// The modes in `hidden` are skipped. All always shows.
     pub fn cycle(&mut self) -> SearchMode {
-        self.pill = match self.pill {
-            SearchMode::All if self.has_code() => SearchMode::DrugCode,
-            SearchMode::All | SearchMode::DrugCode => SearchMode::Name,
-            SearchMode::Name => SearchMode::Salt,
-            SearchMode::Salt => SearchMode::BarcodeSku,
-            SearchMode::BarcodeSku => SearchMode::All,
-        };
+        for _ in 0..5 {
+            self.pill = match self.pill {
+                SearchMode::All if self.has_code() => SearchMode::DrugCode,
+                SearchMode::All | SearchMode::DrugCode => SearchMode::Name,
+                SearchMode::Name => SearchMode::Salt,
+                SearchMode::Salt => SearchMode::BarcodeSku,
+                SearchMode::BarcodeSku => SearchMode::All,
+            };
+            if self.pill == SearchMode::All || !self.hidden.contains(&self.pill) {
+                break;
+            }
+        }
         self.pill
     }
 
@@ -335,5 +344,27 @@ mod tests {
             "SKU 145 · Drug code: 145"
         );
         assert_eq!(result_chips(Some(&hit), &[], None).0, "Drug code 145");
+    }
+
+    #[test]
+    fn cycle_skips_hidden_modes() {
+        let mut m = ModeState {
+            code_field_id: Some("f".into()),
+            hidden: vec![SearchMode::Salt, SearchMode::BarcodeSku],
+            ..ModeState::default()
+        };
+        assert_eq!(m.cycle(), SearchMode::DrugCode);
+        assert_eq!(m.cycle(), SearchMode::Name);
+        assert_eq!(m.cycle(), SearchMode::All);
+        m.hidden = vec![
+            SearchMode::DrugCode,
+            SearchMode::Name,
+            SearchMode::Salt,
+            SearchMode::BarcodeSku,
+        ];
+        assert_eq!(m.cycle(), SearchMode::All);
+        assert_eq!(m.cycle(), SearchMode::All);
+        // "#" still searches the code field when the Drug code mode is hidden.
+        assert_eq!(m.parse("#145"), (SearchMode::DrugCode, "145"));
     }
 }

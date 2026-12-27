@@ -332,7 +332,9 @@ fn render_mode(ui: &AppWindow, text: &str) {
 
 /// F3 or a click on the pill: the next search mode. The text in the box searches again in the new mode.
 fn cycle_mode(ui: &AppWindow) {
+    let hidden = with(|s| s.settings.search_hidden_modes.clone());
     ex(|e| {
+        e.mode.hidden = hidden;
         e.mode.cycle();
     });
     let text = ui.global::<Checkout>().get_input().to_string();
