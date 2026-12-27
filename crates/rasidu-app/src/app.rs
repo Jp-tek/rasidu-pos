@@ -145,6 +145,22 @@ pub fn bg<T: Send + 'static>(
     }
 }
 
+/// Runs `work` on the worker thread and waits for the result. Use it only after the
+/// event loop stops (the app close): then `bg` cannot deliver a result.
+/// `None` when the worker is not available.
+pub fn bg_blocking<T: Send + 'static>(
+    work: impl FnOnce(&dyn Backend) -> T + Send + 'static,
+) -> Option<T> {
+    let g = globals()?;
+    let backend = g.backend.clone();
+    let (tx_done, rx_done) = channel::<T>();
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let _ = tx_done.send(work(backend.as_ref()));
+    });
+    g.tx.lock().ok()?.send(job).ok()?;
+    rx_done.recv().ok()
+}
+
 /// Runs slow work (sync, printer) on a new thread. Then runs `done` on the UI thread.
 pub fn bg_slow<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,

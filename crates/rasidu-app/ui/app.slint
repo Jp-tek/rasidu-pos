@@ -15,10 +15,11 @@ import { CheckoutView } from "checkout.slint";
 import { FormModal, PickerModal, PaymentModal } from "modals.slint";
 import { Sidebar } from "shell/sidebar.slint";
 import { TopBar } from "shell/topbar.slint";
+import { UpdateBar, UpdateState } from "shell/update_bar.slint";
 import { CommandMenu, ShortcutHelp } from "shell/overlays.slint";
 import { PlaceholderScreen } from "screens/placeholder.slint";
 
-export { Theme, Shell, Auth, Form, Picker, Checkout, Pay, Fmt }
+export { Theme, Shell, Auth, Form, Picker, Checkout, Pay, Fmt, UpdateState }
 export { TableRow, KV, FormField, CartRow, Tender, NavEntry, CmdItem }
 export { ComboItem, MenuItem, TabItem, TableCol, TableSpec, RowAction, BarPoint, Segment, KeyValueItem }
 
@@ -120,6 +121,7 @@ export component AppFrame inherits Rectangle {
             if !(Shell.full-screen && Shell.page == "products"): Sidebar { }
             VerticalLayout {
                 horizontal-stretch: 1;
+                if !(Shell.full-screen && Shell.page == "products") && UpdateState.ready-version != "" && !UpdateState.dismissed: UpdateBar { }
                 if !(Shell.full-screen && Shell.page == "products"): TopBar { }
                 Rectangle {
                     vertical-stretch: 1;

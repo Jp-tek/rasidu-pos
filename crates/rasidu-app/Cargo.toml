@@ -15,6 +15,7 @@ rasidu-core = { path = "../rasidu-core" }
 rasidu-store = { path = "../rasidu-store" }
 rasidu-sync = { path = "../rasidu-sync" }
 rasidu-devices = { path = "../rasidu-devices" }
+rasidu-update = { path = "../rasidu-update" }
 serde.workspace = true
 serde_json.workspace = true
 # Software renderer + winit: no GPU driver is necessary. This is the best choice for low-end PCs.

@@ -71,6 +71,11 @@ pub struct Prefs {
     /// Time of the last backup (RFC 3339) and its file path.
     pub last_backup_at: String,
     pub last_backup_path: String,
+    /// Check GitHub for a new version one minute after the start and every 6 hours. On by default.
+    pub auto_update: bool,
+    /// Time of the last update check (RFC 3339) and its result text.
+    pub update_checked_at: String,
+    pub update_result: String,
 }
 
 impl Default for Prefs {
@@ -112,6 +117,9 @@ impl Default for Prefs {
             checklist_closed: false,
             last_backup_at: String::new(),
             last_backup_path: String::new(),
+            auto_update: true,
+            update_checked_at: String::new(),
+            update_result: String::new(),
         }
     }
 }
@@ -265,6 +273,24 @@ mod tests {
         let e: Prefs = serde_json::from_str("{}").expect("empty");
         assert_eq!(e, Prefs::default());
         assert_eq!(e.label_output(), "TSPL");
+    }
+
+    #[test]
+    fn old_file_checks_for_updates_automatically() {
+        // A file from before the updater has no update keys. The automatic check is on.
+        let old = r#"{"dark":true,"theme":"dark","compact":true,"last_backup_at":"2026-12-01T10:00:00+05:30"}"#;
+        let p: Prefs = serde_json::from_str(old).expect("old prefs");
+        assert!(p.auto_update);
+        assert!(p.update_checked_at.is_empty() && p.update_result.is_empty());
+        assert!(Prefs::default().auto_update);
+        // The switch off survives a save and a load.
+        let off = Prefs {
+            auto_update: false,
+            ..Prefs::default()
+        };
+        let text = serde_json::to_string(&off).expect("json");
+        let back: Prefs = serde_json::from_str(&text).expect("back");
+        assert!(!back.auto_update);
     }
 
     #[test]

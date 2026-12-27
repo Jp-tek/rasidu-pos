@@ -65,7 +65,7 @@ fn cashier_screens_and_commands_follow_the_role() {
 fn cashier_sees_no_admin_section_in_settings() {
     let sections = crate::screens::settings::find_sections("", false);
     let ids: Vec<&str> = sections.iter().map(|s| s.id).collect();
-    assert_eq!(ids, vec!["printers", "appearance"]);
+    assert_eq!(ids, vec!["printers", "appearance", "about"]);
     // The owner sees all sections.
     assert!(crate::screens::settings::find_sections("", true).len() > ids.len());
 }
@@ -96,7 +96,7 @@ fn cashier_cannot_bulk_edit_or_change_custom_fields() {
     .iter()
     .map(|s| s.id)
     .collect();
-    assert_eq!(ids, vec!["printers", "appearance"]);
+    assert_eq!(ids, vec!["printers", "appearance", "about"]);
 }
 
 #[test]

@@ -13,6 +13,7 @@ import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec, RowAction } from "../components/data_table.slint";
 import { ReceiptFormatPage } from "receipt_format.slint";
 import { CustomFieldsPage, FieldDialog, CustomFieldsState } from "custom_fields.slint";
+import { UpdateState } from "../shell/update_bar.slint";
 
 export struct SettingsNav { id: string, label: string, icon: string, text: string }
 // One store in the user form.
@@ -358,6 +359,10 @@ export component SettingsScreen inherits Rectangle {
                 if SettingsState.section == "backup" && SettingsState.can-edit: VerticalLayout {
                     alignment: center;
                     Btn { text: "Back up now"; icon: "save"; kind: "primary"; clicked => { SettingsState.action("backup-now", ""); } }
+                }
+                if SettingsState.section == "about": VerticalLayout {
+                    alignment: center;
+                    Btn { text: UpdateState.checking ? "Checking…" : "Check now"; icon: "refresh-cw"; kind: "primary"; enabled: !UpdateState.checking; clicked => { UpdateState.check-now(); } }
                 }
             }
 
@@ -854,6 +859,45 @@ export component SettingsScreen inherits Rectangle {
                         }
                     }
                     Muted { text: "These settings are for this computer only. They apply at once."; }
+                }
+
+                if SettingsState.section == "about": FormPage {
+                    FormCard {
+                        title: "Version";
+                        FormRow {
+                            label: "This app";
+                            control-width: 200px;
+                            Text { text: "Rasidu POS v" + UpdateState.current-version; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                        }
+                        FormRow {
+                            label: "Last check";
+                            help: UpdateState.last-result;
+                            control-width: 200px;
+                            Text { text: UpdateState.last-check; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                        }
+                        if UpdateState.ready-version != "": FormRow {
+                            label: "Update v" + UpdateState.ready-version + " is ready";
+                            help: UpdateState.block-reason != "" ? UpdateState.block-reason : "The app saves a backup of the data, installs the update and opens again. If you do not install it now, it installs when Rasidu closes.";
+                            control-width: 200px;
+                            HorizontalLayout { alignment: end; Btn { text: "Install now"; icon: "download"; enabled: UpdateState.block-reason == "" && !UpdateState.installing; clicked => { UpdateState.install-now(); } } }
+                        }
+                    }
+                    FormCard {
+                        title: "Updates";
+                        FormRow {
+                            label: "Check for updates automatically";
+                            help: "On: the app checks one minute after it starts and then every 6 hours. It downloads and checks a new version, then asks you to install it. It never installs during a bill.";
+                            control-width: 60px;
+                            HorizontalLayout { alignment: end; Switch { label: "Check for updates automatically"; checked: UpdateState.auto-check; enabled: SettingsState.can-edit; toggled(v) => { UpdateState.auto-toggled(v); } } }
+                        }
+                        FormRow {
+                            label: "Releases page";
+                            help: "The list of versions and their changes.";
+                            control-width: 360px;
+                            HorizontalLayout { alignment: end; Btn { text: UpdateState.releases-url; icon: "external-link"; kind: "ghost"; clicked => { UpdateState.open-releases(); } } }
+                        }
+                    }
+                    Muted { text: "Each update is signed. The app installs only a file with a valid signature."; }
                 }
 
                 if SettingsState.section == "activity": Table {

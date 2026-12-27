@@ -200,6 +200,8 @@ fn run(ui: &AppWindow, step: &str) {
         n if n.starts_with("cf_") || n.starts_with("hist_") => cf_step(ui, n, arg),
         // `photo_add:PATH`, `photo_open:I`, `photo_import:DIR`: the product photos.
         n if n.starts_with("photo_") => crate::screens::product_photos::dev_step(ui, n, arg),
+        // `update_ready:0.2.0` shows the update bar with a fake ready update.
+        "update_ready" => crate::updater::dev_ready(ui, arg),
         _ => {}
     }
 }

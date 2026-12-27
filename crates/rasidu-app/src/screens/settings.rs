@@ -37,6 +37,7 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "import", label: "Import", icon: "file-up", description: "Bring in products, stock, customers or suppliers from a CSV file.", words: "import csv file products opening stock customers suppliers excel", admin: true },
     Section { id: "appearance", label: "Appearance", icon: "palette", description: "Theme, density, text size and motion on this computer.", words: "appearance theme dark light system density compact comfortable font text size motion animation", admin: false },
     Section { id: "activity", label: "Activity log", icon: "history", description: "Each change of a record, with the user and the time.", words: "activity audit log history changes who when", admin: true },
+    Section { id: "about", label: "About and updates", icon: "download", description: "The app version and the automatic updates.", words: "about version update updates upgrade install release new check automatic download", admin: false },
 ];
 
 /// Sections that the catalogue permission (`catalog.edit`) opens without the admin permission.
@@ -489,6 +490,7 @@ fn load_section(ui: &AppWindow, id: &str) {
         "appearance" => fill_appearance(ui),
         "custom_fields" => super::custom_fields::show(ui),
         "activity" => load_log(ui, 0),
+        "about" => crate::updater::show(ui),
         _ => {}
     }
 }
@@ -1644,10 +1646,10 @@ mod tests {
         assert!(ids("back", true).contains(&"backup"));
         assert!(ids("zzz", true).is_empty());
         // A user without the admin permission sees only the local sections.
-        assert_eq!(ids("", false), vec!["printers", "appearance"]);
+        assert_eq!(ids("", false), vec!["printers", "appearance", "about"]);
         // The catalogue permission adds the custom fields.
         let cat = find_sections_for("", false, true).iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(cat, vec!["custom_fields", "printers", "appearance"]);
+        assert_eq!(cat, vec!["custom_fields", "printers", "appearance", "about"]);
         assert_eq!(find_sections_for("warranty", true, false).iter().map(|s| s.id).collect::<Vec<_>>(), vec!["custom_fields"]);
     }
 

@@ -1,0 +1,91 @@
+// Update bar: a slim bar at the top of the main window when a verified update is ready.
+// Controller: src/updater.rs. The settings section "About and updates" uses the same global.
+import { Theme } from "../theme.slint";
+import { Icon } from "../icons.slint";
+import { Btn } from "../components/base.slint";
+
+export global UpdateState {
+    // The version of this app. Example: "0.2.0".
+    in property <string> current-version;
+    // The version of the verified installer. Empty = no update is ready.
+    in property <string> ready-version;
+    // "Later" hides the bar until the next start.
+    in-out property <bool> dismissed;
+    // Why "Install now" must wait. Empty = the install can start. Rust sets it (`refresh`).
+    in property <string> block-reason;
+    // The app saves the backup and starts the installer.
+    in property <bool> installing;
+    // Settings > About and updates.
+    in property <string> last-check;
+    in property <string> last-result;
+    in property <bool> checking;
+    in property <bool> auto-check: true;
+    in property <string> releases-url;
+    callback install-now();
+    callback refresh();
+    callback check-now();
+    callback auto-toggled(bool);
+    callback open-releases();
+}
+
+export component UpdateBar inherits Rectangle {
+    height: lay.preferred-height;
+    background: Theme.accent-muted;
+    accessible-role: groupbox;
+    accessible-label: "Update";
+    // Keep the block reason current while the bar shows (the bill can change at any time).
+    Timer {
+        interval: 1s;
+        running: true;
+        triggered => { UpdateState.refresh(); }
+    }
+    init => { UpdateState.refresh(); }
+    lay := HorizontalLayout {
+        padding-left: Theme.page-padding;
+        padding-right: Theme.s2;
+        padding-top: Theme.s1;
+        padding-bottom: Theme.s1;
+        spacing: Theme.s2;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: "download"; size: 16px; colour: Theme.text-accent; }
+        }
+        Text {
+            text: UpdateState.installing ? "Saving a backup and starting the update. Rasidu opens again after the install."
+                : "Update v" + UpdateState.ready-version + " is ready.";
+            color: Theme.text-primary;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !UpdateState.installing && UpdateState.block-reason != "": Text {
+            text: UpdateState.block-reason;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if UpdateState.installing || UpdateState.block-reason == "": Rectangle { horizontal-stretch: 1; }
+        if !UpdateState.installing: VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Install now";
+                icon: "download";
+                kind: "primary";
+                small: true;
+                enabled: UpdateState.block-reason == "";
+                clicked => { UpdateState.install-now(); }
+            }
+        }
+        if !UpdateState.installing: VerticalLayout {
+            alignment: center;
+            Btn {
+                text: "Later";
+                kind: "ghost";
+                small: true;
+                clicked => { UpdateState.dismissed = true; }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+}

@@ -30,6 +30,7 @@ mod shell_menu;
 #[cfg(test)]
 mod smoke_test;
 mod sync_wiring;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -112,6 +113,7 @@ fn main() {
     forms::wire(&ui);
     screens::init_all(&ui);
     receipt_format::init(&ui);
+    updater::init(&ui);
 
     let shell = ui.global::<Shell>();
     match fatal {
@@ -126,4 +128,6 @@ fn main() {
         eprintln!("Event loop error: {e}");
     }
     sync_wiring::stop();
+    // A ready update installs now, when no bill is open. The installer starts the app again.
+    updater::on_exit(&ui);
 }

@@ -68,6 +68,12 @@ fn st<R>(f: impl FnOnce(&mut St) -> R) -> R {
     ST.with(|s| f(&mut s.borrow_mut()))
 }
 
+/// `true` when the product table is open and has changes that are not saved.
+/// The updater does not install while this is `true`.
+pub fn has_unsaved_changes() -> bool {
+    st(|s| s.open && s.grid.change_count() > 0)
+}
+
 fn new_key() -> String {
     uuid::Uuid::now_v7().to_string()
 }
