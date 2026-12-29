@@ -1,0 +1,438 @@
+// Purchase import from a supplier file, in 3 steps: the file, the columns, the check of the rows.
+// It is the view "import" of the Purchases screen. Controller: src/screens/purchase_import/mod.rs.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Shell, TableRow } from "../state.slint";
+import { Btn, Muted, Surface } from "../components/base.slint";
+import { TextField, Select } from "../components/inputs.slint";
+import { DateField, Stepper } from "../components/form.slint";
+import { FilterChip, MenuItem } from "../components/nav.slint";
+import { Banner, EmptyState } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+import { PageHeader, Field, Dropdown } from "../components/page.slint";
+import { SupplierPicker } from "../components/product_picker.slint";
+import { ImportColRow } from "product_import.slint";
+
+// One row of the file in the preview. kind: 0 above the header, 1 header, 2 item.
+export struct PreviewRow { no: string, cells: [string], kind: int }
+
+export global PurchaseImportState {
+    // 0 file, 1 columns, 2 check
+    in property <int> step;
+    in property <bool> busy;
+    in property <string> error;
+
+    // Step 1
+    in-out property <string> path;
+    in property <string> file;
+    in property <[MenuItem]> sheets;
+    in property <string> sheet;
+    in property <[MenuItem]> header-rows;
+    in property <string> header-row;
+    in property <[PreviewRow]> preview;
+    in-out property <string> supplier-text;
+    in property <string> supplier-error;
+    in-out property <string> invoice-no;
+    in-out property <string> invoice-date;
+    in-out property <string> invoice-total;
+    in property <string> total-error;
+    callback browse();
+    callback open-path();
+    callback sheet-picked(string);
+    callback header-picked(string);
+    callback supplier-picked(string, string);
+    callback new-supplier();
+
+    // Step 2
+    in property <[ImportColRow]> cols;
+    in property <[MenuItem]> menu;
+    in property <string> map-note;
+    in property <string> col-summary;
+    in property <int> col-tone;
+    in property <string> qty-unit;
+    in property <string> rate-unit;
+    in property <string> example;
+    callback column-picked(int, string);
+    callback qty-unit-picked(string);
+    callback rate-unit-picked(string);
+
+    // Step 3
+    in property <TableSpec> spec;
+    in property <[TableRow]> rows;
+    in property <int> tag-column;
+    in property <[string]> tag-texts;
+    in property <[int]> tag-tones;
+    in-out property <int> selected: -1;
+    in property <int> page;
+    in property <int> page-count;
+    in property <string> count-text;
+    // "all" | "decide" | "error" | "warning" | "skipped"
+    in property <string> filter;
+    in property <string> n-all;
+    in property <string> n-decide;
+    in property <string> n-error;
+    in property <string> n-warning;
+    in property <string> n-skipped;
+    in property <string> summary;
+    in property <int> summary-tone;
+    in property <string> d-title;
+    in property <string> d-text;
+    in property <string> d-notes;
+    in property <int> d-tone;
+    in property <string> d-suggest;
+    in property <bool> d-skipped;
+    in property <bool> d-can-pack;
+    in property <bool> can-create;
+    in property <bool> can-continue;
+    callback filter-picked(string);
+    callback row-selected(int);
+    callback row-activated(int);
+    callback page-changed(int);
+    // "accept" | "link" | "create" | "edit" | "pack" | "skip"
+    callback act(string);
+
+    callback next();
+    callback back();
+}
+
+component FileStep inherits VerticalLayout {
+    spacing: Theme.gap;
+    HorizontalLayout {
+        spacing: Theme.s2;
+        vertical-stretch: 0;
+        Field {
+            label: "File (CSV or XLSX)";
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: Theme.s2;
+                TextField {
+                    init => { self.focus-input(); }
+                    label: "File path";
+                    placeholder: "Select the bill file of the supplier";
+                    text <=> PurchaseImportState.path;
+                    accepted => { PurchaseImportState.open-path(); }
+                }
+                Btn { text: "Browse"; icon: "file-up"; kind: "outline"; clicked => { PurchaseImportState.browse(); } }
+            }
+        }
+        if PurchaseImportState.sheets.length > 1: Field {
+            label: "Sheet";
+            width: 200px;
+            Dropdown {
+                label: "Sheet";
+                text: PurchaseImportState.sheet;
+                items: PurchaseImportState.sheets;
+                picked(id) => { PurchaseImportState.sheet-picked(id); }
+            }
+        }
+    }
+    HorizontalLayout {
+        z: 5;
+        vertical-stretch: 0;
+        spacing: Theme.s2;
+        Field {
+            label: "Supplier";
+            error: PurchaseImportState.supplier-error;
+            horizontal-stretch: 2;
+            HorizontalLayout {
+                spacing: Theme.s1;
+                SupplierPicker {
+                    min-width: 160px;
+                    text <=> PurchaseImportState.supplier-text;
+                    picked(id, name) => { PurchaseImportState.supplier-picked(id, name); }
+                }
+                Btn { text: "New"; icon: "plus"; kind: "outline"; accessible-label: "New supplier"; clicked => { PurchaseImportState.new-supplier(); } }
+            }
+        }
+        Field {
+            label: "Invoice number";
+            horizontal-stretch: 1;
+            TextField { label: "Invoice number"; placeholder: "Number on the bill"; text <=> PurchaseImportState.invoice-no; }
+        }
+        Field {
+            label: "Invoice date";
+            horizontal-stretch: 0;
+            DateField { label: "Invoice date"; width: Theme.compact ? 160px : 180px; value <=> PurchaseImportState.invoice-date; }
+        }
+        Field {
+            label: "Invoice total";
+            error: PurchaseImportState.total-error;
+            horizontal-stretch: 0;
+            TextField {
+                width: 120px;
+                label: "Invoice total";
+                placeholder: "Optional";
+                align-end: true;
+                has-error: PurchaseImportState.total-error != "";
+                text <=> PurchaseImportState.invoice-total;
+            }
+        }
+    }
+    if PurchaseImportState.preview.length > 0: HorizontalLayout {
+        vertical-stretch: 0;
+        spacing: Theme.s2;
+        Field {
+            label: "Row with the column names";
+            horizontal-stretch: 1;
+            Dropdown {
+                label: "Row with the column names";
+                text: PurchaseImportState.header-row;
+                items: PurchaseImportState.header-rows;
+                picked(id) => { PurchaseImportState.header-picked(id); }
+            }
+        }
+    }
+    Surface {
+        vertical-stretch: 1;
+        min-height: 120px;
+        accessible-role: table;
+        accessible-label: "First rows of the file";
+        if PurchaseImportState.preview.length == 0: EmptyState {
+            icon: "file-up";
+            title: "Select a file";
+            text: "The file can have title rows above the column names. You check each row before you save.";
+            action: "Browse";
+            action-clicked => { PurchaseImportState.browse(); }
+        }
+        if PurchaseImportState.preview.length > 0: ListView {
+            for r in PurchaseImportState.preview: Rectangle {
+                height: Theme.row-height;
+                background: r.kind == 1 ? Theme.accent-muted : transparent;
+                HorizontalLayout {
+                    padding-left: Theme.card-padding;
+                    padding-right: Theme.card-padding;
+                    spacing: Theme.s3;
+                    Text { width: 32px; text: r.no; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; horizontal-alignment: right; }
+                    for c in r.cells: Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        text: c;
+                        color: r.kind == 0 ? Theme.text-disabled : Theme.text-primary;
+                        font-weight: r.kind == 1 ? Theme.weight-semibold : Theme.weight-normal;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ColumnStep inherits FocusScope {
+    // Takes the focus, so that Ctrl+Enter and Tab work without a click. Screen readers skip it.
+    accessible-role: none;
+    focus-on-click: false;
+    init => { self.focus(); }
+    VerticalLayout {
+        spacing: Theme.gap;
+        if PurchaseImportState.map-note != "": Banner { tone: 1; text: PurchaseImportState.map-note; }
+        if PurchaseImportState.col-summary != "": Banner { tone: PurchaseImportState.col-tone; text: PurchaseImportState.col-summary; }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: Theme.s4;
+            Field {
+                label: "Quantities in the file are";
+                horizontal-stretch: 0;
+                width: 260px;
+                Select {
+                    label: "Quantities in the file are";
+                    options: ["Packs", "Smallest units"];
+                    value: PurchaseImportState.qty-unit;
+                    selected(v) => { PurchaseImportState.qty-unit-picked(v); }
+                }
+            }
+            Field {
+                label: "Rates and MRP in the file are for";
+                horizontal-stretch: 0;
+                width: 260px;
+                Select {
+                    label: "Rates and MRP in the file are for";
+                    options: ["One pack", "Smallest unit"];
+                    value: PurchaseImportState.rate-unit;
+                    selected(v) => { PurchaseImportState.rate-unit-picked(v); }
+                }
+            }
+            Field {
+                label: "Example";
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: Theme.size-lg;
+                    Text { width: 100%; height: 100%; text: PurchaseImportState.example; color: Theme.text-primary; font-size: Theme.font-sm; wrap: word-wrap; vertical-alignment: center; overflow: elide; }
+                }
+            }
+        }
+        Surface {
+            vertical-stretch: 1;
+            min-height: 120px;
+            accessible-role: table;
+            accessible-label: "Columns of the file";
+            VerticalLayout {
+                padding: Theme.card-padding;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    height: 28px;
+                    Text { width: 28%; text: "Column in the file"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                    Text { width: 34%; text: "First values"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: "Import as"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        for c[i] in PurchaseImportState.cols: HorizontalLayout {
+                            spacing: Theme.s3;
+                            padding-top: Theme.s1;
+                            padding-bottom: Theme.s1;
+                            Text { width: 28%; text: c.header; color: Theme.text-primary; font-weight: Theme.weight-medium; vertical-alignment: center; overflow: elide; }
+                            Text { width: 34%; text: c.sample == "" ? "—" : c.sample; color: c.sample == "" ? Theme.text-disabled : Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                            Dropdown {
+                                horizontal-stretch: 1;
+                                label: "Import " + c.header + " as";
+                                text: c.target;
+                                items: PurchaseImportState.menu;
+                                picked(id) => { PurchaseImportState.column-picked(i, id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CheckStep inherits FocusScope {
+    // This scope only handles keys. Screen readers skip it.
+    accessible-role: none;
+    focus-on-click: false;
+    // The shell takes the focus when a dialog closes. Give it back to the table: the letter keys work there.
+    private property <string> modal: Shell.modal;
+    changed modal => { if (root.modal == "") { refocus.running = true; } }
+    refocus := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => { self.running = false; if (Shell.modal == "") { t.focus-table(); } }
+    }
+    key-pressed(e) => {
+        if (e.modifiers.control || e.modifiers.alt || e.modifiers.meta) { return reject; }
+        if (e.text == "y" || e.text == "Y") { PurchaseImportState.act("accept"); return accept; }
+        if (e.text == "l" || e.text == "L") { PurchaseImportState.act("link"); return accept; }
+        if (e.text == "c" || e.text == "C") { PurchaseImportState.act("create"); return accept; }
+        if (e.text == "e" || e.text == "E") { PurchaseImportState.act("edit"); return accept; }
+        if (e.text == "p" || e.text == "P") { PurchaseImportState.act("pack"); return accept; }
+        if (e.text == "s" || e.text == "S") { PurchaseImportState.act("skip"); return accept; }
+        return reject;
+    }
+    VerticalLayout {
+        spacing: Theme.gap;
+        if PurchaseImportState.summary != "": Banner { tone: PurchaseImportState.summary-tone; text: PurchaseImportState.summary; }
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: Theme.s2;
+            alignment: start;
+            FilterChip { text: "All"; count: PurchaseImportState.n-all; checked: PurchaseImportState.filter == "all"; toggled => { PurchaseImportState.filter-picked("all"); } }
+            FilterChip { text: "To decide"; count: PurchaseImportState.n-decide; checked: PurchaseImportState.filter == "decide"; toggled => { PurchaseImportState.filter-picked("decide"); } }
+            FilterChip { text: "Errors"; count: PurchaseImportState.n-error; checked: PurchaseImportState.filter == "error"; toggled => { PurchaseImportState.filter-picked("error"); } }
+            FilterChip { text: "Warnings"; count: PurchaseImportState.n-warning; checked: PurchaseImportState.filter == "warning"; toggled => { PurchaseImportState.filter-picked("warning"); } }
+            FilterChip { text: "Skipped"; count: PurchaseImportState.n-skipped; checked: PurchaseImportState.filter == "skipped"; toggled => { PurchaseImportState.filter-picked("skipped"); } }
+        }
+        t := Table {
+            vertical-stretch: 1;
+            label: "Rows of the file";
+            init => { self.focus-table(); }
+            spec: PurchaseImportState.spec;
+            rows: PurchaseImportState.rows;
+            tag-column: PurchaseImportState.tag-column;
+            tag-texts: PurchaseImportState.tag-texts;
+            tag-tones: PurchaseImportState.tag-tones;
+            selected <=> PurchaseImportState.selected;
+            page: PurchaseImportState.page;
+            page-count: PurchaseImportState.page-count;
+            count-text: PurchaseImportState.count-text;
+            empty-icon: "check";
+            empty-title: "No rows in this list";
+            empty-text: "Select All to see each row of the file.";
+            row-selected(i) => { PurchaseImportState.row-selected(i); }
+            row-activated(i) => { PurchaseImportState.row-activated(i); }
+            page-changed(p) => { PurchaseImportState.page-changed(p); }
+        }
+        if PurchaseImportState.d-title != "": Surface {
+            vertical-stretch: 0;
+            height: Theme.compact ? 128px : 144px;
+            accessible-role: groupbox;
+            accessible-label: PurchaseImportState.d-title;
+            VerticalLayout {
+                padding: Theme.s3;
+                spacing: Theme.s1;
+                Text { vertical-stretch: 0; text: PurchaseImportState.d-title; color: Theme.text-primary; font-weight: Theme.weight-semibold; overflow: elide; }
+                Text { vertical-stretch: 0; text: PurchaseImportState.d-text; color: Theme.text-secondary; font-size: Theme.font-sm; overflow: elide; }
+                Text {
+                    vertical-stretch: 1;
+                    height: 32px;
+                    text: PurchaseImportState.d-notes;
+                    color: PurchaseImportState.d-tone == 2 ? Theme.text-error : PurchaseImportState.d-tone == 4 ? Theme.text-warning : Theme.text-secondary;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    alignment: start;
+                    spacing: Theme.s2;
+                    if PurchaseImportState.d-suggest != "": Btn { text: PurchaseImportState.d-suggest; key-hint: "Y"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("accept"); } }
+                    if !PurchaseImportState.d-skipped: Btn { text: "Link to a product"; key-hint: "L"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("link"); } }
+                    if !PurchaseImportState.d-skipped && PurchaseImportState.can-create: Btn { text: "Create"; key-hint: "C"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("create"); } }
+                    if !PurchaseImportState.d-skipped: Btn { text: "Correct values"; key-hint: "E"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("edit"); } }
+                    if PurchaseImportState.d-can-pack: Btn { text: "Pack size"; key-hint: "P"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("pack"); } }
+                    Btn { text: PurchaseImportState.d-skipped ? "Use this row" : "Skip"; key-hint: "S"; kind: "outline"; small: true; clicked => { PurchaseImportState.act("skip"); } }
+                }
+            }
+        }
+    }
+}
+
+export component PurchaseImportView inherits FocusScope {
+    // This scope only handles keys. Screen readers skip it.
+    accessible-role: none;
+    focus-on-click: false;
+    capture-key-pressed(e) => {
+        if (e.modifiers.control && e.text == Key.Return) {
+            PurchaseImportState.next();
+            return accept;
+        }
+        return reject;
+    }
+    VerticalLayout {
+        padding: Theme.page-padding;
+        spacing: Theme.gap;
+        PageHeader {
+            back: true;
+            title: "Import a supplier bill";
+            subtitle: PurchaseImportState.file;
+            back-clicked => { PurchaseImportState.back(); }
+            VerticalLayout {
+                alignment: center;
+                Btn { text: PurchaseImportState.step == 0 ? "Cancel" : "Back"; kind: "ghost"; clicked => { PurchaseImportState.back(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                Btn {
+                    text: PurchaseImportState.busy ? "Wait…" : PurchaseImportState.step == 2 ? "Open in purchase form" : "Next";
+                    icon: "chevron-right";
+                    kind: "primary";
+                    key-hint: "Ctrl Enter";
+                    enabled: !PurchaseImportState.busy && (PurchaseImportState.step < 2 || PurchaseImportState.can-continue);
+                    clicked => { PurchaseImportState.next(); }
+                }
+            }
+        }
+        Stepper { vertical-stretch: 0; steps: ["Select the file", "Match the columns", "Check the rows"]; current: PurchaseImportState.step; }
+        if PurchaseImportState.error != "": Banner { tone: 2; text: PurchaseImportState.error; }
+        if PurchaseImportState.step == 0: FileStep { vertical-stretch: 1; }
+        if PurchaseImportState.step == 1: ColumnStep { vertical-stretch: 1; }
+        if PurchaseImportState.step == 2: CheckStep { vertical-stretch: 1; }
+    }
+}

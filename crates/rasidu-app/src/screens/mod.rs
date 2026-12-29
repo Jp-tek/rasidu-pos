@@ -50,3 +50,4 @@ pub mod custom_fields;
 pub mod product_import;
 pub mod product_photos;
 pub mod products_bulk;
+pub mod purchase_import;
