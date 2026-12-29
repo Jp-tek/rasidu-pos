@@ -3,7 +3,7 @@ use crate::db::{self, audit, internal, new_id, now, opt, query_all, require_perm
 use rasidu_api::*;
 use rasidu_core::money::{bps_of, format_inr, line_amount, mul_div_round};
 use rasidu_core::{billno, gst, perm};
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
@@ -20,6 +20,16 @@ pub(crate) fn save_purchase(
     ctx: &Ctx,
     purchase: PurchaseInput,
 ) -> ApiResult<PurchaseSummary> {
+    db.with_tx(|tx| save_purchase_tx(tx, ctx, purchase))
+}
+
+/// Saves the purchase in the transaction of the caller. The caller must roll back after an error.
+#[rustfmt::skip]
+pub(crate) fn save_purchase_tx(
+    tx: &Connection,
+    ctx: &Ctx,
+    purchase: PurchaseInput,
+) -> ApiResult<PurchaseSummary> {
     if purchase.lines.is_empty() {
         return Err(ApiError::Validation("Add one line or more.".into()));
     }
@@ -28,139 +38,137 @@ pub(crate) fn save_purchase(
             "The amounts cannot be negative.".into(),
         ));
     }
-    db.with_tx(|tx| {
-        require_perm(tx, ctx, perm::PURCHASE_EDIT)?;
-        let settings = db::org_settings(tx)?;
-        let at = now();
-        let id = purchase.id.clone().filter(|i| !i.is_empty()).unwrap_or_else(new_id);
-        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM purchase WHERE id=?1)", [&id], |r| r.get(0)).map_err(internal)?;
-        if exists {
-            return Err(ApiError::Conflict("This purchase is already saved. A saved purchase cannot change.".into()));
+    require_perm(tx, ctx, perm::PURCHASE_EDIT)?;
+    let settings = db::org_settings(tx)?;
+    let at = now();
+    let id = purchase.id.clone().filter(|i| !i.is_empty()).unwrap_or_else(new_id);
+    let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM purchase WHERE id=?1)", [&id], |r| r.get(0)).map_err(internal)?;
+    if exists {
+        return Err(ApiError::Conflict("This purchase is already saved. A saved purchase cannot change.".into()));
+    }
+    let is_opening = purchase.supplier_id.is_none();
+    let supplier_name: String = match &purchase.supplier_id {
+        Some(sid) => opt(tx.query_row("SELECT name FROM supplier WHERE id=?1", [sid], |r| r.get(0)))?
+            .ok_or_else(|| ApiError::NotFound("supplier".into()))?,
+        None => String::new(),
+    };
+    if !is_opening && purchase.invoice_no.trim().is_empty() {
+        return Err(ApiError::Validation("Enter the supplier invoice number.".into()));
+    }
+    let mut total: Micros = 0;
+    let (mut taxable_total, mut tax_total) = (0i64, 0i64);
+    // Insert the header first: the lines refer to it.
+    tx.execute(
+        "INSERT INTO purchase(id,store_id,supplier_id,invoice_no,invoice_date,at,entered_total,paid,is_opening_stock,user_id,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?6,?6)",
+        params![id, ctx.store_id, purchase.supplier_id, purchase.invoice_no.trim(), purchase.invoice_date, at, purchase.entered_total, purchase.paid, is_opening, ctx.user_id],
+    )
+    .map_err(internal)?;
+    for (i, line) in purchase.lines.iter().enumerate() {
+        let n = i + 1;
+        if line.qty <= 0 || line.free_qty < 0 || line.rate < 0 || line.discount_bps > 10_000 || line.mrp < 0 || line.price < 0 {
+            return Err(ApiError::Validation(format!("Line {n}: enter a quantity above zero and correct amounts.")));
         }
-        let is_opening = purchase.supplier_id.is_none();
-        let supplier_name: String = match &purchase.supplier_id {
-            Some(sid) => opt(tx.query_row("SELECT name FROM supplier WHERE id=?1", [sid], |r| r.get(0)))?
-                .ok_or_else(|| ApiError::NotFound("supplier".into()))?,
-            None => String::new(),
-        };
-        if !is_opening && purchase.invoice_no.trim().is_empty() {
-            return Err(ApiError::Validation("Enter the supplier invoice number.".into()));
+        if !line.expiry.is_empty() && !is_date(&line.expiry) {
+            return Err(ApiError::Validation(format!("Line {n}: the expiry date must be YYYY-MM-DD.")));
         }
-        let mut total: Micros = 0;
-        let (mut taxable_total, mut tax_total) = (0i64, 0i64);
-        // Insert the header first: the lines refer to it.
-        tx.execute(
-            "INSERT INTO purchase(id,store_id,supplier_id,invoice_no,invoice_date,at,entered_total,paid,is_opening_stock,user_id,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?6,?6)",
-            params![id, ctx.store_id, purchase.supplier_id, purchase.invoice_no.trim(), purchase.invoice_date, at, purchase.entered_total, purchase.paid, is_opening, ctx.user_id],
-        )
-        .map_err(internal)?;
-        for (i, line) in purchase.lines.iter().enumerate() {
-            let n = i + 1;
-            if line.qty <= 0 || line.free_qty < 0 || line.rate < 0 || line.discount_bps > 10_000 || line.mrp < 0 || line.price < 0 {
-                return Err(ApiError::Validation(format!("Line {n}: enter a quantity above zero and correct amounts.")));
-            }
-            if !line.expiry.is_empty() && !is_date(&line.expiry) {
-                return Err(ApiError::Validation(format!("Line {n}: the expiry date must be YYYY-MM-DD.")));
-            }
-            let prod: Option<(i64, i64, u32, u32)> = opt(tx.query_row(
-                "SELECT p.mrp,p.price,COALESCE(t.rate_bps,0),COALESCE(t.cess_bps,0) FROM product p LEFT JOIN tax_rate t ON t.id=p.tax_rate_id WHERE p.id=?1",
-                [&line.product_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            ))?;
-            let (p_mrp, _p_price, rate_bps, cess_bps) = prod.ok_or_else(|| ApiError::NotFound(format!("Line {n}: product")))?;
-            if settings.flags.batch_tracking && line.batch_no.trim().is_empty() {
-                return Err(ApiError::Validation(format!("Line {n}: enter the batch number.")));
-            }
-            let mrp = if line.mrp > 0 { line.mrp } else { p_mrp };
-            if settings.flags.mrp_enforced && mrp > 0 && line.price > mrp {
-                return Err(ApiError::Validation(format!("Line {n}: the price cannot be above the MRP.")));
-            }
-            let gross = line_amount(line.rate, line.qty);
-            let taxable = gross - bps_of(gross, line.discount_bps);
-            let tax_bps = rate_bps + cess_bps;
-            let tax = gst::tax_exclusive(taxable, rate_bps, cess_bps);
-            let line_total = taxable + tax;
-            let stock_qty = line.qty + line.free_qty;
-            let cost = mul_div_round(taxable, 1000, stock_qty);
-            // Use the same lot again when all facts are the same. If not, make a new lot.
-            let found: Option<String> = opt(tx.query_row(
-                "SELECT id FROM lot WHERE store_id=?1 AND product_id=?2 AND batch_no=?3 AND expiry=?4 AND cost=?5 AND mrp=?6 AND price=?7 LIMIT 1",
-                params![ctx.store_id, line.product_id, line.batch_no.trim(), line.expiry, cost, mrp, line.price],
-                |r| r.get(0),
-            ))?;
-            let lot_id = match found {
-                Some(l) => l,
-                None => {
-                    let l = new_id();
-                    tx.execute(
-                        "INSERT INTO lot(id,store_id,product_id,batch_no,expiry,cost,mrp,price,qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?9)",
-                        params![l, ctx.store_id, line.product_id, line.batch_no.trim(), line.expiry, cost, mrp, line.price, at],
-                    )
-                    .map_err(internal)?;
-                    l
-                }
-            };
-            db::move_stock(tx, ctx, &lot_id, stock_qty, if is_opening { "OPENING" } else { "PURCHASE" }, &id, purchase.invoice_no.trim(), "")?;
-            if purchase.update_product_prices {
-                if line.mrp > 0 {
-                    tx.execute("UPDATE product SET mrp=?2,updated_at=?3 WHERE id=?1", params![line.product_id, line.mrp, at]).map_err(internal)?;
-                }
-                if line.price > 0 {
-                    tx.execute("UPDATE product SET price=?2,updated_at=?3 WHERE id=?1", params![line.product_id, line.price, at]).map_err(internal)?;
-                }
-            }
-            tx.execute(
-                "INSERT INTO purchase_line(id,purchase_id,product_id,lot_id,batch_no,expiry,qty,free_qty,rate,discount_bps,tax_rate_bps,taxable,tax,total,mrp,price,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?17)",
-                params![new_id(), id, line.product_id, lot_id, line.batch_no.trim(), line.expiry, line.qty, line.free_qty, line.rate, line.discount_bps, tax_bps, taxable, tax, line_total, mrp, line.price, at],
-            )
-            .map_err(internal)?;
-            taxable_total += taxable;
-            tax_total += tax;
-            total += line_total;
+        let prod: Option<(i64, i64, u32, u32)> = opt(tx.query_row(
+            "SELECT p.mrp,p.price,COALESCE(t.rate_bps,0),COALESCE(t.cess_bps,0) FROM product p LEFT JOIN tax_rate t ON t.id=p.tax_rate_id WHERE p.id=?1",
+            [&line.product_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ))?;
+        let (p_mrp, _p_price, rate_bps, cess_bps) = prod.ok_or_else(|| ApiError::NotFound(format!("Line {n}: product")))?;
+        if settings.flags.batch_tracking && line.batch_no.trim().is_empty() {
+            return Err(ApiError::Validation(format!("Line {n}: enter the batch number.")));
         }
-        // Totals check (PUR-02). A difference of one rupee or less is round-off.
-        if purchase.entered_total > 0 && (purchase.entered_total - total).abs() > MICROS_PER_RUPEE {
-            return Err(ApiError::Validation(format!(
-                "The lines add up to {}. The invoice total is {}. Correct the lines or the total.",
-                format_inr(total),
-                format_inr(purchase.entered_total)
-            )));
+        let mrp = if line.mrp > 0 { line.mrp } else { p_mrp };
+        if settings.flags.mrp_enforced && mrp > 0 && line.price > mrp {
+            return Err(ApiError::Validation(format!("Line {n}: the price cannot be above the MRP.")));
         }
-        let payable = if purchase.entered_total > 0 { purchase.entered_total } else { total };
-        if purchase.paid > payable {
-            return Err(ApiError::Validation("The paid amount is more than the invoice total.".into()));
-        }
-        tx.execute("UPDATE purchase SET taxable_total=?2,tax_total=?3,total=?4 WHERE id=?1", params![id, taxable_total, tax_total, payable]).map_err(internal)?;
-        if let Some(supplier_id) = &purchase.supplier_id {
-            tx.execute(
-                "INSERT INTO supplier_ledger_entry(id,supplier_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,'PURCHASE',?5,?6,0,?7,'',?8,?4,?4)",
-                params![new_id(), supplier_id, ctx.store_id, at, id, purchase.invoice_no.trim(), payable, ctx.user_id],
-            )
-            .map_err(internal)?;
-            if purchase.paid > 0 {
+        let gross = line_amount(line.rate, line.qty);
+        let taxable = gross - bps_of(gross, line.discount_bps);
+        let tax_bps = rate_bps + cess_bps;
+        let tax = gst::tax_exclusive(taxable, rate_bps, cess_bps);
+        let line_total = taxable + tax;
+        let stock_qty = line.qty + line.free_qty;
+        let cost = mul_div_round(taxable, 1000, stock_qty);
+        // Use the same lot again when all facts are the same. If not, make a new lot.
+        let found: Option<String> = opt(tx.query_row(
+            "SELECT id FROM lot WHERE store_id=?1 AND product_id=?2 AND batch_no=?3 AND expiry=?4 AND cost=?5 AND mrp=?6 AND price=?7 LIMIT 1",
+            params![ctx.store_id, line.product_id, line.batch_no.trim(), line.expiry, cost, mrp, line.price],
+            |r| r.get(0),
+        ))?;
+        let lot_id = match found {
+            Some(l) => l,
+            None => {
+                let l = new_id();
                 tx.execute(
-                    "INSERT INTO supplier_ledger_entry(id,supplier_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
-                     VALUES(?1,?2,?3,?4,'PAYMENT',?5,?6,?7,0,'Paid with the purchase',?8,?4,?4)",
-                    params![new_id(), supplier_id, ctx.store_id, at, id, purchase.invoice_no.trim(), purchase.paid, ctx.user_id],
+                    "INSERT INTO lot(id,store_id,product_id,batch_no,expiry,cost,mrp,price,qty,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?9)",
+                    params![l, ctx.store_id, line.product_id, line.batch_no.trim(), line.expiry, cost, mrp, line.price, at],
                 )
                 .map_err(internal)?;
+                l
+            }
+        };
+        db::move_stock(tx, ctx, &lot_id, stock_qty, if is_opening { "OPENING" } else { "PURCHASE" }, &id, purchase.invoice_no.trim(), "")?;
+        if purchase.update_product_prices {
+            if line.mrp > 0 {
+                tx.execute("UPDATE product SET mrp=?2,updated_at=?3 WHERE id=?1", params![line.product_id, line.mrp, at]).map_err(internal)?;
+            }
+            if line.price > 0 {
+                tx.execute("UPDATE product SET price=?2,updated_at=?3 WHERE id=?1", params![line.product_id, line.price, at]).map_err(internal)?;
             }
         }
-        let summary = PurchaseSummary {
-            id: id.clone(),
-            at,
-            supplier_name,
-            invoice_no: purchase.invoice_no.trim().to_string(),
-            total: payable,
-            is_opening_stock: is_opening,
-            line_count: purchase.lines.len() as u32,
-        };
-        audit(tx, ctx, "purchase", &id, "create", "", &serde_json::to_string(&summary).map_err(internal)?)?;
-        Ok(summary)
-    })
+        tx.execute(
+            "INSERT INTO purchase_line(id,purchase_id,product_id,lot_id,batch_no,expiry,qty,free_qty,rate,discount_bps,tax_rate_bps,taxable,tax,total,mrp,price,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?17)",
+            params![new_id(), id, line.product_id, lot_id, line.batch_no.trim(), line.expiry, line.qty, line.free_qty, line.rate, line.discount_bps, tax_bps, taxable, tax, line_total, mrp, line.price, at],
+        )
+        .map_err(internal)?;
+        taxable_total += taxable;
+        tax_total += tax;
+        total += line_total;
+    }
+    // Totals check (PUR-02). A difference of one rupee or less is round-off.
+    if purchase.entered_total > 0 && (purchase.entered_total - total).abs() > MICROS_PER_RUPEE {
+        return Err(ApiError::Validation(format!(
+            "The lines add up to {}. The invoice total is {}. Correct the lines or the total.",
+            format_inr(total),
+            format_inr(purchase.entered_total)
+        )));
+    }
+    let payable = if purchase.entered_total > 0 { purchase.entered_total } else { total };
+    if purchase.paid > payable {
+        return Err(ApiError::Validation("The paid amount is more than the invoice total.".into()));
+    }
+    tx.execute("UPDATE purchase SET taxable_total=?2,tax_total=?3,total=?4 WHERE id=?1", params![id, taxable_total, tax_total, payable]).map_err(internal)?;
+    if let Some(supplier_id) = &purchase.supplier_id {
+        tx.execute(
+            "INSERT INTO supplier_ledger_entry(id,supplier_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,'PURCHASE',?5,?6,0,?7,'',?8,?4,?4)",
+            params![new_id(), supplier_id, ctx.store_id, at, id, purchase.invoice_no.trim(), payable, ctx.user_id],
+        )
+        .map_err(internal)?;
+        if purchase.paid > 0 {
+            tx.execute(
+                "INSERT INTO supplier_ledger_entry(id,supplier_id,store_id,at,kind,ref_id,ref_no,debit,credit,note,user_id,created_at,updated_at)
+                 VALUES(?1,?2,?3,?4,'PAYMENT',?5,?6,?7,0,'Paid with the purchase',?8,?4,?4)",
+                params![new_id(), supplier_id, ctx.store_id, at, id, purchase.invoice_no.trim(), purchase.paid, ctx.user_id],
+            )
+            .map_err(internal)?;
+        }
+    }
+    let summary = PurchaseSummary {
+        id: id.clone(),
+        at,
+        supplier_name,
+        invoice_no: purchase.invoice_no.trim().to_string(),
+        total: payable,
+        is_opening_stock: is_opening,
+        line_count: purchase.lines.len() as u32,
+    };
+    audit(tx, ctx, "purchase", &id, "create", "", &serde_json::to_string(&summary).map_err(internal)?)?;
+    Ok(summary)
 }
 
 pub(crate) fn purchases(
