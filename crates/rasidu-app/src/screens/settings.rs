@@ -34,6 +34,7 @@ pub const SECTIONS: &[Section] = &[
     Section { id: "receipt", label: "Receipt format", icon: "file-text", description: "What a bill shows and how it looks, with a live preview.", words: "receipt bill invoice format template layout logo columns font size bold footer header copies qr barcode a5 a4 58 80", admin: true },
     Section { id: "backup", label: "Backup and integrity", icon: "database", description: "Copy the data to a file, and check that the records agree.", words: "backup back up restore copy integrity check data folder database", admin: true },
     Section { id: "sync", label: "Sync", icon: "cloud", description: "Send a copy of the data to your own database.", words: "sync cloud postgres mysql mongodb sql server connection schedule consent", admin: true },
+    Section { id: "ai_apps", label: "AI apps", icon: "command", description: "Let Claude, ChatGPT or a different AI app on this computer read the shop data and make draft purchase orders.", words: "ai claude chatgpt openai anthropic mcp assistant connect", admin: true },
     Section { id: "import", label: "Import", icon: "file-up", description: "Bring in products, stock, customers or suppliers from a CSV file.", words: "import csv file products opening stock customers suppliers excel", admin: true },
     Section { id: "appearance", label: "Appearance", icon: "palette", description: "Theme, density, text size and motion on this computer.", words: "appearance theme dark light system density compact comfortable font text size motion animation", admin: false },
     Section { id: "activity", label: "Activity log", icon: "history", description: "Each change of a record, with the user and the time.", words: "activity audit log history changes who when", admin: true },
@@ -474,6 +475,7 @@ fn load_section(ui: &AppWindow, id: &str) {
         "receipt" => crate::receipt_format::show(ui),
         "backup" => fill_backup(ui),
         "sync" => load_sync(ui),
+        "ai_apps" => crate::ai_apps::show(ui),
         "import" => {
             st.set_import_spec(table_spec(ui, &[Col::num("Row", 60.0), Col::text("Problem", 300.0, 1.0)]));
             match with(|s| s.import_result.clone()) {

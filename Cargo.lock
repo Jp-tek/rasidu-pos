@@ -4861,6 +4861,7 @@ dependencies = [
  "rasidu-api",
  "rasidu-core",
  "rasidu-devices",
+ "rasidu-mcp",
  "rasidu-store",
  "rasidu-sync",
  "rasidu-update",
@@ -4889,6 +4890,23 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rasidu-mcp"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "directories",
+ "rasidu-api",
+ "rasidu-core",
+ "rasidu-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml_edit",
  "windows-sys 0.59.0",
 ]
 

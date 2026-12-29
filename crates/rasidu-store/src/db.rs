@@ -1,7 +1,7 @@
 //! Owner: agent S1. Database handle, migrations, and shared helpers.
 
 use rasidu_api::{ApiError, ApiResult, Ctx, Milli, OrgSettings, RoleKind};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -12,7 +12,7 @@ const SCHEMA_V4: &str = include_str!("schema_v4.sql");
 const SCHEMA_V5: &str = include_str!("schema_v5.sql");
 const SCHEMA_V6: &str = include_str!("schema_v6.sql");
 /// Current schema version (`PRAGMA user_version`).
-const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 6;
 /// Tables without change_log triggers.
 const NO_SYNC_TABLES: &[&str] = &["change_log", "idempotency_key"];
 /// Prefix of the search index tables (FTS5 and its shadow tables). They are local only.
@@ -28,6 +28,8 @@ pub struct Db {
     conn: Mutex<Connection>,
     /// True for a database file: a different connection or process can write to it.
     is_shared: bool,
+    /// True for a handle that never migrates. Each transaction then checks the schema version again.
+    is_guest: bool,
 }
 
 pub fn internal<E: std::fmt::Display>(e: E) -> ApiError {
@@ -50,7 +52,44 @@ impl Db {
         Ok(Self {
             conn: Mutex::new(conn),
             is_shared,
+            is_guest: false,
         })
+    }
+
+    /// Opens an existing database for a second program (the MCP server). It never makes a file, never
+    /// migrates and never changes the journal mode. A different schema version gives `Conflict`.
+    /// `write` = false gives a connection that SQLite itself keeps read-only.
+    pub fn open_guest(path: &Path, write: bool) -> ApiResult<Self> {
+        if !path.is_file() {
+            return Err(ApiError::NotFound("the Rasidu database".into()));
+        }
+        let mode = if write {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        };
+        let conn = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(internal)?;
+        conn.busy_timeout(std::time::Duration::from_secs(3))
+            .map_err(internal)?;
+        conn.execute_batch(if write {
+            "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;"
+        } else {
+            "PRAGMA query_only=ON;"
+        })
+        .map_err(internal)?;
+        check_version(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            is_shared: true,
+            is_guest: true,
+        })
+    }
+
+    /// Gives a function that stops the current query from a different thread.
+    pub fn interrupter(&self) -> ApiResult<impl Fn() + Send + 'static> {
+        let handle = self.conn.lock().map_err(internal)?.get_interrupt_handle();
+        Ok(move || handle.interrupt())
     }
 
     /// Runs `f` with the connection.
@@ -71,10 +110,26 @@ impl Db {
         let tx = guard
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(internal)?;
+        if self.is_guest {
+            check_version(&tx)?;
+        }
         let out = f(&tx)?;
         tx.commit().map_err(internal)?;
         Ok(out)
     }
+}
+
+/// `Conflict` when the database does not have the schema version of this program.
+fn check_version(conn: &Connection) -> ApiResult<()> {
+    let found: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(internal)?;
+    if found == SCHEMA_VERSION {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(format!(
+        "The database has version {found}, but this program needs version {SCHEMA_VERSION}."
+    )))
 }
 
 /// Reads the search index once so that FTS5 loads its current structure.

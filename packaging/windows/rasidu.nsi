@@ -8,9 +8,10 @@
 ;   /RELAUNCH   Start rasidu.exe after a successful install. When the files cannot be
 ;               replaced (the app does not stop), the old rasidu.exe starts again.
 ; Before the copy, the installer waits until rasidu.exe stops (up to 2 minutes).
+; It does not wait for rasidu-mcp.exe: see the function InstallMcp.
 ;
 ; Build it with scripts/package-windows.sh, or by hand:
-;   makensis -DVERSION=0.1.0 -DSRC_EXE=path/to/rasidu.exe -DOUT_FILE=dist/Rasidu-Setup-x64.exe packaging/windows/rasidu.nsi
+;   makensis -DVERSION=0.1.0 -DSRC_EXE=path/to/rasidu.exe -DSRC_MCP=path/to/rasidu-mcp.exe -DOUT_FILE=dist/Rasidu-Setup-x64.exe packaging/windows/rasidu.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -22,6 +23,9 @@ SetCompressor /SOLID lzma
 !endif
 !ifndef SRC_EXE
   !error "Define SRC_EXE, the path to rasidu.exe"
+!endif
+!ifndef SRC_MCP
+  !error "Define SRC_MCP, the path to rasidu-mcp.exe"
 !endif
 ; NUMVER is VERSION without a pre-release suffix, for example 0.1.0.
 !ifndef NUMVER
@@ -36,6 +40,7 @@ SetCompressor /SOLID lzma
 
 !define APP_NAME "Rasidu POS"
 !define APP_EXE "rasidu.exe"
+!define MCP_NAME "rasidu-mcp"
 !define APP_ID "Rasidu"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 
@@ -115,6 +120,35 @@ Function WaitForApp
     Goto wait_loop
 FunctionEnd
 
+; Installs rasidu-mcp.exe, the server for AI apps (Claude, ChatGPT). An AI app keeps this
+; program open for hours, so the installer must not wait for it. Windows does not let a program
+; replace a running exe, but it lets a program rename it. The steps:
+;   1. Delete the old copies that do not run now.
+;   2. Write the new file with a temporary name.
+;   3. Rename the present file to rasidu-mcp-old-N.exe. A running process continues with it.
+;   4. Rename the new file to rasidu-mcp.exe. The next start of the AI app uses it.
+; A problem here never stops the install of rasidu.exe.
+Function InstallMcp
+  Delete "$INSTDIR\${MCP_NAME}-old-*.exe"
+  SetOverwrite try
+  File "/oname=${MCP_NAME}-new.exe" "${SRC_MCP}"
+  SetOverwrite on
+  ${IfNot} ${FileExists} "$INSTDIR\${MCP_NAME}-new.exe"
+    Return
+  ${EndIf}
+  ClearErrors
+  Delete "$INSTDIR\${MCP_NAME}.exe"
+  ${If} ${FileExists} "$INSTDIR\${MCP_NAME}.exe"
+    StrCpy $R4 1
+    ${While} ${FileExists} "$INSTDIR\${MCP_NAME}-old-$R4.exe"
+      IntOp $R4 $R4 + 1
+    ${EndWhile}
+    Rename "$INSTDIR\${MCP_NAME}.exe" "$INSTDIR\${MCP_NAME}-old-$R4.exe"
+  ${EndIf}
+  Rename "$INSTDIR\${MCP_NAME}-new.exe" "$INSTDIR\${MCP_NAME}.exe"
+  ClearErrors
+FunctionEnd
+
 ; Starts the app after a silent update (/S /RELAUNCH). An interactive install has the
 ; "Start Rasidu POS" check box on the last page instead.
 Function .onInstSuccess
@@ -149,12 +183,22 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+
+  ; Last, so that a problem with this file cannot stop the steps above.
+  Call InstallMcp
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
   ; Remove only the program files and shortcuts.
   ; Do not remove the app data. The shop database stays for a later install.
+  ; rasidu-mcp.exe is ours and keeps no data in memory, so stop it before the delete.
+  nsExec::Exec 'taskkill /F /IM ${MCP_NAME}.exe'
+  Pop $0
+  Sleep 500
+  Delete "$INSTDIR\${MCP_NAME}.exe"
+  Delete "$INSTDIR\${MCP_NAME}-new.exe"
+  Delete /REBOOTOK "$INSTDIR\${MCP_NAME}-old-*.exe"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$INSTDIR\combase.dll"

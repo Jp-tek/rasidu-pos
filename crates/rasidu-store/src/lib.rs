@@ -20,6 +20,7 @@ mod purchase;
 mod purchase_import;
 mod purchase_order;
 mod reports;
+mod sales_summary;
 mod search_modes;
 pub mod sheet;
 mod shift;
@@ -48,6 +49,17 @@ impl SqliteBackend {
         }
         Ok(Self { db, photo_dir })
     }
+    /// Opens an existing database read-only for a second program. It does no migration and no clean-up.
+    pub fn open_read_only(path: &Path) -> ApiResult<Self> {
+        Ok(Self {
+            db: Db::open_guest(path, false)?,
+            photo_dir: None,
+        })
+    }
+    /// Gives a function that stops the current query from a different thread.
+    pub fn interrupter(&self) -> ApiResult<impl Fn() + Send + 'static> {
+        self.db.interrupter()
+    }
     /// In-memory database for tests.
     pub fn open_in_memory() -> ApiResult<Self> {
         Ok(Self {
@@ -64,6 +76,18 @@ impl SqliteBackend {
     pub fn photo_dir(&self) -> Option<&Path> {
         self.photo_dir.as_deref()
     }
+}
+
+/// Makes one new DRAFT purchase order in the database at `path`, for a second program (the MCP server).
+/// This is the only write that such a program can do: the write connection does not leave this function,
+/// and `input.id` is ignored, so an existing order cannot change.
+pub fn create_draft_purchase_order(
+    path: &Path,
+    ctx: &Ctx,
+    input: PurchaseOrderInput,
+) -> ApiResult<PurchaseOrder> {
+    let db = Db::open_guest(path, true)?;
+    purchase_order::save_purchase_order(&db, ctx, PurchaseOrderInput { id: None, ..input })
 }
 
 #[rustfmt::skip]
@@ -148,6 +172,7 @@ impl Backend for SqliteBackend {
     fn create_transfer(&self, ctx: &Ctx, to_store_id: &Id, lines: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> { transfer::create_transfer(&self.db, ctx, to_store_id, lines, note) }
     fn transfers(&self, ctx: &Ctx, limit: u32) -> ApiResult<Vec<StockTransfer>> { transfer::transfers(&self.db, ctx, limit) }
     fn receive_transfer(&self, ctx: &Ctx, transfer_id: &Id, received: Vec<(Id, Milli)>, note: &str) -> ApiResult<StockTransfer> { transfer::receive_transfer(&self.db, ctx, transfer_id, received, note) }
+    fn sales_summary(&self, ctx: &Ctx, from: &str, to: &str) -> ApiResult<SalesSummary> { sales_summary::sales_summary(&self.db, ctx, from, to) }
     fn dashboard(&self, ctx: &Ctx, store_id: Option<Id>) -> ApiResult<Dashboard> { reports::dashboard(&self.db, ctx, store_id) }
     fn report_list(&self) -> ApiResult<Vec<ReportInfo>> { reports::report_list(&self.db) }
     fn run_report(&self, ctx: &Ctx, query: &ReportQuery) -> ApiResult<ReportTable> { reports::run_report(&self.db, ctx, query) }

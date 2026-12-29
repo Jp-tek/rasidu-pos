@@ -105,6 +105,7 @@ Windows is the first platform. The app also runs on macOS for development.
 | `crates/rasidu-sync` | Push of local data to hosted databases. |
 | `crates/rasidu-devices` | Receipt, label and report rendering, and printing. |
 | `crates/rasidu-update` | Automatic updates: release check, download, signature check, backup before the install. |
+| `crates/rasidu-mcp` | Local MCP server for AI apps (Claude, ChatGPT). The binary name is `rasidu-mcp`. See [`docs/MCP.md`](docs/MCP.md). |
 | `crates/rasidu-app` | The Slint desktop UI. The binary name is `rasidu`. |
 | `tools/rasidu-sign` | The release signing tool (ed25519). |
 | `packaging/windows` | The NSIS installer script. |

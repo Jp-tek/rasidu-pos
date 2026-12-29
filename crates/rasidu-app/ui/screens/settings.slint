@@ -13,6 +13,7 @@ import { Banner, EmptyState } from "../components/feedback.slint";
 import { Table, TableSpec, RowAction } from "../components/data_table.slint";
 import { ReceiptFormatPage } from "receipt_format.slint";
 import { CustomFieldsPage, FieldDialog, CustomFieldsState } from "custom_fields.slint";
+import { AiAppsPage } from "ai_apps.slint";
 import { UpdateState } from "../shell/update_bar.slint";
 
 export struct SettingsNav { id: string, label: string, icon: string, text: string }
@@ -860,6 +861,8 @@ export component SettingsScreen inherits Rectangle {
                     }
                     Muted { text: "These settings are for this computer only. They apply at once."; }
                 }
+
+                if SettingsState.section == "ai_apps": AiAppsPage { }
 
                 if SettingsState.section == "about": FormPage {
                     FormCard {

@@ -50,7 +50,7 @@ cargo test --workspace
 The scripts set the environment. The script `scripts/win-env.sh` holds the settings.
 
 ```sh
-scripts/build-windows.sh x86_64-pc-windows-msvc    # dist/rasidu-x86_64-pc-windows-msvc.exe
+scripts/build-windows.sh x86_64-pc-windows-msvc    # dist/rasidu-x86_64-pc-windows-msvc.exe and dist/rasidu-mcp-x86_64-pc-windows-msvc.exe
 scripts/build-windows.sh aarch64-pc-windows-msvc   # dist/rasidu-aarch64-pc-windows-msvc.exe
 ```
 
@@ -58,7 +58,7 @@ The cross-build needs this environment. The scripts set it for you:
 
 ```sh
 export PATH="$(brew --prefix)/opt/llvm/bin:$(brew --prefix)/opt/lld/bin:$PATH"
-cargo xwin build --release --target x86_64-pc-windows-msvc -p rasidu-app
+cargo xwin build --release --target x86_64-pc-windows-msvc -p rasidu-app -p rasidu-mcp
 ```
 
 - `clang-cl` compiles the bundled SQLite C code and `ring`.
@@ -97,7 +97,7 @@ The NSIS script is `packaging/windows/rasidu.nsi`. The installer does these thin
 To package an exe that you built before, set `SRC_EXE`:
 
 ```sh
-SRC_EXE=path/to/rasidu.exe scripts/package-windows.sh
+SRC_EXE=path/to/rasidu.exe SRC_MCP=path/to/rasidu-mcp.exe scripts/package-windows.sh
 ```
 
 ## macOS build

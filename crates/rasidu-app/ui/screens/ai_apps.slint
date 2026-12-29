@@ -1,0 +1,181 @@
+// Settings > AI apps: the access switch, the connection of Claude and ChatGPT, and the last calls.
+// Controller: src/ai_apps.rs.
+import { Theme } from "../theme.slint";
+import { TableRow } from "../state.slint";
+import { Btn, Muted, Surface, Tag } from "../components/base.slint";
+import { Switch } from "../components/inputs.slint";
+import { FormRow } from "../components/form.slint";
+import { Banner } from "../components/feedback.slint";
+import { Table, TableSpec } from "../components/data_table.slint";
+
+export global AiAppsState {
+    in property <bool> is-owner;
+    in property <bool> enabled;
+    in property <bool> busy;
+    // Empty = the server program is next to the app.
+    in property <string> problem;
+    in property <string> access-text;
+    in property <string> claude-text;
+    in property <string> claude-help;
+    in property <int> claude-tone;
+    in property <bool> claude-can-connect;
+    in property <bool> claude-can-disconnect;
+    in property <string> claude-action;
+    in property <string> chatgpt-text;
+    in property <string> chatgpt-help;
+    in property <int> chatgpt-tone;
+    in property <bool> chatgpt-can-connect;
+    in property <bool> chatgpt-can-disconnect;
+    in property <string> chatgpt-action;
+    in property <string> command;
+    in property <TableSpec> calls-spec;
+    in property <[TableRow]> calls;
+    in property <string> copy-text;
+    in property <int> copy-seq;
+    callback set-enabled(bool);
+    callback connect(string);
+    callback disconnect(string);
+    // "command" or "json"
+    callback copy(string);
+    callback refresh();
+}
+
+component AiCard inherits Surface {
+    in property <string> title;
+    min-height: lay.min-height;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    lay := VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        padding-top: Theme.s1;
+        Text {
+            height: 30px;
+            text: root.title;
+            color: Theme.text-primary;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+        @children
+    }
+}
+
+component AppRow inherits FormRow {
+    in property <string> app;
+    in property <string> state;
+    in property <int> tone;
+    in property <bool> can-connect;
+    in property <bool> can-disconnect;
+    in property <string> action;
+    callback connect();
+    callback disconnect();
+    label: root.app;
+    control-width: 340px * max(1.0, Theme.font-scale);
+    HorizontalLayout {
+        alignment: end;
+        spacing: Theme.s2;
+        VerticalLayout { alignment: center; Tag { text: root.state; tone: root.tone; } }
+        if root.can-disconnect: VerticalLayout {
+            alignment: center;
+            Btn { text: "Disconnect"; kind: "ghost"; enabled: !AiAppsState.busy; clicked => { root.disconnect(); } }
+        }
+        if root.can-connect: VerticalLayout {
+            alignment: center;
+            Btn { text: root.action; kind: "outline"; enabled: !AiAppsState.busy && AiAppsState.enabled; clicked => { root.connect(); } }
+        }
+    }
+}
+
+export component AiAppsPage inherits Flickable {
+    content-width: self.width;
+    content-height: lay.preferred-height;
+    private property <int> seq: AiAppsState.copy-seq;
+    changed seq => {
+        copy-box.text = AiAppsState.copy-text;
+        copy-box.select-all();
+        copy-box.copy();
+    }
+    lay := VerticalLayout {
+        width: parent.width;
+        spacing: Theme.gap;
+        alignment: start;
+
+        if !AiAppsState.is-owner: Banner { tone: 1; text: "Only an owner can change these settings."; }
+        if AiAppsState.problem != "": Banner { tone: 4; text: AiAppsState.problem; }
+
+        AiCard {
+            title: "Access";
+            FormRow {
+                label: "Let AI apps read the shop data";
+                help: AiAppsState.access-text;
+                control-width: 60px;
+                HorizontalLayout {
+                    alignment: end;
+                    // `checked` follows the saved state. The switch changes only after the owner agrees.
+                    Switch { label: "Let AI apps read the shop data"; checked: AiAppsState.enabled; enabled: AiAppsState.is-owner && !AiAppsState.busy && (AiAppsState.enabled || AiAppsState.problem == ""); toggled(v) => { AiAppsState.set-enabled(v); } }
+                }
+            }
+            FormRow {
+                label: "What an AI app can do";
+                help: "It can read sales, bills, products, stock, expiry and reports. It can make a draft purchase order. It cannot send an order, change stock, make a bill or change a record. Names, phone numbers and credit of customers are hidden.";
+                control-width: 0px;
+            }
+        }
+
+        if AiAppsState.is-owner: AiCard {
+            title: "Connect an app";
+            AppRow {
+                app: "Claude";
+                help: AiAppsState.claude-help;
+                state: AiAppsState.claude-text;
+                tone: AiAppsState.claude-tone;
+                can-connect: AiAppsState.claude-can-connect;
+                can-disconnect: AiAppsState.claude-can-disconnect;
+                action: AiAppsState.claude-action;
+                connect => { AiAppsState.connect("claude"); }
+                disconnect => { AiAppsState.disconnect("claude"); }
+            }
+            AppRow {
+                app: "ChatGPT";
+                help: AiAppsState.chatgpt-help;
+                state: AiAppsState.chatgpt-text;
+                tone: AiAppsState.chatgpt-tone;
+                can-connect: AiAppsState.chatgpt-can-connect;
+                can-disconnect: AiAppsState.chatgpt-can-disconnect;
+                action: AiAppsState.chatgpt-action;
+                connect => { AiAppsState.connect("chatgpt"); }
+                disconnect => { AiAppsState.disconnect("chatgpt"); }
+            }
+            FormRow {
+                label: "Other MCP app";
+                help: "Add a local (STDIO) server with this command: " + AiAppsState.command;
+                control-width: 340px * max(1.0, Theme.font-scale);
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.s2;
+                    VerticalLayout { alignment: center; Btn { text: "Copy command"; icon: "copy"; kind: "outline"; clicked => { AiAppsState.copy("command"); } } }
+                    VerticalLayout { alignment: center; Btn { text: "Copy JSON"; icon: "copy"; kind: "outline"; clicked => { AiAppsState.copy("json"); } } }
+                }
+            }
+        }
+
+        if AiAppsState.is-owner: HorizontalLayout {
+            Text { text: "Last calls"; color: Theme.text-primary; font-weight: Theme.weight-semibold; vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { text: "Refresh"; icon: "refresh-cw"; kind: "ghost"; clicked => { AiAppsState.refresh(); } }
+        }
+        if AiAppsState.is-owner: Table {
+            height: 300px;
+            label: "Last calls of AI apps";
+            spec: AiAppsState.calls-spec;
+            rows: AiAppsState.calls;
+            empty-title: "No calls yet";
+            empty-text: "Each question that an AI app sends to Rasidu shows here. The list does not have the shop data.";
+        }
+        // Holds the text for the clipboard. It has no size on the screen.
+        Rectangle {
+            height: 0px;
+            clip: true;
+            copy-box := TextInput { accessible-role: none; enabled: false; }
+        }
+    }
+}

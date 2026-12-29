@@ -7,6 +7,7 @@
 slint::include_modules!();
 
 mod admin;
+mod ai_apps;
 mod app;
 mod auth;
 mod cart;
@@ -113,6 +114,7 @@ fn main() {
     forms::wire(&ui);
     screens::init_all(&ui);
     receipt_format::init(&ui);
+    ai_apps::init(&ui);
     updater::init(&ui);
 
     let shell = ui.global::<Shell>();

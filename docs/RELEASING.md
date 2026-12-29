@@ -13,7 +13,7 @@ A release is a GitHub Release with a tag `vX.Y.Z`. The workflow `.github/workflo
 
 The workflow then runs on a Windows runner (about 15 minutes):
 
-1. It builds `rasidu.exe` with `RASIDU_VERSION=X.Y.Z` (the tag without the "v").
+1. It builds `rasidu.exe` and `rasidu-mcp.exe` with `RASIDU_VERSION=X.Y.Z` (the tag without the "v").
 2. It builds the NSIS installer with the same version.
 3. It signs the installer with the secret `RASIDU_SIGNING_KEY`.
 4. It checks the signature with the public key in the app. A different key stops the workflow.
@@ -44,7 +44,7 @@ The formats are in `crates/rasidu-update/src/keys.rs`.
   1. The app checks the installer again.
   2. The app copies `rasidu.db` to `<data dir>/backups/rasidu-before-update-<version>-<time>.db` with the SQLite online backup. The copy includes the data in the `-wal` file. The app checks the copy (`PRAGMA quick_check`). The newest 5 of these backups stay. If the backup fails, the install does not start.
   3. The app starts `Rasidu-Setup-x64.exe /S /RELAUNCH` and stops.
-  4. The installer waits until `rasidu.exe` stops (up to 2 minutes), replaces the program files, and starts the app again.
+  4. The installer waits until `rasidu.exe` stops (up to 2 minutes), replaces the program files, and starts the app again. It does not wait for `rasidu-mcp.exe`: it renames a running copy to `rasidu-mcp-old-N.exe` and deletes it at the next update.
 - The data folder is not in the install folder. The installer does not change the database, the settings or the bills.
 - If the app version did not change after an install (the install failed), the automatic check skips that version. "Check now" tries it again. The file `<data dir>/updates/attempt.json` keeps the version of the last install.
 

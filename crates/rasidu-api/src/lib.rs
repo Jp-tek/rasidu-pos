@@ -944,6 +944,21 @@ pub struct Dashboard {
     pub week_sales: Vec<(String, Micros)>,
     pub top_products: Vec<(String, Micros)>,
 }
+/// Sales totals of one store for a period of bill dates.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SalesSummary {
+    /// Posted bills. A cancelled bill does not count.
+    pub bill_count: u32,
+    /// Bill totals before returns, tax included.
+    pub sales_total: Micros,
+    pub discount_total: Micros,
+    pub tax_total: Micros,
+    /// Credit notes with a return date in the period.
+    pub returns_total: Micros,
+    pub return_count: u32,
+    /// Payments on the posted bills of the period, net of change, largest first.
+    pub payments: Vec<(PaymentMode, Micros)>,
+}
 
 // ---------- Import / export ----------
 
@@ -2426,6 +2441,10 @@ pub trait Backend: Send + Sync {
 
     // Reports and dashboard
     fn dashboard(&self, ctx: &Ctx, store_id: Option<Id>) -> ApiResult<Dashboard> {
+        ni()
+    }
+    /// Totals of the store of the `Ctx` for the bill dates `from` to `to` (inclusive, `YYYY-MM-DD`).
+    fn sales_summary(&self, ctx: &Ctx, from: &str, to: &str) -> ApiResult<SalesSummary> {
         ni()
     }
     fn report_list(&self) -> ApiResult<Vec<ReportInfo>> {

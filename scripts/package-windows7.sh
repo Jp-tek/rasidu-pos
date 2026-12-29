@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Windows 7 version of Rasidu and its installer.
-# Output: dist/win7/rasidu.exe, the two compatibility DLLs, and
+# Output: dist/win7/rasidu.exe, dist/win7/rasidu-mcp.exe, the two compatibility DLLs, and
 #         dist/Rasidu-Setup-x64-win7.exe.
 #
 # Why a separate build:
@@ -25,11 +25,12 @@ mkdir -p "$OUT"
 
 rustup toolchain install nightly --profile minimal --component rust-src >/dev/null
 
-echo "Build rasidu.exe for $TARGET"
+echo "Build rasidu.exe and rasidu-mcp.exe for $TARGET"
 RUSTFLAGS="-C target-feature=+crt-static ${RUSTFLAGS:-}" \
-  cargo +nightly xwin build --release -p rasidu-app --target "$TARGET" \
+  cargo +nightly xwin build --release -p rasidu-app -p rasidu-mcp --target "$TARGET" \
   -Zbuild-std=std,panic_abort --manifest-path "$ROOT/Cargo.toml"
 cp "$CARGO_TARGET_DIR/$TARGET/release/rasidu.exe" "$OUT/rasidu.exe"
+cp "$CARGO_TARGET_DIR/$TARGET/release/rasidu-mcp.exe" "$OUT/rasidu-mcp.exe"
 
 # The xwin cache holds the Windows SDK import libraries (ole32.lib).
 SDK_LIB="$(find "$XWIN_CACHE_DIR" -type d -path '*sdk/lib/um/x86_64' 2>/dev/null | head -1)"
@@ -56,6 +57,6 @@ NUMVER="${VERSION%%[-+]*}"
 OUT_FILE="$ROOT/dist/Rasidu-Setup-x64-win7.exe"
 makensis -V2 -INPUTCHARSET UTF8 \
   "-DVERSION=$VERSION" "-DNUMVER=$NUMVER" "-DARCH_LABEL=x64" \
-  "-DSRC_EXE=$OUT/rasidu.exe" "-DOUT_FILE=$OUT_FILE" "-DEXTRA_DIR=$OUT" \
+  "-DSRC_EXE=$OUT/rasidu.exe" "-DSRC_MCP=$OUT/rasidu-mcp.exe" "-DOUT_FILE=$OUT_FILE" "-DEXTRA_DIR=$OUT" \
   "$ROOT/packaging/windows/rasidu.nsi"
 ls -lh "$OUT" "$OUT_FILE"

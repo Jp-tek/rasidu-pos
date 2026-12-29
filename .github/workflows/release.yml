@@ -1,7 +1,7 @@
 # Release build for Rasidu POS. See docs/RELEASING.md.
 #
 # Start: publish a GitHub release with a tag vX.Y.Z (or run the workflow by hand with a tag).
-# The job builds rasidu.exe and the NSIS installer on Windows, signs the installer with the
+# The job builds rasidu.exe, rasidu-mcp.exe and the NSIS installer on Windows, signs the installer with the
 # ed25519 key in the secret RASIDU_SIGNING_KEY, and attaches three files to the release:
 #   Rasidu-Setup-x64.exe, Rasidu-Setup-x64.exe.sha256, Rasidu-Setup-x64.exe.sig
 # The app updater downloads these files.
@@ -58,11 +58,11 @@ jobs:
         with:
           key: release-x64
 
-      - name: Build rasidu.exe
+      - name: Build rasidu.exe and rasidu-mcp.exe
         shell: bash
         env:
           RASIDU_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release --locked -p rasidu-app --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked -p rasidu-app -p rasidu-mcp --target x86_64-pc-windows-msvc
 
       - name: Build the signing tool
         shell: bash
@@ -92,6 +92,7 @@ jobs:
             "-DNUMVER=${{ steps.version.outputs.numver }}" `
             "-DARCH_LABEL=x64" `
             "-DSRC_EXE=$PWD\target\x86_64-pc-windows-msvc\release\rasidu.exe" `
+            "-DSRC_MCP=$PWD\target\x86_64-pc-windows-msvc\release\rasidu-mcp.exe" `
             "-DOUT_FILE=$PWD\dist\Rasidu-Setup-x64.exe" `
             packaging\windows\rasidu.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
