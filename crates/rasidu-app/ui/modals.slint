@@ -53,6 +53,17 @@ export component FormModal inherits Modal {
     HorizontalLayout {
         spacing: Theme.s2;
         alignment: end;
+        // A question without fields has no text field that takes the focus. This scope takes it, so that Enter
+        // confirms and no key goes to the page below.
+        if Form.left.length + Form.right.length == 0: FocusScope {
+            width: 0px;
+            accessible-role: none;
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Return && !Form.busy) { Form.submit(); return accept; }
+                return reject;
+            }
+        }
         Btn { text: "Cancel"; key-hint: "Esc"; clicked => { Form.cancel(); } }
         Btn { text: Form.busy ? "Please wait…" : Form.submit-label; kind: "primary"; key-hint: "Enter"; enabled: !Form.busy; clicked => { Form.submit(); } }
     }

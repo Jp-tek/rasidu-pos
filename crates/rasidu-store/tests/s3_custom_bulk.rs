@@ -801,6 +801,8 @@ fn save_is_one_transaction_with_stock_audit_and_change_log() {
         change(&b.id, C::Rack, "", ""),
     ];
     let audits = f.count("SELECT COUNT(*) FROM audit_log WHERE action='bulk_edit'");
+    // The number of the last row before the save. A time is not safe here: the save can cross a second.
+    let seq = f.count("SELECT COALESCE(MAX(seq), 0) FROM change_log");
     let batch =
         f.be.save_bulk_changes(
             &f.ctx,
@@ -875,8 +877,7 @@ fn save_is_one_transaction_with_stock_audit_and_change_log() {
         "audit_log",
     ] {
         let n = f.count(&format!(
-            "SELECT COUNT(*) FROM change_log WHERE entity='{entity}' AND at >= '{}'",
-            &batch.at[..19]
+            "SELECT COUNT(*) FROM change_log WHERE entity='{entity}' AND seq > {seq}"
         ));
         assert!(n > 0, "{entity}");
     }
