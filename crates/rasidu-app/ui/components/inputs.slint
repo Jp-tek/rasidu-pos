@@ -116,6 +116,10 @@ export component Select inherits Rectangle {
         padding: 3px;
         spacing: 2px;
         for o[i] in root.options: Rectangle {
+            // Keeps the index equal to the value that shows, so that a key starts from the correct option.
+            private property <bool> current: o == root.value;
+            init => { if (self.current) { root.index = i; } }
+            changed current => { if (self.current) { root.index = i; } }
             border-radius: Theme.radius-element - 2px;
             background: o == root.value ? Theme.surface : transparent;
             min-width: ot.preferred-width + 16px;

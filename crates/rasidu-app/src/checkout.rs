@@ -218,6 +218,13 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     let weak = ui.as_weak();
+    pay.on_step_mode(move |by| {
+        if let Some(ui) = weak.upgrade() {
+            let next = step_mode(with(|s| s.pay_mode), by);
+            set_mode(&ui, mode_name(next));
+        }
+    });
+    let weak = ui.as_weak();
     pay.on_add_tender(move || {
         if let Some(ui) = weak.upgrade() {
             if let Err(e) = add_tender(&ui) {
@@ -1811,6 +1818,13 @@ fn set_mode_ui(ui: &AppWindow, mode: PaymentMode) {
     pay.set_error("".into());
 }
 
+/// The payment method `by` steps after `mode`. After the last method comes the first one.
+fn step_mode(mode: PaymentMode, by: i32) -> PaymentMode {
+    let n = MODES.len() as i32;
+    let i = MODES.iter().position(|m| m.1 == mode).unwrap_or(0) as i32;
+    MODES[(i + by).rem_euclid(n) as usize].1
+}
+
 fn set_mode(ui: &AppWindow, name: &str) {
     let mode = MODES
         .iter()
@@ -1830,6 +1844,10 @@ fn set_mode(ui: &AppWindow, name: &str) {
     bg(
         move |b| b.upi_uri(&ctx, remaining, "Bill payment"),
         |ui, r| {
+            // The user can select a different method before the QR code is ready.
+            if with(|s| s.pay_mode) != PaymentMode::Upi {
+                return;
+            }
             let pay = ui.global::<Pay>();
             match r.ok().and_then(|uri| qr_image(&uri)) {
                 Some(img) => {
@@ -2626,6 +2644,24 @@ mod tests {
     }
 
     /// Frequent items come from the sales. With no sales, the list is empty and the grid hides.
+    #[test]
+    fn arrow_keys_step_through_the_payment_methods() {
+        // Right goes through all methods and then back to the first one.
+        let mut mode = PaymentMode::Cash;
+        for (_, expected) in MODES.iter().skip(1).chain(MODES.iter().take(1)) {
+            mode = step_mode(mode, 1);
+            assert_eq!(mode, *expected);
+        }
+        assert_eq!(mode, PaymentMode::Cash);
+        // Left goes the other way.
+        assert_eq!(step_mode(PaymentMode::Cash, -1), PaymentMode::Loyalty);
+        assert_eq!(step_mode(PaymentMode::Upi, -1), PaymentMode::Cash);
+        // `set_mode` finds each method by the name that `mode_name` gives.
+        for (name, mode) in MODES {
+            assert_eq!(mode_name(mode), name);
+        }
+    }
+
     #[test]
     fn quick_items_follow_the_sales() {
         let (b, ctx) = shop();

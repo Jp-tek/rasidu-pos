@@ -53,6 +53,7 @@ Rasidu keeps all shop data in one SQLite file on your own PC. You can bill, prin
 | `F3` | Change the search mode | `F8` | Give a bill discount |
 | `F4` | Hold the bill | `F9` | Complete and print |
 | `F5` | Resume a held bill | `Ctrl+K` | Find anything |
+| `←` `→` | Change the payment method | `Esc` | Go back |
 
 Press `F1` in the app to see all keys.
 

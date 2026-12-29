@@ -149,6 +149,8 @@ export global Pay {
     in property <string> error;
     in property <bool> busy;
     callback set-mode(string);
+    // Selects the next (1) or the previous (-1) payment method.
+    callback step-mode(int);
     callback add-tender();
     callback remove-tender(int);
     callback complete(bool);

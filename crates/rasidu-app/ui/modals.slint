@@ -126,6 +126,17 @@ export component PaymentModal inherits Modal {
         accessible-role: none;
         focus-on-click: false;
         height: lay.preferred-height;
+        // Left and Right change the payment method. In the reference field they move the text cursor.
+        capture-key-pressed(e) => {
+            if ((e.text == Key.LeftArrow || e.text == Key.RightArrow) && !reference.has-focus && !Pay.busy
+                && !e.modifiers.shift && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+                Pay.step-mode(e.text == Key.RightArrow ? 1 : -1);
+                amount.focus-input();
+                amount.select-all();
+                return accept;
+            }
+            return reject;
+        }
         key-pressed(e) => {
             if (e.text == Key.F9) { Pay.complete(true); return accept; }
             if (e.text == Key.F2) { Pay.complete(false); return accept; }
@@ -136,7 +147,11 @@ export component PaymentModal inherits Modal {
             VerticalLayout {
                 spacing: Theme.s3;
                 horizontal-stretch: 1;
-                Select { options: Pay.modes; value: Pay.mode; selected(v) => { Pay.set-mode(v); amount.focus-input(); amount.select-all(); } }
+                HorizontalLayout {
+                    spacing: Theme.s2;
+                    Select { label: "Payment method"; options: Pay.modes; value: Pay.mode; selected(v) => { Pay.set-mode(v); amount.focus-input(); amount.select-all(); } }
+                    VerticalLayout { alignment: center; KeyChip { text: "← →"; } }
+                }
                 HorizontalLayout {
                     spacing: Theme.s2;
                     amount := TextField {
@@ -149,7 +164,7 @@ export component PaymentModal inherits Modal {
                     }
                     Btn { text: "Add"; large: true; key-hint: "Enter"; clicked => { Pay.add-tender(); amount.focus-input(); } }
                 }
-                TextField { text <=> Pay.reference; placeholder: Pay.reference-label; accepted => { Pay.add-tender(); amount.focus-input(); } }
+                reference := TextField { text <=> Pay.reference; placeholder: Pay.reference-label; accepted => { Pay.add-tender(); amount.focus-input(); } }
                 if Pay.hint != "": Muted { text: Pay.hint; wrap: word-wrap; overflow: clip; }
                 for t[i] in Pay.tenders: HorizontalLayout {
                     height: Theme.size-md;
