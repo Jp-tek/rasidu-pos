@@ -17,9 +17,11 @@ mod parties;
 mod photos;
 mod promo;
 mod purchase;
+mod purchase_import;
 mod purchase_order;
 mod reports;
 mod search_modes;
+pub mod sheet;
 mod shift;
 mod stocktake;
 mod transfer;
@@ -106,6 +108,11 @@ impl Backend for SqliteBackend {
     fn save_purchase(&self, ctx: &Ctx, purchase: PurchaseInput) -> ApiResult<PurchaseSummary> { purchase::save_purchase(&self.db, ctx, purchase) }
     fn purchases(&self, ctx: &Ctx, from: &str, to: &str, limit: u32) -> ApiResult<Vec<PurchaseSummary>> { purchase::purchases(&self.db, ctx, from, to, limit) }
     fn purchase(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> { purchase::purchase(&self.db, ctx, id) }
+    fn match_purchase_products(&self, ctx: &Ctx, queries: &[PurchaseProductQuery]) -> ApiResult<Vec<Option<PurchaseProductMatch>>> { purchase_import::match_products(&self.db, ctx, queries) }
+    fn purchase_import_map(&self, ctx: &Ctx, supplier_id: &Id) -> ApiResult<Option<PurchaseImportMap>> { purchase_import::load_map(&self.db, ctx, supplier_id) }
+    fn save_purchase_import_map(&self, ctx: &Ctx, supplier_id: &Id, map: PurchaseImportMap) -> ApiResult<()> { purchase_import::save_map(&self.db, ctx, supplier_id, map) }
+    fn saved_purchase_invoice(&self, ctx: &Ctx, supplier_id: &Id, invoice_no: &str, invoice_date: &str) -> ApiResult<Option<String>> { purchase_import::saved_invoice(&self.db, ctx, supplier_id, invoice_no, invoice_date) }
+    fn import_purchase(&self, ctx: &Ctx, purchase: PurchaseInput, new_products: Vec<Product>) -> ApiResult<PurchaseSummary> { purchase_import::import_purchase(&self.db, ctx, purchase, new_products) }
     fn return_purchase(&self, ctx: &Ctx, supplier_id: &Id, lines: Vec<(Id, Milli)>, reason: &str) -> ApiResult<LedgerEntry> { purchase::return_purchase(&self.db, ctx, supplier_id, lines, reason) }
     fn scan(&self, ctx: &Ctx, input: &str) -> ApiResult<ScanResult> { checkout::scan(&self.db, ctx, input) }
     fn scan_mode(&self, ctx: &Ctx, input: &str, mode: SearchMode) -> ApiResult<ScanResult> { checkout::scan_mode(&self.db, ctx, input, mode) }

@@ -29,7 +29,7 @@ Rasidu keeps all shop data in one SQLite file on your own PC. You can bill, prin
 | **All payment modes** | Cash, UPI with a QR code for the exact amount, card, khata (credit), vouchers and loyalty points. You can split one bill. |
 | **Made for pharmacies** | Batches, expiry dates, near-expiry warnings, drug licence numbers, and sale by the tablet or by the strip. |
 | **Find it on the shelf** | Draw your cabinets and bins. The bill shows where each item is, and the pick list follows your walking order. |
-| **Stock and purchases** | Purchase orders, reorder lists, stock takes, transfers, and expiry returns to suppliers. |
+| **Stock and purchases** | Import of supplier bills from CSV and Excel files, purchase orders, reorder lists, stock takes, transfers, and expiry returns to suppliers. |
 | **Edit in bulk** | Change prices and stock for many products in one table. You can revert a change later. |
 | **Print on what you have** | 58 mm and 80 mm thermal, A4 and A5 bills, barcode labels (TSPL and ZPL), and a Z report at shift close. |
 | **Optional sync** | Push your data to your own PostgreSQL, MySQL, SQL Server or MongoDB. |

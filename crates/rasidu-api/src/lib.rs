@@ -390,6 +390,34 @@ pub struct PurchaseLineDetail {
     pub line_total: Micros,
 }
 
+/// One item of a supplier file that the purchase import looks for.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseProductQuery {
+    /// Barcode or SKU. Can be empty.
+    pub code: String,
+    /// Product name. Can be empty.
+    pub name: String,
+}
+
+/// The product that a `PurchaseProductQuery` found.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseProductMatch {
+    pub product: Product,
+    /// `true` = the code found the product. `false` = the name found it.
+    pub by_code: bool,
+}
+
+/// The column mapping of the purchase import for one supplier.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PurchaseImportMap {
+    /// (header text in the file, field key). The key "skip" = the column is not imported.
+    pub columns: Vec<(String, String)>,
+    /// `true` = the quantities in the file are packs. `false` = the smallest unit.
+    pub qty_per_pack: bool,
+    /// `true` = the rate, the MRP and the selling price in the file are for one pack.
+    pub rate_per_pack: bool,
+}
+
 /// One purchase bill with its lines.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PurchaseDetail {
@@ -2172,6 +2200,53 @@ pub trait Backend: Send + Sync {
     }
     /// One purchase bill of the store of the `Ctx`, with its lines.
     fn purchase(&self, ctx: &Ctx, id: &Id) -> ApiResult<PurchaseDetail> {
+        ni()
+    }
+    // Purchase import from a supplier file
+    /// Finds the products of a supplier file: first by barcode or SKU, then by the exact name (no difference
+    /// between upper and lower case). A name that two products have finds nothing. One result for each query.
+    fn match_purchase_products(
+        &self,
+        ctx: &Ctx,
+        queries: &[PurchaseProductQuery],
+    ) -> ApiResult<Vec<Option<PurchaseProductMatch>>> {
+        ni()
+    }
+    /// The column mapping that the last import of this supplier used.
+    fn purchase_import_map(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+    ) -> ApiResult<Option<PurchaseImportMap>> {
+        ni()
+    }
+    fn save_purchase_import_map(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+        map: PurchaseImportMap,
+    ) -> ApiResult<()> {
+        ni()
+    }
+    /// The date of a saved purchase with the same supplier, invoice number and financial year. `None` = not saved.
+    fn saved_purchase_invoice(
+        &self,
+        ctx: &Ctx,
+        supplier_id: &Id,
+        invoice_no: &str,
+        invoice_date: &str,
+    ) -> ApiResult<Option<String>> {
+        ni()
+    }
+    /// Saves a purchase from a supplier file and makes its new products, all in ONE transaction: all or nothing.
+    /// Each new product has a temporary id. The lines refer to that id. The back end gives the final id.
+    /// An invoice that is saved already gives `ApiError::Conflict`.
+    fn import_purchase(
+        &self,
+        ctx: &Ctx,
+        purchase: PurchaseInput,
+        new_products: Vec<Product>,
+    ) -> ApiResult<PurchaseSummary> {
         ni()
     }
     /// Returns lots to the supplier and makes a debit note (SUP-02). Lines: (lot_id, qty).

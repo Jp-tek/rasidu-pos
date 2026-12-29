@@ -69,6 +69,19 @@ fn gcol(c: Col, narrow: bool, has_free: bool) -> GCol {
     }
 }
 
+/// Money text with all the decimals that the value has, 2 or more: "2.735". A rate for one tablet of a strip can
+/// have more than 2 decimals. The text of `fmt_money` is then a different value.
+pub fn fmt_exact(v: Micros) -> String {
+    let frac = v.unsigned_abs() % 1_000_000;
+    if frac.is_multiple_of(10_000) {
+        return fmt_money(v);
+    }
+    let whole = fmt_money(v - v % 1_000_000);
+    let sign = if v < 0 && !whole.starts_with('-') { "-" } else { "" };
+    let digits = format!("{frac:06}");
+    format!("{sign}{}.{}", whole.trim_end_matches(".00"), digits.trim_end_matches('0'))
+}
+
 /// Rules from the shop settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rules {
@@ -139,10 +152,10 @@ impl Line {
             .unwrap_or((0, 0));
         self.name = p.name.clone();
         if self.mrp.trim().is_empty() && p.mrp > 0 {
-            self.mrp = fmt_money(p.mrp);
+            self.mrp = fmt_exact(p.mrp);
         }
         if self.price.trim().is_empty() && p.price > 0 {
-            self.price = fmt_money(p.price);
+            self.price = fmt_exact(p.price);
         }
         self.product_error.clear();
         self.product = Some(p);
@@ -341,6 +354,8 @@ pub struct Entry {
     pub lines: Vec<Line>,
     pub rules: Rules,
     pub taxes: Vec<TaxRate>,
+    /// The lines come from a supplier file (`purchase_import`). New products are made with the save.
+    pub import: bool,
     /// The user asked for the save one time: empty necessary cells show as errors.
     pub strict: bool,
 }
@@ -410,6 +425,21 @@ impl Entry {
             paid: if self.opening { 0 } else { paid },
             update_product_prices: h.update_prices,
         })
+    }
+
+    /// The new products of the import that a line still uses. The first line gives the prices.
+    pub fn new_products(&self) -> Vec<Product> {
+        let mut out: Vec<Product> = Vec::new();
+        for l in &self.lines {
+            let Some(p) = l.product.as_ref().filter(|p| super::purchase_import::rows::is_new(p)) else { continue };
+            if out.iter().any(|x| x.id == p.id) {
+                continue;
+            }
+            let mrp = kit::need_money(&l.mrp, false).unwrap_or(0);
+            let price = kit::need_money(&l.price, false).unwrap_or(0);
+            out.push(Product { mrp, price: if price > 0 { price } else { mrp }, ..p.clone() });
+        }
+        out
     }
 
     pub fn price_changes(&self) -> usize {
@@ -548,7 +578,7 @@ fn st<R>(f: impl FnOnce(&mut Screen) -> R) -> R {
     ST.with(|s| f(&mut s.borrow_mut()))
 }
 
-fn rules() -> Rules {
+pub fn rules() -> Rules {
     with(|s| Rules { batch_required: s.settings.flags.batch_tracking, mrp_enforced: s.settings.flags.mrp_enforced })
 }
 
@@ -582,7 +612,7 @@ fn load(ui: &AppWindow) {
     }
     // An entry in progress stays when the user comes back to the screen.
     let view = g.get_view();
-    if view == "entry" || view == "return" {
+    if view == "entry" || view == "return" || view == "import" {
         return;
     }
     g.set_view("list".into());
@@ -690,6 +720,7 @@ fn show_entry(ui: &AppWindow, entry: Entry, h: &HeaderText) {
         match (&entry.po, entry.opening) {
             (Some((_, no)), _) => format!("Receive {no}"),
             (None, true) => "Opening stock".to_string(),
+            _ if entry.import => "Check the imported purchase".to_string(),
             _ => "New purchase".to_string(),
         }
         .into(),
@@ -698,11 +729,12 @@ fn show_entry(ui: &AppWindow, entry: Entry, h: &HeaderText) {
         match (&entry.po, entry.opening) {
             (Some(_), _) => "Check each line with the supplier bill. Add the batch and the expiry, then save.",
             (None, true) => "The stock that the shop has now. No supplier and no dues.",
+            _ if entry.import => "Quantities are in the smallest unit, and rates are for one of them. Nothing is saved until you save.",
             _ => "Scan or type each line of the supplier bill. Enter moves to the next cell.",
         }
         .into(),
     );
-    g.set_supplier_locked(entry.po.is_some());
+    g.set_supplier_locked(entry.po.is_some() || entry.import);
     g.set_supplier_text(entry.supplier.as_ref().map(|s| s.1.clone()).unwrap_or_default().into());
     g.set_invoice_no(h.invoice_no.as_str().into());
     g.set_invoice_date(h.invoice_date.as_str().into());
@@ -716,7 +748,7 @@ fn show_entry(ui: &AppWindow, entry: Entry, h: &HeaderText) {
     g.set_save_error("".into());
     g.set_saving(false);
     g.set_hint("Enter moves to the next cell. Expiry accepts 11/27. Ctrl+N adds a line.".into());
-    let start_in_grid = entry.opening || entry.po.is_some();
+    let start_in_grid = entry.opening || entry.po.is_some() || entry.import;
     st(|s| {
         s.entry = entry;
         s.cols.clear();
@@ -913,9 +945,9 @@ fn save(ui: &AppWindow) {
         return;
     }
     let h = header_text(ui);
-    let (result, po) = st(|s| {
+    let (result, po, import) = st(|s| {
         s.entry.strict = true;
-        (s.entry.to_input(&h), s.entry.po.clone())
+        (s.entry.to_input(&h), s.entry.po.clone(), s.entry.import.then(|| s.entry.new_products()))
     });
     render_entry(ui);
     g.set_supplier_error("".into());
@@ -947,10 +979,12 @@ fn save(ui: &AppWindow) {
     let cx = ctx();
     let count = input.lines.len();
     let is_po = po.is_some();
+    let is_import = import.is_some();
     bg(
-        move |b| match po {
-            Some((id, _)) => b.receive_purchase_order(&cx, &id, input).map(|o| o.po_no),
-            None => b.save_purchase(&cx, input).map(|p| p.invoice_no),
+        move |b| match (po, import) {
+            (Some((id, _)), _) => b.receive_purchase_order(&cx, &id, input).map(|o| o.po_no),
+            (None, Some(new)) => b.import_purchase(&cx, input, new).map(|p| p.invoice_no),
+            (None, None) => b.save_purchase(&cx, input).map(|p| p.invoice_no),
         },
         move |ui, r| {
             let g = ui.global::<PurchasesState>();
@@ -958,6 +992,9 @@ fn save(ui: &AppWindow) {
             match r {
                 Ok(_) => {
                     st(|s| s.entry = Entry::default());
+                    if is_import {
+                        super::purchase_import::finish(ui);
+                    }
                     g.set_view("list".into());
                     toast(ui, &format!("Saved. Stock added for {}.", kit::count(count, "line", "lines")), 3);
                     if is_po {
@@ -973,6 +1010,13 @@ fn save(ui: &AppWindow) {
 }
 
 fn leave_entry(ui: &AppWindow) {
+    if st(|s| s.entry.import) {
+        crate::shell_menu::confirm(ui, "Go back to the import?", "The changes that you made in this form are not kept. Your decisions for the rows stay.", "Go back", |ui| {
+            st(|s| s.entry = Entry::default());
+            ui.global::<PurchasesState>().set_view("import".into());
+        });
+        return;
+    }
     let dirty = st(|s| s.entry.lines.iter().any(|l| !l.is_blank()));
     let back = |ui: &AppWindow| {
         st(|s| s.entry = Entry::default());
@@ -984,6 +1028,18 @@ fn leave_entry(ui: &AppWindow) {
     } else {
         back(ui);
     }
+}
+
+/// Opens the entry view with the lines of a supplier file. The user checks them and saves the purchase.
+pub fn open_import(ui: &AppWindow, supplier: (Id, String), header: &HeaderText, lines: Vec<Line>, taxes: Vec<TaxRate>) {
+    let entry = Entry { import: true, supplier: Some(supplier), lines, taxes, rules: rules(), ..Entry::default() };
+    show_entry(ui, entry, header);
+}
+
+/// Shows the list of purchases.
+pub fn back_to_list(ui: &AppWindow) {
+    ui.global::<PurchasesState>().set_view("list".into());
+    load_list(ui);
 }
 
 /// Opens the entry view with the lines of a purchase order that are not received yet.
@@ -1222,6 +1278,7 @@ fn save_return(ui: &AppWindow) {
 
 pub fn init(ui: &AppWindow) {
     kit::init_pickers(ui);
+    super::purchase_import::init(ui);
     shell::on_show("purchases", load);
     let g = ui.global::<PurchasesState>();
 
@@ -1262,6 +1319,7 @@ pub fn init(ui: &AppWindow) {
     on!(on_new_purchase, |ui| start_entry(ui, false));
     on!(on_new_opening, |ui| start_entry(ui, true));
     on!(on_new_return, |ui| start_return(ui, None));
+    on!(on_import_purchase, |ui| super::purchase_import::start(ui));
     on!(on_import_opening, |ui| crate::forms::start_import(ui));
 
     on!(on_supplier_picked, |ui, id, name| {

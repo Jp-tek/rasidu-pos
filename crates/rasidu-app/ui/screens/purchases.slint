@@ -11,11 +11,12 @@ import { Table, TableSpec } from "../components/data_table.slint";
 import { PageHeader, Field, Stat } from "../components/page.slint";
 import { EditGrid, GridSpec, GridRow, GridCol } from "../components/edit_grid.slint";
 import { ProductPick, SupplierPick, ProductPicker, SupplierPicker } from "../components/product_picker.slint";
+import { PurchaseImportView } from "purchase_import.slint";
 
 export { GridSpec, GridRow, GridCol, ProductPick, SupplierPick }
 
 export global PurchasesState {
-    // "list" | "entry" | "detail" | "return"
+    // "list" | "entry" | "detail" | "return" | "import"
     in-out property <string> view: "list";
     in property <bool> can-edit;
 
@@ -42,6 +43,7 @@ export global PurchasesState {
     callback new-opening();
     callback new-return();
     callback import-opening();
+    callback import-purchase();
 
     // Entry
     in property <string> entry-title;
@@ -149,6 +151,10 @@ component ListView_ inherits VerticalLayout {
                 clicked => { PurchasesState.new-opening(); }
                 picked(id) => { PurchasesState.import-opening(); }
             }
+        }
+        if PurchasesState.can-edit: VerticalLayout {
+            alignment: center;
+            Btn { text: "Import bill"; icon: "file-up"; kind: "outline"; clicked => { PurchasesState.import-purchase(); } }
         }
         if PurchasesState.can-edit: VerticalLayout {
             alignment: center;
@@ -534,4 +540,5 @@ export component PurchasesScreen inherits Rectangle {
     if PurchasesState.view == "entry": EntryView { }
     if PurchasesState.view == "detail": DetailView { }
     if PurchasesState.view == "return": ReturnView { }
+    if PurchasesState.view == "import": PurchaseImportView { }
 }
